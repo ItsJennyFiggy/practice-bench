@@ -27,7 +27,7 @@ describe('App studio shell behavior', () => {
     localStorage.clear();
   });
 
-  it('initializes from persisted theme, toggles dark/light, and survives storage errors', () => {
+  it('hydrates a persisted light theme and toggles between light and dark with persistence', () => {
     localStorage.setItem(THEME_STORAGE_KEY, 'light');
     mounted = mount(App, { target });
     flushSync();
@@ -48,6 +48,11 @@ describe('App studio shell behavior', () => {
     expect(button.getAttribute('aria-label')).toBe(
       'Switch to light paper theme',
     );
+  });
+
+  it('still toggles theme in the DOM when localStorage.setItem throws', () => {
+    mounted = mount(App, { target });
+    flushSync();
 
     vi.stubGlobal('localStorage', {
       getItem: () => null,
@@ -55,11 +60,30 @@ describe('App studio shell behavior', () => {
         throw new DOMException('blocked', 'SecurityError');
       },
     });
+
+    const button = target.querySelector<HTMLButtonElement>(
+      'button[aria-label*="theme"]',
+    )!;
     expect(() => {
       button.click();
       flushSync();
     }).not.toThrow();
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+  });
+
+  it('falls back to dark theme on mount when localStorage.getItem throws', () => {
+    vi.stubGlobal('localStorage', {
+      getItem: () => {
+        throw new DOMException('blocked', 'SecurityError');
+      },
+      setItem: () => {},
+    });
+
+    expect(() => {
+      mounted = mount(App, { target });
+      flushSync();
+    }).not.toThrow();
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
   });
 
   it('toggles the songs rail open/closed and keeps ARIA state synchronized', () => {
