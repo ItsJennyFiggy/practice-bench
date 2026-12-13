@@ -1,0 +1,141 @@
+# PracticeBench Design Deltas (Stitch Prototypes → Canonical Implementation)
+
+This file tracks every intentional difference between the exported static Stitch HTML prototypes in `design/exports/` and the desired production Tauri/Svelte implementation.
+
+> **For implementation agents:** Treat `DESIGN.md` + `design/exports/*/code.html` as the layout and component foundation, **NEVER copy Stitch's generated `tailwind.config` verbatim**, and **always apply the overrides below**.
+
+---
+
+## Exported Screen Inventory
+
+| Screen | Reference | Status |
+|---|---|---|
+| **Screen 1 — Workstation (Active Loop + Speed Ramp)** | `design/exports/workstation-v2/` | Approved baseline (with deltas below) |
+| **Screen 2 — MIDI Map Mode** | `design/exports/midi-map-v2/` | Approved baseline (with deltas below) |
+| **Screen 3 — Popovers & Top Chrome** | `design/exports/popovers-v1/` | Approved top chrome & popover contents (with deltas below) |
+| **Screen 4A — Offline / Missing Audio File** | `design/exports/offline-v1/` | Approved full unobstructed top chrome, Stage Header & offline recovery (with deltas below) |
+| **Screen 4B — First-Launch Empty State** | `design/exports/empty-state-v1/` | Approved calm empty shell (with copy/dimming cleanup below) |
+| **Screen 5 — Settings Modal** | `design/exports/settings-v1/` | Approved modal structure & controls (with deltas below) |
+
+---
+
+## Audit-Verified Token & Accessibility Guardrails (Non-Negotiable in Svelte)
+
+1. **Canonical `DESIGN.md` Tokens Only (Never Copy Stitch's Tailwind Config):**
+   - Use audited studio inks (`#ECEEF2` primary text, `#A0A7B5` muted, `#858D9D` subtle, `#111214`/`#0A1318`/`#091A12`/`#1A0808` dark button inks, `#F25F61` crimson error) — never pure `#000000`, generic `#ef4444`/`#9ca3af`, or reusing playhead `#F5F6F8` on body text.
+   - Enforce `border-control` (`#646D80`, WCAG 1.4.11 ≥ 3:1) on interactive inputs, selects, and secondary button outlines (not `#2A2E37` pane dividers).
+   - Standardize Level-3 popover/modal surfaces cleanly (either `#1E2126` with `#3E4451` border, or `#262A31` paired with ≥ `#6C7589` control borders and `#A0A7B5` captions so contrast stays ≥ 3:1 / 4.5:1).
+   - Enforce `font-feature-settings: "tnum" 1, "zero" 1` (tabular numerals + slashed zeros) on all timecodes, BPM, tempo %, pitch, keycaps, and pass readouts.
+   - Enforce canonical radii (`4px` badges/keycaps, `6px` buttons/encoders, `8px` popovers/modals/search) and the **11px minimum font floor** (no `10px` badges).
+   - Enforce consistent **sentence case** across UI buttons/controls (`Import audio`, `Hold tempo`, `Click sound`, `Previous checkpoint`, `Restart checkpoint`).
+2. **Keyboard Focus Rings:**
+   - Never strip focus rings (`focus:ring-0` banned). Every focusable control must render a crisp `:focus-visible` ring (`2px solid accent-primary`, `2px` offset) supporting full `Tab`/`F6` navigation.
+3. **True 2D Canvas 6-Layer Z-Order:**
+   - Replace Stitch's ~960 SVG `<rect>` bars with HiDPI `devicePixelRatio` HTML5 2D `<canvas>` respecting the canonical 6-layer Z-order so outside-loop dimming (65% opacity) visibly dims waveform bars outside active A–B bounds.
+
+---
+
+## Global / Cross-Screen Deltas
+
+1. **Viewport Fit & Pinned Bottom Action Bar:**
+   - Root shell uses `h-screen w-screen overflow-hidden flex flex-col` so the Top Dock (`52px`) and Bottom Action Bar (`28px`) remain pinned at all supported desktop heights (`≥ 640px`).
+   - Remove the legacy `L Release` keycap hint from the Bottom Action Bar (since `Toggle Loop A–B` already preserves bounds when turned off).
+2. **Optical Button Text Vertical Alignment:**
+   - Use balanced `inline-flex items-center justify-center` with clean vertical optical alignment across all buttons, toggles, and badges (fixing Stitch's slightly top-heavy text baseline).
+3. **macOS Window Chrome & Center Stage Header:**
+   - Reserve the top-left of the `248px` Left Rail for macOS traffic lights (`● ● ●`) + sidebar collapse toggle.
+   - Place the slim `36px` **Stage Header** directly above the Overview Scrubber in the fluid Center Stage:
+     - **Left:** Song Title (`Alicia`) + inline Version Switcher pills (`Original Master · MP3` | `Piano Transcription · FLAC` | `+ Version`).
+     - **Right:** **`Track BPM: 112 [Tap]`** (eliminating any hidden popover under the top-bar `Tempo` encoder).
+4. **Song & Version Naming, Inline Rename & Multi-File Import:**
+   - Audio files are strictly **read-only in-place**. On import, `Song.title` and `Track.label` default cleanly from audio metadata / filename (without extension), and both are freely renameable in the UI (stored in SQLite) without ever renaming files on disk/NAS.
+   - **Discoverable inline rename (no hidden context menus):** Hovering the Song title in the Stage Header reveals a muted `✎` icon (click or double-click turns it into an inline input: `Enter` saves, `Esc` cancels). Hovering the active Version pill reveals a subtle `⋯` menu (`Rename version`, `Reveal in Finder`, `Remove version`). Hovering any Song or Version row in the Left Rail reveals a subtle `⋯` menu (`Rename`, `Add version`, `Reveal in Finder`, `Remove`); double-click also works.
+   - **Multi-file import:** Dropping/selecting 1+ files into the Empty State or Left Rail creates one 1-track Song per file. Dropping/selecting 1+ files onto an *open Song* (or clicking `+ Version`) adds them as new Versions under that Song. Dragging one Song onto another in the Left Rail merges it as a Version.
+5. **Adobe-Style Draggable Numeric Inputs (Scrubber Physics):**
+   - All numeric studio inputs (`Tempo`, `Pitch`, `Track BPM`, checkpoint `BPM` & `Timestamp`) support click-and-drag scrubbing (`ew-resize` cursor: drag left/down to decrease, right/up to increase; hold `Shift` for fine increments; single-click to type; double-click to reset). Sensitivity tuned during implementation (~4px/step normal, ~16px/fine-step).
+6. **Version Pills Overflow Behavior in Stage Header:**
+   - Individual version pills cap at `max-width: 220px` with ellipsis truncation and full-name hover tooltip; overflow collapses into a compact `+N ▾` menu right before `+ Version` so `Track BPM [112] [Tap]` stays pinned cleanly on the right edge.
+
+---
+
+## Top Transport Dock Deltas
+
+1. **Transport vs. Checkpoint Navigation Grouping:**
+   - Separate primary playback from checkpoint navigation: **`[ || ]`** (solid amber Play/Pause, first on left) → `8px` gap → symmetric 3-button segmented group **`[ ⏮ | ↺ | ⏭ ]`** (Previous checkpoint · **Restart checkpoint** · Next checkpoint). Always label `↺` explicitly as **`Restart checkpoint`** (never bare `"Restart"`).
+2. **Tinted Active Toggle Parity (`Count-In`, `Loop A–B`, `Speed Ramp`):**
+   - Keep solid high-intensity amber strictly for Play/Pause; render active `Count-In`, `Loop A–B`, and `Speed Ramp` as calmer tinted studio toggles (12–15% accent fill + 1px accent border + high-contrast accent text/icon, ensuring cerulean `Loop A–B` clears ≥ 5:1).
+3. **Tempo/Pitch Encoder Readout Size:**
+   - Use `13px–14px` JetBrains Mono Semibold in the `52px` top dock (instead of bulky `16px`) so readouts stay spacious without crowding.
+4. **Volume / Metronome Icon:**
+   - Use a standard **speaker icon (`volume_up`)** to open the Track/Metronome Volume & Output popover.
+
+---
+
+## Screen 1 (`workstation-v2`) Specific Deltas
+
+1. **Timeline Math Accuracy:**
+   - Zoomed Checkpoint Lane renders only flags whose timestamps fall inside the visible zoomed viewport (all checkpoints remain visible as tiny ticks on the full-song Overview Scrubber).
+2. **Plain-English Cue Label:**
+   - Use **`Cue during playback`** consistently (instead of `"Pre-Cue"`) with tooltip: *"Plays audible beats right before continuous playback reaches this checkpoint; leave off for rubato or tempo changes"*, keeping **`Count-in`** strictly for starting/jumping to a checkpoint.
+
+---
+
+## Screen 2 (`midi-map-v2`) Specific Deltas
+
+1. **MIDI Mappings Panel — 2-Line Row Layout (Fixes Overflow & Removes Tiny `⊘`):**
+   - Commit to a clean **2-line row** for every action in the `280px` `MIDI MAPPINGS` panel:
+     - **Line 1:** Action name (left) + crisp text action on right (`Global · Disable`, `Override · Reset`, `Clear`, or `Cancel` when armed — no microscopic `⊘` glyph).
+     - **Line 2:** Binding pill cleanly left-aligned underneath (`Sostenuto (CC66)`, `A0 + B0`, `+ Bind`, `Disabled for song`, or when armed: **`● Press key, chord, or pedal…`** — drop `"Listening —"` preamble so it never truncates).
+2. **Bound Top-Bar Indicator Contrast:**
+   - Give any mapped violet corner dot a `1px` dark `#111214` halo ring (and drop the violet dot on top of solid amber Play/Pause, relying on the crisp violet outline + right-drawer hover sync so contrast never collapses to `1.15:1`).
+3. **Live MIDI Monitor Timestamps:**
+   - Drop `"now"` and `"1.2s"` completely; show only the latest 1–2 raw incoming MIDI events (`● CH1 · Note A0 (Vel 64)`) with a brief violet pulse on the status dot when a message arrives.
+
+---
+
+## Screen 3 (`popovers-v1`) Specific Deltas
+
+1. **Popover Anchoring & Single-Open Behavior:**
+   - Only **one** popover opens at a time, anchored directly beneath its trigger button with a crisp upward pointer caret (`▲`) and click-outside / `Esc` / re-click dismissal.
+2. **Eliminate Hidden `TRACK TEMPO` Popover:**
+   - `Track BPM: 112 [Tap]` lives on the right side of the Center Stage Header. Top-bar `Tempo` stays a pure playback speed control.
+3. **Explicit Split-Button Divider on `[ Loop A–B | ▾ ]`:**
+   - Crisp `1px` vertical hairline separating toggle (`Loop A–B`) from settings dropdown (`▾`).
+4. **Loop BPM Inheritance Hint Clarity:**
+   - Display explicit muted helper line beneath the input when inheriting: **`Inherited from Theme A`** (or **`Inherited from Track BPM`**), clearing if manually overridden.
+5. **`VOLUME & OUTPUT` Stray Green Dot & Procedural Click Synthesis:**
+   - Remove the header dot; place the emerald connected dot beside the active device name (`Output: ● Roland FP-60X (USB)`). Synthesize click sounds (`Woodblock`, `Soft`, `Digital`) procedurally in Rust (`audio/metronome.rs`) — zero external audio samples or third-party licenses.
+
+---
+
+## Screen 4A (`offline-v1`) Specific Deltas
+
+1. **Offline Indicator Glyph (CVD-Safe):**
+   - Replace Stitch's murky hollow crimson circle (`Clair de Lune`) and `10px` filled `!` circles with one consistent, CVD-safe **warning triangle (`⚠` / SVG triangle-exclamation ≥ 12px)** paired with hover tooltip (*"Audio file offline"* / *"1 offline track"*). Do **not** use a bare colored dot.
+2. **`Switch to <Version>` Link Rule & Middle-Truncation:**
+   - Show `Switch to <Label>` (truncated at `max-width: 180px`) only when ≥1 other version under the same Song is currently available (first available; omit if none online). Use **middle-truncation** on the missing file path (`/Volumes/music/…/Alicia_Piano_Transcription.flac`).
+3. **Inactive Loop Visuals When Offline:**
+   - When `Loop A–B` is OFF (or track is offline), render loop bounds only as dimmed ghosted handles with **zero** blue wash.
+4. **Consistent `Cue during playback` Label:**
+   - Use `"Cue during playback"` consistently on both the checkpoint tag and the accordion toggle.
+5. **NAS Volume Re-Check & Sibling Relink:**
+   - Clicking `Retry` re-checks all offline tracks; relocating one moved file via `Relocate file…` detects sibling missing files in the same new directory and offers a 1-click toast (*"Found N other missing files in this folder — Relink all?"*).
+
+---
+
+## Screen 4B (`empty-state-v1`) Specific Deltas
+
+1. **Remove Defensive / Slop Copy:**
+   - *Stitch prototype:* Included `"FLAC, MP3, or WAV — read-only in place, never copied or modified."`, `"Files are referenced read-only in place."`, and the `"Tip: Drop multiple versions..."` footer.
+   - *Desired:* Keep empty-state copy terse and studio-like: Left Rail shows only `"No songs yet"`; Center dropzone shows `"Drop audio files to start"`, `"FLAC, MP3, or WAV"`, `[Import audio…]`, and `[Configure MIDI]` (zero em-dash prose or tutorial tips).
+2. **Uniformly Dimmed Playback Controls:**
+   - *Stitch prototype:* Left `00:00.0`, `Tempo`, and `Pitch` bright/active while `Play`, `Count-In`, and `Loop A–B` were dimmed.
+   - *Desired:* When no track is loaded, dim and disable **all** playback controls uniformly (`00:00.0` / `--:--.-`, `Tempo`, `Pitch`, `Play`, checkpoint nav, `Count-In`, `Loop A–B`, `Speed Ramp`).
+
+---
+
+## Screen 5 (`settings-v1`) Specific Deltas
+
+1. **Left Category Nav Width & `Preview` Pill:**
+   - *Stitch prototype:* `"Preview"` pill next to `"Tablet Companion"` clipped against the `180px` left nav divider.
+   - *Desired:* Widen the Settings category rail to `200px` (or shorten label to **`Companion`** + compact `Preview` pill) so it never clips.
