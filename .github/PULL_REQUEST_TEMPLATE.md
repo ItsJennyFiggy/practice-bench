@@ -1,8 +1,8 @@
 ## Mental Model Delta
 
 - **Modules changed & why:**
-- **Invariants added/modified (`ARCHITECTURE.md`):**
-- **Behavioral tests proving the change:**
+- **Invariants added/modified (`ARCHITECTURE.md`):** _(write `None` if unchanged)_
+- **Behavioral tests proving the change:** _(write `N/A` if docs/config only)_
 
 ## Checklist
 
