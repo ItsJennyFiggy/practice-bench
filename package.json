@@ -9,7 +9,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json --noEmit",
-    "test": "vitest run --passWithNoTests",
+    "test": "vitest run",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -21,6 +21,7 @@
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^26.6.12",
+    "happy-dom": "^21.0.4",
     "prettier": "^3.10.2",
     "prettier-plugin-svelte": "^4.2.0",
     "svelte": "^5.61.0",
