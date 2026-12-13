@@ -1,21 +1,21 @@
-# PracticeBench Design Deltas (Stitch Prototypes → Canonical Implementation)
+# PracticeBench Design Deltas (Canonical Implementation Overrides)
 
-This file tracks every intentional difference between the exported static Stitch HTML prototypes in `design/exports/` and the desired production Tauri/Svelte implementation.
+This file tracks every intentional implementation override and audit guardrail paired with [`DESIGN.md`](../DESIGN.md) for the production Tauri/Svelte application.
 
-> **For implementation agents:** Treat `DESIGN.md` + `design/exports/*/code.html` as the layout and component foundation, **NEVER copy Stitch's generated `tailwind.config` verbatim**, and **always apply the overrides below**.
+> **For implementation agents:** Use [`DESIGN.md`](../DESIGN.md) as the token and layout baseline, never introduce generic Tailwind defaults or `backdrop-filter`, and always apply the overrides below.
 
 ---
 
-## Exported Screen Inventory
+## Screen Coverage
 
-| Screen | Reference | Status |
+| Screen | Scope | Status |
 |---|---|---|
-| **Screen 1 — Workstation (Active Loop + Speed Ramp)** | `design/exports/workstation-v2/` | Approved baseline (with deltas below) |
-| **Screen 2 — MIDI Map Mode** | `design/exports/midi-map-v2/` | Approved baseline (with deltas below) |
-| **Screen 3 — Popovers & Top Chrome** | `design/exports/popovers-v1/` | Approved top chrome & popover contents (with deltas below) |
-| **Screen 4A — Offline / Missing Audio File** | `design/exports/offline-v1/` | Approved full unobstructed top chrome, Stage Header & offline recovery (with deltas below) |
-| **Screen 4B — First-Launch Empty State** | `design/exports/empty-state-v1/` | Approved calm empty shell (with copy/dimming cleanup below) |
-| **Screen 5 — Settings Modal** | `design/exports/settings-v1/` | Approved modal structure & controls (with deltas below) |
+| **Screen 1 — Workstation (Active Loop + Speed Ramp)** | Main studio layout, 3-lane timeline, inline checkpoint accordion, Speed Ramp | Approved baseline (with deltas below) |
+| **Screen 2 — MIDI Map Mode** | `MIDI MAP MODE` strip, `MIDI MAPPINGS` drawer, `LIVE MIDI MONITOR` | Approved baseline (with deltas below) |
+| **Screen 3 — Popovers & Top Chrome** | macOS overlay chrome, Stage Header, `Loop Settings` & `Volume & Output` popovers | Approved top chrome & popover contents (with deltas below) |
+| **Screen 4A — Offline / Missing Audio File** | Full unobstructed chrome, Stage Header `Track BPM [Tap]`, Offline Recovery Banner | Approved recovery behavior (with deltas below) |
+| **Screen 4B — First-Launch Empty State** | Calm empty workstation shell and uniformly dimmed transport controls | Approved empty shell (with copy/dimming cleanup below) |
+| **Screen 5 — Settings Modal** | Studio settings modal categories, appearance theme switcher, JSON backup | Approved modal structure & controls (with deltas below) |
 
 ---
 
