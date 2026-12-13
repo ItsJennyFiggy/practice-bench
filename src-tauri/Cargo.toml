@@ -1,0 +1,19 @@
+[package]
+name = "practice-bench"
+version = "0.1.0"
+description = "Fast, local-first desktop music practice workstation"
+license = "MIT"
+edition = "2021"
+default-run = "practice-bench"
+
+[lib]
+name = "practice_bench_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tauri = { version = "2.13", features = [] }
