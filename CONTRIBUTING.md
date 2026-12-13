@@ -14,7 +14,7 @@
 
 ## Local Checks
 
-Once the application scaffold is present, verify changes locally before opening a PR:
+Verify changes locally before opening a PR:
 
 ```sh
 cargo fmt --manifest-path src-tauri/Cargo.toml --check

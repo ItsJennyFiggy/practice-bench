@@ -10,7 +10,7 @@ Fast, local-first desktop music practice workstation built with Tauri v2 (Rust) 
 - Node.js `24+`
 - [Tauri v2 OS prerequisites](https://v2.tauri.app/start/prerequisites/)
 
-Once the application scaffold lands in the next PR:
+Start the desktop development app:
 
 ```sh
 npm install
@@ -19,7 +19,7 @@ npm run tauri dev
 
 ## Verification
 
-Once the application scaffold is in place, run:
+Run local checks before opening a PR:
 
 ```sh
 cargo fmt --manifest-path src-tauri/Cargo.toml --check
