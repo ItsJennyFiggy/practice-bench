@@ -1,0 +1,7 @@
+# Agent & Contributor Guidelines
+
+- **Standalone Public Repository:** Keep this repository 100% standalone and organization-agnostic. Never commit internal infrastructure references, private CI or workflow dependencies, proprietary hostnames, or internal issue-tracker IDs. Keep all public documentation self-contained and truthful to what is currently implemented.
+- **Module Boundaries:** Enforce strict separation across `src-tauri/src/{audio,midi,library,commands}` and `src/lib/api.ts` (see `ARCHITECTURE.md`).
+- **PR Craft & Readability:** Always format code idiomatically (`cargo fmt`, Prettier); never hand-compress lines to fit a LOC budget. Target ≤ 500 non-generated LOC per PR (split by concern when larger), fill out the Mental Model Delta, and run an independent multi-perspective review (spec fidelity, security/stack practices, code quality/accessibility/tests) before requesting merge.
+- **Behavioral Testing:** Keep PRs focused (~3–10 behavioral tests per PR). Never add tautological tests for constants, getters, thin IPC wrappers, CSS substring greps, mock mirrors, or third-party library internals.
+- **Design System & UI Quality:** Style strictly from `DESIGN.md` and `src/styles/tokens.css`. Never use `backdrop-filter`, pure `#000000` button ink, or `focus:ring-0`. Enforce `:focus-visible` outlines (`2px solid`), `11px` minimum font size, sentence-case UI labels, and `"tnum" 1, "zero" 1` on numeric readouts. Never ship dead/unwired shortcut hints or unguarded `localStorage` calls.
