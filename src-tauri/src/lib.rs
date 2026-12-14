@@ -1,10 +1,53 @@
 pub mod audio;
+pub mod commands;
 pub mod library;
 pub mod midi;
+
+use tauri::Manager;
 
 /// Launches the PracticeBench Tauri application.
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            let data_dir = app.path().app_data_dir()?;
+            let state = commands::AppState::open_in_dir(&data_dir)?;
+            app.manage(state);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::library::list_songs,
+            commands::library::get_song,
+            commands::library::get_track,
+            commands::library::list_tracks,
+            commands::library::import_track_as_song,
+            commands::library::add_version,
+            commands::library::rename_song,
+            commands::library::rename_track,
+            commands::library::set_track_default_bpm,
+            commands::library::set_active_track,
+            commands::library::move_track,
+            commands::library::delete_track,
+            commands::library::delete_song,
+            commands::library::list_checkpoints,
+            commands::library::add_checkpoint,
+            commands::library::update_checkpoint,
+            commands::library::delete_checkpoint,
+            commands::library::is_track_online,
+            commands::library::list_offline_tracks,
+            commands::library::relink_track,
+            commands::library::discover_sibling_relinks,
+            commands::library::export_library_to_file,
+            commands::library::import_library_from_file,
+            commands::preferences::list_midi_bindings,
+            commands::preferences::upsert_global_midi_binding,
+            commands::preferences::delete_global_midi_binding,
+            commands::preferences::upsert_song_midi_override,
+            commands::preferences::reset_song_midi_override,
+            commands::preferences::get_setting,
+            commands::preferences::set_setting,
+            commands::preferences::delete_setting,
+            commands::preferences::list_settings,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running PracticeBench application");
 }
