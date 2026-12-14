@@ -1,10 +1,15 @@
 pub mod decoder;
 pub mod metronome;
+pub mod output;
 pub mod transport;
 pub mod waveform;
 
 pub use decoder::{DecodedAudio, decode_audio_file, decode_waveform_overview};
 pub use metronome::{ClickSound, MixerSettings, mix_sample, synthesize_click};
+pub use output::{
+    AudioOutputDeviceInfo, LiveAudioStream, PlaybackRenderer, list_output_devices,
+    open_output_stream,
+};
 pub use transport::{
     CheckpointMarker, ScheduledClick, TransportController, compute_jump_count_in,
     compute_playback_cues, resolve_checkpoint_bpm,

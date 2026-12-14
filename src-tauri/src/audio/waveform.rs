@@ -12,6 +12,8 @@ pub enum AudioError {
     UnsupportedTrack(&'static str),
     #[error("invalid audio input: {0}")]
     InvalidInput(&'static str),
+    #[error("audio output error: {0}")]
+    Output(String),
 }
 
 /// Downsampled Peak and RMS waveform envelope extracted from decoded audio frames.
