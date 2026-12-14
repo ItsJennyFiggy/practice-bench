@@ -8,8 +8,8 @@ pub mod waveform;
 pub use decoder::{DecodedAudio, decode_audio_file, decode_waveform_overview};
 pub use metronome::{ClickSound, MixerSettings, mix_sample, synthesize_click};
 pub use output::{
-    AudioOutputDeviceInfo, LiveAudioStream, PlaybackRenderer, list_output_devices,
-    open_output_stream,
+    AudioOutputDeviceInfo, AudioOutputHost, AudioStreamInfo, LiveAudioStream, PlaybackRenderer,
+    list_output_devices, open_output_stream,
 };
 pub use session::{LoadedTrackAudio, PlaybackSession, TransportSnapshot};
 pub use transport::{
