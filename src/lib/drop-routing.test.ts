@@ -14,9 +14,9 @@ describe('planAudioDrop', () => {
     });
   });
 
-  it('routes audio files dropped on an open song to version additions', () => {
+  it('routes audio files dropped on a song (open stage or rail row) to version additions', () => {
     const plan = planAudioDrop(['/music/piano_stem.mp3', '/music/alt.ogg'], {
-      kind: 'open-song',
+      kind: 'song',
       songId: 'song-42',
     });
 

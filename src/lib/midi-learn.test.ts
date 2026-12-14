@@ -31,6 +31,29 @@ describe('midi-learn state machine', () => {
     expect(nextState).toEqual({ active: true, armed: null });
   });
 
+  it('binds only the most recently armed action when the target switches mid-listen', () => {
+    const active = enterMidiMapMode(createMidiLearnState());
+    const firstArmed = armMidiAction(active, {
+      scope: 'global',
+      songId: null,
+      action: 'play_pause',
+    });
+    const switched = armMidiAction(firstArmed, {
+      scope: 'song',
+      songId: 'song-7',
+      action: 'next_checkpoint',
+    });
+
+    const { committed } = captureMidiTrigger(switched, { kind: 'cc', cc: 64 });
+
+    expect(committed).toEqual({
+      scope: 'song',
+      songId: 'song-7',
+      action: 'next_checkpoint',
+      trigger: { kind: 'cc', cc: 64 },
+    });
+  });
+
   it('cancels an armed action without committing a binding', () => {
     const active = enterMidiMapMode(createMidiLearnState());
     const armed = armMidiAction(active, {

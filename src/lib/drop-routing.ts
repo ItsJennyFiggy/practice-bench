@@ -5,8 +5,11 @@ export const SUPPORTED_AUDIO_EXTENSIONS = [
   '.ogg',
 ] as const;
 
-export type DropTarget =
-  { kind: 'library' } | { kind: 'open-song'; songId: string };
+/**
+ * `library`: empty state or empty rail space (each file becomes a new song).
+ * `song`: the open song on the stage or a hovered song row in the rail.
+ */
+export type DropTarget = { kind: 'library' } | { kind: 'song'; songId: string };
 
 export type DropPlan =
   | { kind: 'import-songs'; paths: string[]; ignoredCount: number }
@@ -38,7 +41,7 @@ export function planAudioDrop(
   if (valid.length === 0) {
     return { kind: 'none', ignoredCount };
   }
-  if (target.kind === 'open-song') {
+  if (target.kind === 'song') {
     return {
       kind: 'add-versions',
       songId: target.songId,
