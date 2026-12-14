@@ -5,7 +5,7 @@ use practice_bench_lib::library::LibraryError;
 use tempfile::TempDir;
 
 #[test]
-fn app_state_open_in_dir_creates_nested_directory_and_persists_library_across_reopen() {
+fn app_state_creates_missing_data_folder_and_persists_across_restarts() {
     let temp = TempDir::new().expect("tempdir");
     let data_dir = temp.path().join("nested").join("app-data");
 
