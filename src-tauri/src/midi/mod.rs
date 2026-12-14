@@ -1,6 +1,11 @@
+pub mod bridge;
 pub mod matcher;
 pub mod parser;
 
+pub use bridge::{
+    DEFAULT_LIVE_MONITOR_CAPACITY, LiveMidiSession, MidiBridgeError, MidiBridgeState,
+    MidiConnectionState, PortReconcileAction, list_midi_input_ports, open_midi_input,
+};
 pub use matcher::{
     BindingResolver, DEFAULT_CC_THRESHOLD, DEFAULT_CHORD_WINDOW_MS, MidiMatcher, MidiTrigger,
     PracticeAction, SongOverride,
