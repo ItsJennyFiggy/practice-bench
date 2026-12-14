@@ -1,9 +1,11 @@
 pub mod checkpoints;
+pub mod export;
 pub mod fingerprint;
 pub mod migrations;
 pub mod models;
 pub mod relink;
 pub mod store;
 
+pub use export::LibraryImportSummary;
 pub use models::{Checkpoint, FileFingerprint, LibraryError, SiblingRelinkCandidate, Song, Track};
 pub use store::LibraryStore;
