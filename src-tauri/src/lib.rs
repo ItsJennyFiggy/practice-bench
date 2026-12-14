@@ -1,4 +1,5 @@
 pub mod library;
+pub mod midi;
 
 /// Launches the PracticeBench Tauri application.
 pub fn run() {
