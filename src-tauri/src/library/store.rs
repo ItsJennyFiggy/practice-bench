@@ -1,9 +1,12 @@
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
+use uuid::Uuid;
 
+use super::fingerprint::{default_display_name, fingerprint_file};
 use super::migrations;
-use super::models::LibraryError;
+use super::models::{FileFingerprint, LibraryError, Song, Track};
 
 /// SQLite-backed store handle for the local PracticeBench library.
 pub struct LibraryStore {
@@ -33,4 +36,259 @@ impl LibraryStore {
     pub fn connection(&self) -> &Connection {
         &self.conn
     }
+
+    /// Imports an audio file read-only as a new song with one initial track.
+    pub fn import_track_as_song(
+        &mut self,
+        path: &Path,
+        title: Option<&str>,
+        label: Option<&str>,
+        default_bpm: Option<f64>,
+    ) -> Result<(Song, Track), LibraryError> {
+        let resolved_title = resolve_name(title, path, "song title cannot be empty")?;
+        let prepared = PreparedTrack::from_disk(path, label, default_bpm)?;
+
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now = now_unix_ms();
+        let song_id = Uuid::new_v4().to_string();
+
+        tx.execute(
+            "INSERT INTO songs (id, title, active_track_id, created_at, updated_at) VALUES (?1, ?2, NULL, ?3, ?4)",
+            params![song_id, resolved_title, now, now],
+        )?;
+        let track = insert_track(&tx, &song_id, &prepared, 0, now)?;
+        tx.execute(
+            "UPDATE songs SET active_track_id = ?1 WHERE id = ?2",
+            params![track.id, song_id],
+        )?;
+        tx.commit()?;
+
+        let song = Song {
+            id: song_id,
+            title: resolved_title,
+            active_track_id: Some(track.id.clone()),
+            created_at: now,
+            updated_at: now,
+        };
+        Ok((song, track))
+    }
+
+    /// Adds a version track to an existing song and restores `active_track_id` if unset.
+    pub fn add_version(
+        &mut self,
+        song_id: &str,
+        path: &Path,
+        label: Option<&str>,
+        default_bpm: Option<f64>,
+    ) -> Result<Track, LibraryError> {
+        let prepared = PreparedTrack::from_disk(path, label, default_bpm)?;
+
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let song = query_song(&tx, song_id)?;
+        let sort_order: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM tracks WHERE song_id = ?1",
+            params![song_id],
+            |row| row.get(0),
+        )?;
+
+        let track = insert_track(&tx, song_id, &prepared, sort_order, now_unix_ms())?;
+        let updated_at = next_timestamp(song.updated_at);
+        tx.execute(
+            "UPDATE songs SET active_track_id = COALESCE(active_track_id, ?1), updated_at = ?2 WHERE id = ?3",
+            params![track.id, updated_at, song_id],
+        )?;
+        tx.commit()?;
+        Ok(track)
+    }
+
+    /// Fetches a song by ID.
+    pub fn get_song(&self, song_id: &str) -> Result<Song, LibraryError> {
+        query_song(&self.conn, song_id)
+    }
+
+    /// Fetches a track by ID.
+    pub fn get_track(&self, track_id: &str) -> Result<Track, LibraryError> {
+        query_track(&self.conn, track_id)
+    }
+
+    /// Lists all tracks belonging to a song in ascending `sort_order`.
+    pub fn list_tracks(&self, song_id: &str) -> Result<Vec<Track>, LibraryError> {
+        query_song(&self.conn, song_id)?;
+        let mut stmt = self.conn.prepare(
+            "SELECT id, song_id, label, file_path, file_size, fingerprint, default_bpm, sort_order, created_at, updated_at
+             FROM tracks WHERE song_id = ?1 ORDER BY sort_order ASC, created_at ASC",
+        )?;
+        let rows = stmt.query_map(params![song_id], row_to_track)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+}
+
+struct PreparedTrack {
+    file_path: String,
+    label: String,
+    fingerprint: FileFingerprint,
+    file_size_i64: i64,
+    default_bpm: Option<f64>,
+}
+
+impl PreparedTrack {
+    // Prepare UTF-8 path, label, validation, and disk fingerprint before starting a SQLite transaction.
+    fn from_disk(
+        path: &Path,
+        label: Option<&str>,
+        default_bpm: Option<f64>,
+    ) -> Result<Self, LibraryError> {
+        let file_path = path
+            .to_str()
+            .map(ToOwned::to_owned)
+            .ok_or(LibraryError::InvalidInput("audio path must be valid UTF-8"))?;
+        let label = resolve_name(label, path, "track label cannot be empty")?;
+        if let Some(bpm) = default_bpm
+            && (!bpm.is_finite() || bpm <= 0.0)
+        {
+            return Err(LibraryError::InvalidInput(
+                "default BPM must be positive and finite",
+            ));
+        }
+        let fingerprint = fingerprint_file(path)?;
+        let file_size_i64 = i64::try_from(fingerprint.file_size)
+            .map_err(|_| LibraryError::InvalidInput("file size exceeds SQLite integer range"))?;
+        Ok(Self {
+            file_path,
+            label,
+            fingerprint,
+            file_size_i64,
+            default_bpm,
+        })
+    }
+}
+
+fn insert_track(
+    tx: &Transaction<'_>,
+    song_id: &str,
+    prepared: &PreparedTrack,
+    sort_order: i64,
+    timestamp: i64,
+) -> Result<Track, LibraryError> {
+    let id = Uuid::new_v4().to_string();
+    tx.execute(
+        "INSERT INTO tracks (id, song_id, label, file_path, file_size, fingerprint, default_bpm, sort_order, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            id,
+            song_id,
+            prepared.label,
+            prepared.file_path,
+            prepared.file_size_i64,
+            prepared.fingerprint.hash,
+            prepared.default_bpm,
+            sort_order,
+            timestamp,
+            timestamp,
+        ],
+    )?;
+
+    Ok(Track {
+        id,
+        song_id: song_id.to_string(),
+        label: prepared.label.clone(),
+        file_path: prepared.file_path.clone(),
+        file_size: prepared.fingerprint.file_size,
+        fingerprint: prepared.fingerprint.hash.clone(),
+        default_bpm: prepared.default_bpm,
+        sort_order,
+        created_at: timestamp,
+        updated_at: timestamp,
+    })
+}
+
+fn query_song(conn: &Connection, song_id: &str) -> Result<Song, LibraryError> {
+    conn.query_row(
+        "SELECT id, title, active_track_id, created_at, updated_at FROM songs WHERE id = ?1",
+        params![song_id],
+        |row| {
+            Ok(Song {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                active_track_id: row.get(2)?,
+                created_at: row.get(3)?,
+                updated_at: row.get(4)?,
+            })
+        },
+    )
+    .optional()?
+    .ok_or_else(|| LibraryError::NotFound {
+        entity: "song",
+        id: song_id.to_string(),
+    })
+}
+
+fn query_track(conn: &Connection, track_id: &str) -> Result<Track, LibraryError> {
+    conn.query_row(
+        "SELECT id, song_id, label, file_path, file_size, fingerprint, default_bpm, sort_order, created_at, updated_at
+         FROM tracks WHERE id = ?1",
+        params![track_id],
+        row_to_track,
+    )
+    .optional()?
+    .ok_or_else(|| LibraryError::NotFound {
+        entity: "track",
+        id: track_id.to_string(),
+    })
+}
+
+fn row_to_track(row: &Row<'_>) -> rusqlite::Result<Track> {
+    let raw_size: i64 = row.get(4)?;
+    let file_size = u64::try_from(raw_size).map_err(|_| {
+        rusqlite::Error::FromSqlConversionFailure(
+            4,
+            rusqlite::types::Type::Integer,
+            "negative track file_size".into(),
+        )
+    })?;
+    Ok(Track {
+        id: row.get(0)?,
+        song_id: row.get(1)?,
+        label: row.get(2)?,
+        file_path: row.get(3)?,
+        file_size,
+        fingerprint: row.get(5)?,
+        default_bpm: row.get(6)?,
+        sort_order: row.get(7)?,
+        created_at: row.get(8)?,
+        updated_at: row.get(9)?,
+    })
+}
+
+fn resolve_name(
+    explicit: Option<&str>,
+    path: &Path,
+    blank_msg: &'static str,
+) -> Result<String, LibraryError> {
+    match explicit {
+        Some(value) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                return Err(LibraryError::InvalidInput(blank_msg));
+            }
+            Ok(trimmed.to_string())
+        }
+        None => Ok(default_display_name(path)),
+    }
+}
+
+fn now_unix_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| i64::try_from(duration.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+// Guarantee monotonic `updated_at` advancement across sub-millisecond edits in fast operations.
+fn next_timestamp(previous: i64) -> i64 {
+    now_unix_ms().max(previous.saturating_add(1))
 }
