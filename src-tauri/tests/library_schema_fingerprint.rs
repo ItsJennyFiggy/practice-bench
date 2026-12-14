@@ -88,8 +88,8 @@ fn open_file_applies_schema_idempotently_and_enforces_foreign_key_cascades() {
 
         let conn = store.connection();
         conn.execute(
-            "INSERT INTO songs (id, title, notes, active_track_id, created_at, updated_at)
-             VALUES ('s1', 'Alicia', '', NULL, 1, 1)",
+            "INSERT INTO songs (id, title, active_track_id, created_at, updated_at)
+             VALUES ('s1', 'Alicia', NULL, 1, 1)",
             [],
         )
         .unwrap();

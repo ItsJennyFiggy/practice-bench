@@ -16,7 +16,6 @@ pub enum LibraryError {
 pub struct Song {
     pub id: String,
     pub title: String,
-    pub notes: String,
     pub active_track_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
