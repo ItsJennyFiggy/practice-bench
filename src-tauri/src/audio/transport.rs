@@ -116,6 +116,17 @@ impl TransportController {
         self.pending_checkpoint_ms = None;
     }
 
+    /// Advances transport position from the live audio clock, clearing count-in once the target is reached.
+    pub fn sync_playhead_ms(&mut self, position_ms: i64) {
+        self.position_ms = position_ms;
+        if let Some(target_ms) = self.pending_checkpoint_ms
+            && position_ms >= i64::try_from(target_ms).unwrap_or(i64::MAX)
+        {
+            self.pending_checkpoint_ms = None;
+            self.active_count_in.clear();
+        }
+    }
+
     /// Jumps to a checkpoint by ID, positioning at its first count-in beat if configured.
     pub fn jump_to_checkpoint(&mut self, id: &str) -> Option<i64> {
         let index = self.checkpoints.iter().position(|cp| cp.id == id)?;

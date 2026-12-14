@@ -1,6 +1,7 @@
 pub mod decoder;
 pub mod metronome;
 pub mod output;
+pub mod session;
 pub mod transport;
 pub mod waveform;
 
@@ -10,6 +11,7 @@ pub use output::{
     AudioOutputDeviceInfo, LiveAudioStream, PlaybackRenderer, list_output_devices,
     open_output_stream,
 };
+pub use session::{LoadedTrackAudio, PlaybackSession, TransportSnapshot};
 pub use transport::{
     CheckpointMarker, ScheduledClick, TransportController, compute_jump_count_in,
     compute_playback_cues, resolve_checkpoint_bpm,

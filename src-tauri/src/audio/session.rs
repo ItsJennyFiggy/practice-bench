@@ -1,0 +1,269 @@
+use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
+
+use super::decoder::DecodedAudio;
+use super::metronome::{ClickSound, MixerSettings};
+use super::output::PlaybackRenderer;
+use super::transport::{
+    CheckpointMarker, ScheduledClick, TransportController, compute_playback_cues,
+};
+use super::waveform::{AudioError, WaveformOverview, compute_waveform_overview};
+
+/// Observable playback and count-in state shared across the IPC boundary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransportSnapshot {
+    pub track_id: Option<String>,
+    pub is_playing: bool,
+    pub position_ms: i64,
+    pub duration_ms: u64,
+    pub active_count_in: Vec<ScheduledClick>,
+}
+
+/// Decoded waveform overview plus initial paused transport snapshot returned on track load.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LoadedTrackAudio {
+    pub track_id: String,
+    pub duration_ms: u64,
+    pub waveform: WaveformOverview,
+    pub snapshot: TransportSnapshot,
+}
+
+/// Coordinates deterministic checkpoint/count-in navigation with the shared `PlaybackRenderer`.
+pub struct PlaybackSession {
+    renderer: Arc<Mutex<PlaybackRenderer>>,
+    transport: Option<TransportController>,
+    active_track_id: Option<String>,
+    duration_ms: u64,
+    playback_cues: Vec<ScheduledClick>,
+}
+
+impl PlaybackSession {
+    pub fn new(sample_rate: u32, channels: u16) -> Result<Self, AudioError> {
+        let renderer = PlaybackRenderer::new(sample_rate, channels)?;
+        Ok(Self {
+            renderer: Arc::new(Mutex::new(renderer)),
+            transport: None,
+            active_track_id: None,
+            duration_ms: 0,
+            playback_cues: Vec::new(),
+        })
+    }
+
+    pub fn renderer(&self) -> Arc<Mutex<PlaybackRenderer>> {
+        Arc::clone(&self.renderer)
+    }
+
+    /// Loads decoded track audio, builds its waveform overview, and arms playback cues paused at `0ms`.
+    pub fn load_decoded_track(
+        &mut self,
+        track_id: String,
+        decoded: DecodedAudio,
+        track_default_bpm: Option<f64>,
+        checkpoints: Vec<CheckpointMarker>,
+        waveform_buckets: usize,
+    ) -> Result<LoadedTrackAudio, AudioError> {
+        let waveform = compute_waveform_overview(
+            &decoded.samples,
+            decoded.channels,
+            decoded.sample_rate,
+            waveform_buckets,
+        )?;
+        let duration_ms = decoded.duration_ms;
+        let cues = compute_playback_cues(track_default_bpm, &checkpoints);
+        let transport = TransportController::new(duration_ms, track_default_bpm, checkpoints);
+
+        {
+            let mut guard = self.lock_renderer()?;
+            guard.load_track(decoded);
+            guard.set_scheduled_clicks(&cues);
+        }
+
+        self.active_track_id = Some(track_id.clone());
+        self.duration_ms = duration_ms;
+        self.playback_cues = cues;
+        self.transport = Some(transport);
+
+        let snapshot = self.snapshot()?;
+        Ok(LoadedTrackAudio {
+            track_id,
+            duration_ms,
+            waveform,
+            snapshot,
+        })
+    }
+
+    /// Pauses playback and clears the loaded track, cues, and transport state.
+    pub fn unload_track(&mut self) -> Result<TransportSnapshot, AudioError> {
+        {
+            let mut guard = self.lock_renderer()?;
+            guard.set_playing(false);
+            guard.set_scheduled_clicks(&[]);
+            guard.seek_ms(0);
+        }
+        self.transport = None;
+        self.active_track_id = None;
+        self.duration_ms = 0;
+        self.playback_cues.clear();
+        self.snapshot()
+    }
+
+    /// Refreshes BPM and checkpoint cue schedules, clamping active pre-roll back to `0ms`.
+    pub fn sync_markers(
+        &mut self,
+        track_default_bpm: Option<f64>,
+        checkpoints: Vec<CheckpointMarker>,
+    ) -> Result<TransportSnapshot, AudioError> {
+        if self.active_track_id.is_none() {
+            return self.snapshot();
+        }
+        let cues = compute_playback_cues(track_default_bpm, &checkpoints);
+        let mut transport =
+            TransportController::new(self.duration_ms, track_default_bpm, checkpoints);
+
+        {
+            let mut guard = self.lock_renderer()?;
+            let live_ms = guard.position_ms();
+            if live_ms < 0 {
+                transport.seek_ms(0);
+                guard.seek_ms(0);
+            } else {
+                transport.seek_ms(u64::try_from(live_ms).unwrap_or(0));
+            }
+            guard.set_scheduled_clicks(&cues);
+        }
+
+        self.playback_cues = cues;
+        self.transport = Some(transport);
+        self.snapshot()
+    }
+
+    pub fn set_playing(&mut self, playing: bool) -> Result<TransportSnapshot, AudioError> {
+        if playing && self.active_track_id.is_none() {
+            return Err(AudioError::InvalidInput("no track loaded"));
+        }
+        {
+            let mut guard = self.lock_renderer()?;
+            guard.set_playing(playing);
+        }
+        self.snapshot()
+    }
+
+    pub fn seek_ms(&mut self, position_ms: u64) -> Result<TransportSnapshot, AudioError> {
+        let Some(transport) = self.transport.as_mut() else {
+            return Err(AudioError::InvalidInput("no track loaded"));
+        };
+        transport.seek_ms(position_ms);
+        let landed_ms = transport.position_ms();
+        {
+            let mut guard = self.lock_renderer()?;
+            guard.set_scheduled_clicks(&self.playback_cues);
+            guard.seek_ms(landed_ms);
+        }
+        self.snapshot()
+    }
+
+    pub fn jump_to_checkpoint(
+        &mut self,
+        checkpoint_id: &str,
+    ) -> Result<TransportSnapshot, AudioError> {
+        self.navigate(|transport| transport.jump_to_checkpoint(checkpoint_id))?
+            .ok_or(AudioError::InvalidInput("checkpoint not found"))
+    }
+
+    pub fn restart_checkpoint(&mut self) -> Result<TransportSnapshot, AudioError> {
+        self.navigate(|transport| Some(transport.restart_checkpoint()))?
+            .map_or_else(|| self.snapshot(), Ok)
+    }
+
+    pub fn previous_checkpoint(&mut self) -> Result<TransportSnapshot, AudioError> {
+        self.navigate(|transport| Some(transport.previous_checkpoint()))?
+            .map_or_else(|| self.snapshot(), Ok)
+    }
+
+    pub fn next_checkpoint(&mut self) -> Result<TransportSnapshot, AudioError> {
+        self.navigate(TransportController::next_checkpoint)?
+            .map_or_else(|| self.snapshot(), Ok)
+    }
+
+    pub fn set_mixer(&self, mixer: MixerSettings) -> Result<(), AudioError> {
+        self.lock_renderer()?.set_mixer(mixer);
+        Ok(())
+    }
+
+    pub fn set_click_sound(&self, sound: ClickSound) -> Result<(), AudioError> {
+        self.lock_renderer()?.set_click_sound(sound);
+        Ok(())
+    }
+
+    /// Reads the live audio position/playing state and synchronizes any active pre-roll state.
+    pub fn snapshot(&mut self) -> Result<TransportSnapshot, AudioError> {
+        let (is_playing, position_ms) = {
+            let guard = self.lock_renderer()?;
+            (guard.is_playing(), guard.position_ms())
+        };
+        let active_count_in = if let Some(transport) = self.transport.as_mut() {
+            transport.sync_playhead_ms(position_ms);
+            transport.active_count_in().to_vec()
+        } else {
+            Vec::new()
+        };
+        Ok(TransportSnapshot {
+            track_id: self.active_track_id.clone(),
+            is_playing,
+            position_ms,
+            duration_ms: self.duration_ms,
+            active_count_in,
+        })
+    }
+
+    fn navigate(
+        &mut self,
+        op: impl FnOnce(&mut TransportController) -> Option<i64>,
+    ) -> Result<Option<TransportSnapshot>, AudioError> {
+        let mut guard = lock_renderer_mutex(&self.renderer)?;
+        let Some(transport) = self.transport.as_mut() else {
+            return Err(AudioError::InvalidInput("no track loaded"));
+        };
+        transport.sync_playhead_ms(guard.position_ms());
+        let Some(landing_ms) = op(transport) else {
+            return Ok(None);
+        };
+        let merged = merge_clicks(transport.active_count_in(), &self.playback_cues);
+        guard.set_scheduled_clicks(&merged);
+        guard.seek_ms(landing_ms);
+        Ok(Some(TransportSnapshot {
+            track_id: self.active_track_id.clone(),
+            is_playing: guard.is_playing(),
+            position_ms: guard.position_ms(),
+            duration_ms: self.duration_ms,
+            active_count_in: transport.active_count_in().to_vec(),
+        }))
+    }
+
+    fn lock_renderer(&self) -> Result<std::sync::MutexGuard<'_, PlaybackRenderer>, AudioError> {
+        lock_renderer_mutex(&self.renderer)
+    }
+}
+
+fn lock_renderer_mutex(
+    renderer: &Mutex<PlaybackRenderer>,
+) -> Result<std::sync::MutexGuard<'_, PlaybackRenderer>, AudioError> {
+    renderer
+        .lock()
+        .map_err(|_| AudioError::Output("audio renderer lock poisoned".to_string()))
+}
+
+fn merge_clicks(count_in: &[ScheduledClick], cues: &[ScheduledClick]) -> Vec<ScheduledClick> {
+    let mut merged = count_in.to_vec();
+    for cue in cues {
+        if !count_in
+            .iter()
+            .any(|click| click.timestamp_ms == cue.timestamp_ms)
+        {
+            merged.push(*cue);
+        }
+    }
+    merged.sort_by_key(|click| click.timestamp_ms);
+    merged
+}
