@@ -153,6 +153,49 @@ impl LibraryStore {
         Ok(track)
     }
 
+    /// Updates or clears a track's default BPM in SQLite without touching the audio file on disk.
+    pub fn set_track_default_bpm(
+        &mut self,
+        track_id: &str,
+        default_bpm: Option<f64>,
+    ) -> Result<Track, LibraryError> {
+        validate_bpm(default_bpm)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut track = query_track(&tx, track_id)?;
+        let updated_at = next_song_timestamp(&tx, track.updated_at)?;
+
+        tx.execute(
+            "UPDATE tracks SET default_bpm = ?1, updated_at = ?2 WHERE id = ?3",
+            params![default_bpm, updated_at, track_id],
+        )?;
+        tx.execute(
+            "UPDATE songs SET updated_at = ?1 WHERE id = ?2",
+            params![updated_at, track.song_id],
+        )?;
+        tx.commit()?;
+
+        track.default_bpm = default_bpm;
+        track.updated_at = updated_at;
+        Ok(track)
+    }
+
+    /// Deletes a song and cascades its tracks, checkpoints, and song MIDI overrides without touching disk files.
+    pub fn delete_song(&mut self, song_id: &str) -> Result<(), LibraryError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        query_song(&tx, song_id)?;
+        tx.execute(
+            "UPDATE songs SET active_track_id = NULL WHERE id = ?1",
+            params![song_id],
+        )?;
+        tx.execute("DELETE FROM songs WHERE id = ?1", params![song_id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Removes a track reference from SQLite, guarding final-track deletion unless confirmed.
     pub fn delete_track(
         &mut self,

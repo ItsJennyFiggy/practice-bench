@@ -5,6 +5,7 @@ pub mod midi_bindings;
 pub mod migrations;
 pub mod models;
 pub mod relink;
+pub mod settings;
 pub mod store;
 
 pub use export::LibraryImportSummary;
