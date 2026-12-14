@@ -1,3 +1,5 @@
+pub mod library;
+
 /// Launches the PracticeBench Tauri application.
 pub fn run() {
     tauri::Builder::default()

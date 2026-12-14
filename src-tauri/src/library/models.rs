@@ -1,0 +1,42 @@
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+/// Errors returned by library persistence and file inspection operations.
+#[derive(Debug, Error)]
+pub enum LibraryError {
+    #[error("database error: {0}")]
+    Db(#[from] rusqlite::Error),
+    #[error("filesystem error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("invalid input: {0}")]
+    InvalidInput(&'static str),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Song {
+    pub id: String,
+    pub title: String,
+    pub notes: String,
+    pub active_track_id: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Track {
+    pub id: String,
+    pub song_id: String,
+    pub label: String,
+    pub file_path: String,
+    pub file_size: u64,
+    pub fingerprint: String,
+    pub default_bpm: Option<f64>,
+    pub sort_order: i64,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileFingerprint {
+    pub file_size: u64,
+    pub hash: String,
+}
