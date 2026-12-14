@@ -10,6 +10,8 @@ pub enum LibraryError {
     Io(#[from] std::io::Error),
     #[error("invalid input: {0}")]
     InvalidInput(&'static str),
+    #[error("{entity} not found: {id}")]
+    NotFound { entity: &'static str, id: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
