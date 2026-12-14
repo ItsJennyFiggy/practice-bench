@@ -95,8 +95,8 @@ fn open_file_applies_schema_idempotently_and_enforces_foreign_key_cascades() {
         .unwrap();
         conn.execute(
             "INSERT INTO tracks
-             (id, song_id, label, file_path, file_size, fingerprint, default_bpm, sort_order, created_at)
-             VALUES ('t1', 's1', 'Master', '/tmp/a.flac', 10, '10:aa', NULL, 0, 1)",
+             (id, song_id, label, file_path, file_size, fingerprint, default_bpm, sort_order, created_at, updated_at)
+             VALUES ('t1', 's1', 'Master', '/tmp/a.flac', 10, '10:aa', NULL, 0, 1, 1)",
             [],
         )
         .unwrap();

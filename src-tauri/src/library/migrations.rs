@@ -21,7 +21,8 @@ CREATE TABLE IF NOT EXISTS tracks (
     fingerprint TEXT NOT NULL,
     default_bpm REAL,
     sort_order INTEGER NOT NULL,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_tracks_song_id ON tracks(song_id, sort_order);
@@ -33,7 +34,7 @@ CREATE TABLE IF NOT EXISTS checkpoints (
     timestamp_ms INTEGER NOT NULL,
     bpm_override REAL,
     count_in_beats INTEGER NOT NULL DEFAULT 0,
-    cue_during_playback INTEGER NOT NULL DEFAULT 0,
+    cue_during_playback INTEGER NOT NULL DEFAULT 0 CHECK (cue_during_playback IN (0, 1)),
     sort_order INTEGER NOT NULL
 );
 
@@ -45,7 +46,7 @@ CREATE TABLE IF NOT EXISTS midi_bindings (
     song_id TEXT REFERENCES songs(id) ON DELETE CASCADE,
     action TEXT NOT NULL,
     trigger_spec TEXT,
-    disabled INTEGER NOT NULL DEFAULT 0
+    disabled INTEGER NOT NULL DEFAULT 0 CHECK (disabled IN (0, 1))
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_midi_bindings_global

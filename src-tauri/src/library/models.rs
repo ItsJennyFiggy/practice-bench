@@ -33,6 +33,7 @@ pub struct Track {
     pub default_bpm: Option<f64>,
     pub sort_order: i64,
     pub created_at: i64,
+    pub updated_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
