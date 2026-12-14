@@ -37,6 +37,10 @@ impl LibraryStore {
         &self.conn
     }
 
+    pub(super) fn conn_mut(&mut self) -> &mut Connection {
+        &mut self.conn
+    }
+
     /// Imports an audio file read-only as a new song with one initial track.
     pub fn import_track_as_song(
         &mut self,
@@ -239,13 +243,7 @@ impl PreparedTrack {
             .map(ToOwned::to_owned)
             .ok_or(LibraryError::InvalidInput("audio path must be valid UTF-8"))?;
         let label = resolve_name(label, path, "track label cannot be empty")?;
-        if let Some(bpm) = default_bpm
-            && (!bpm.is_finite() || bpm <= 0.0)
-        {
-            return Err(LibraryError::InvalidInput(
-                "default BPM must be positive and finite",
-            ));
-        }
+        validate_bpm(default_bpm)?;
         let fingerprint = fingerprint_file(path)?;
         let file_size_i64 = i64::try_from(fingerprint.file_size)
             .map_err(|_| LibraryError::InvalidInput("file size exceeds SQLite integer range"))?;
@@ -319,7 +317,7 @@ fn query_song(conn: &Connection, song_id: &str) -> Result<Song, LibraryError> {
     })
 }
 
-fn query_track(conn: &Connection, track_id: &str) -> Result<Track, LibraryError> {
+pub(super) fn query_track(conn: &Connection, track_id: &str) -> Result<Track, LibraryError> {
     conn.query_row(
         "SELECT id, song_id, label, file_path, file_size, fingerprint, default_bpm, sort_order, created_at, updated_at
          FROM tracks WHERE id = ?1",
@@ -367,12 +365,26 @@ fn resolve_name(
     }
 }
 
-fn normalize_non_empty(value: &str, blank_msg: &'static str) -> Result<String, LibraryError> {
+pub(super) fn normalize_non_empty(
+    value: &str,
+    blank_msg: &'static str,
+) -> Result<String, LibraryError> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return Err(LibraryError::InvalidInput(blank_msg));
     }
     Ok(trimmed.to_string())
+}
+
+pub(super) fn validate_bpm(default_bpm: Option<f64>) -> Result<(), LibraryError> {
+    if let Some(bpm) = default_bpm
+        && (!bpm.is_finite() || bpm <= 0.0)
+    {
+        return Err(LibraryError::InvalidInput(
+            "BPM must be positive and finite",
+        ));
+    }
+    Ok(())
 }
 
 fn now_unix_ms() -> i64 {
