@@ -367,7 +367,7 @@ fn insert_track(
     })
 }
 
-fn query_song(conn: &Connection, song_id: &str) -> Result<Song, LibraryError> {
+pub(super) fn query_song(conn: &Connection, song_id: &str) -> Result<Song, LibraryError> {
     conn.query_row(
         "SELECT id, title, active_track_id, created_at, updated_at FROM songs WHERE id = ?1",
         params![song_id],
@@ -404,7 +404,7 @@ pub(super) fn query_track(conn: &Connection, track_id: &str) -> Result<Track, Li
     })
 }
 
-fn row_to_track(row: &Row<'_>) -> rusqlite::Result<Track> {
+pub(super) fn row_to_track(row: &Row<'_>) -> rusqlite::Result<Track> {
     let raw_size: i64 = row.get(4)?;
     let file_size = u64::try_from(raw_size).map_err(|_| {
         rusqlite::Error::FromSqlConversionFailure(
@@ -498,7 +498,10 @@ fn next_active_after_removal(
 }
 
 // Guarantee store-wide monotonic timestamps so fast edits strictly outrank prior inserts/updates.
-fn next_song_timestamp(tx: &Transaction<'_>, previous: i64) -> Result<i64, LibraryError> {
+pub(super) fn next_song_timestamp(
+    tx: &Transaction<'_>,
+    previous: i64,
+) -> Result<i64, LibraryError> {
     let latest: i64 = tx.query_row(
         "SELECT COALESCE(MAX(updated_at), 0) FROM songs",
         [],
