@@ -14,6 +14,12 @@ pub enum LibraryError {
     NotFound { entity: &'static str, id: String },
     #[error("cannot remove final track {track_id} from song {song_id} without confirmation")]
     LastTrackGuard { song_id: String, track_id: String },
+    #[error("fingerprint mismatch for track {track_id}: expected {expected}, got {actual}")]
+    FingerprintMismatch {
+        track_id: String,
+        expected: String,
+        actual: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,4 +61,13 @@ pub struct Checkpoint {
     pub count_in_beats: u32,
     pub cue_during_playback: bool,
     pub sort_order: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiblingRelinkCandidate {
+    pub track_id: String,
+    pub song_id: String,
+    pub label: String,
+    pub old_path: String,
+    pub matched_path: String,
 }
