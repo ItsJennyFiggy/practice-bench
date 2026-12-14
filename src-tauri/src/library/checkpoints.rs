@@ -138,12 +138,12 @@ impl LibraryStore {
     }
 }
 
-struct PreparedCheckpointInput {
-    name: String,
-    timestamp_i64: i64,
+pub(super) struct PreparedCheckpointInput {
+    pub(super) name: String,
+    pub(super) timestamp_i64: i64,
 }
 
-fn prepare_checkpoint_input(
+pub(super) fn prepare_checkpoint_input(
     name: &str,
     timestamp_ms: u64,
     bpm_override: Option<f64>,

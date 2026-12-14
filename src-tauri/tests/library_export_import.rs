@@ -1,0 +1,400 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use practice_bench_lib::library::{LibraryError, LibraryImportSummary, LibraryStore};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+struct TestEnv {
+    dir: TempDir,
+    store: LibraryStore,
+}
+
+impl TestEnv {
+    fn new() -> Self {
+        Self {
+            dir: TempDir::new().expect("tempdir"),
+            store: LibraryStore::open_in_memory().expect("in-memory store"),
+        }
+    }
+
+    fn audio(&self, name: &str, bytes: &[u8]) -> PathBuf {
+        let path = self.dir.path().join(name);
+        fs::write(&path, bytes).expect("fixture audio should write cleanly");
+        path
+    }
+
+    fn export_file(&self, name: &str, contents: &Value) -> PathBuf {
+        let path = self.dir.path().join(name);
+        fs::write(&path, contents.to_string()).expect("export fixture should write");
+        path
+    }
+}
+
+fn read_json(path: &Path) -> Value {
+    serde_json::from_slice(&fs::read(path).expect("read")).expect("valid json")
+}
+
+fn single_song_export(title: &str, file_path: &str, fingerprint: &str) -> Value {
+    json!({
+        "format_version": 1,
+        "songs": [{
+            "title": title,
+            "active_track_index": 0,
+            "tracks": [{
+                "label": "Original",
+                "file_path": file_path,
+                "file_size": 1234,
+                "fingerprint": fingerprint,
+                "default_bpm": 96.0,
+                "checkpoints": [{
+                    "name": "Bridge",
+                    "timestamp_ms": 42_000,
+                    "bpm_override": null,
+                    "count_in_beats": 4,
+                    "cue_during_playback": true
+                }]
+            }]
+        }]
+    })
+}
+
+#[test]
+fn export_then_import_round_trips_songs_tracks_and_checkpoints_preserving_order() {
+    let mut source = TestEnv::new();
+    let older = source.audio("older.wav", b"older song");
+    let original = source.audio("original.wav", b"original take");
+    let cover = source.audio("cover.wav", b"piano cover");
+    source
+        .store
+        .import_track_as_song(&older, Some("Prelude"), None, None)
+        .expect("older");
+    let (song, _) = source
+        .store
+        .import_track_as_song(&original, Some("Alicia"), Some("Original"), Some(112.0))
+        .expect("import");
+    let cover_track = source
+        .store
+        .add_version(&song.id, &cover, Some("Piano cover"), None)
+        .expect("add version");
+    source
+        .store
+        .set_active_track(&song.id, &cover_track.id)
+        .expect("switch");
+    source
+        .store
+        .add_checkpoint(&cover_track.id, "Chorus", 61_500, Some(90.0), 2, true)
+        .expect("checkpoint");
+    let export_path = source.dir.path().join("library.json");
+    source
+        .store
+        .export_library_to_file(&export_path)
+        .expect("export");
+
+    let mut target = LibraryStore::open_in_memory().expect("target store");
+    let summary = target
+        .import_library_from_file(&export_path)
+        .expect("import");
+
+    assert_eq!(
+        summary,
+        LibraryImportSummary {
+            songs_imported: 2,
+            songs_skipped: 0
+        }
+    );
+    let songs = target.list_songs().expect("songs");
+    let titles: Vec<_> = songs.iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(titles, ["Alicia", "Prelude"]);
+    let tracks = target.list_tracks(&songs[0].id).expect("tracks");
+    let labels: Vec<_> = tracks.iter().map(|t| t.label.as_str()).collect();
+    assert_eq!(labels, ["Original", "Piano cover"]);
+    assert_eq!(tracks[0].default_bpm, Some(112.0));
+    assert_eq!(tracks[1].file_path, cover.to_str().expect("utf-8 path"));
+    assert_eq!(tracks[1].fingerprint, cover_track.fingerprint);
+    assert_eq!(
+        songs[0].active_track_id.as_deref(),
+        Some(tracks[1].id.as_str())
+    );
+    let checkpoints = target.list_checkpoints(&tracks[1].id).expect("checkpoints");
+    assert_eq!(checkpoints.len(), 1);
+    assert_eq!(checkpoints[0].name, "Chorus");
+    assert_eq!(checkpoints[0].timestamp_ms, 61_500);
+    assert_eq!(checkpoints[0].bpm_override, Some(90.0));
+    assert_eq!(checkpoints[0].count_in_beats, 2);
+    assert!(checkpoints[0].cue_during_playback);
+}
+
+#[test]
+fn import_skips_songs_whose_track_fingerprint_already_exists_even_at_a_different_path() {
+    let mut env = TestEnv::new();
+    let audio = env.audio("take.wav", b"take one");
+    let (_, track) = env
+        .store
+        .import_track_as_song(&audio, Some("Etude"), None, None)
+        .expect("import");
+    let mut export = single_song_export("Etude copy", "/elsewhere/take.wav", &track.fingerprint);
+    export["songs"][0]["tracks"][0]["file_size"] = json!(track.file_size);
+    let path = env.export_file("library.json", &export);
+
+    let summary = env.store.import_library_from_file(&path).expect("import");
+
+    assert_eq!(
+        summary,
+        LibraryImportSummary {
+            songs_imported: 0,
+            songs_skipped: 1
+        }
+    );
+    assert_eq!(env.store.list_songs().expect("songs").len(), 1);
+}
+
+#[test]
+fn import_skips_duplicate_songs_within_same_export_keeping_first_entry() {
+    let mut env = TestEnv::new();
+    let mut export = single_song_export("First Copy", "/music/a.flac", "dup-fp");
+    let mut second = export["songs"][0].clone();
+    second["title"] = json!("Second Copy");
+    export["songs"].as_array_mut().expect("songs").push(second);
+    let path = env.export_file("library.json", &export);
+
+    let summary = env.store.import_library_from_file(&path).expect("import");
+
+    assert_eq!(
+        summary,
+        LibraryImportSummary {
+            songs_imported: 1,
+            songs_skipped: 1
+        }
+    );
+    let songs = env.store.list_songs().expect("songs");
+    assert_eq!(songs.len(), 1);
+    assert_eq!(songs[0].title, "First Copy");
+}
+
+#[test]
+fn import_merges_new_songs_without_touching_existing_library_entries() {
+    let mut env = TestEnv::new();
+    let audio = env.audio("existing.wav", b"existing");
+    let (existing, _) = env
+        .store
+        .import_track_as_song(&audio, Some("Existing"), None, None)
+        .expect("import");
+    let path = env.export_file(
+        "library.json",
+        &single_song_export("Nocturne", "/music/nocturne.flac", "abc123"),
+    );
+
+    let summary = env.store.import_library_from_file(&path).expect("import");
+
+    assert_eq!(summary.songs_imported, 1);
+    let songs = env.store.list_songs().expect("songs");
+    let titles: Vec<_> = songs.iter().map(|song| song.title.as_str()).collect();
+    assert_eq!(titles, ["Nocturne", "Existing"]);
+    assert_eq!(
+        env.store.get_song(&existing.id).expect("existing"),
+        existing
+    );
+}
+
+#[test]
+fn imported_track_with_missing_file_arrives_offline_and_relinks_with_checkpoints_intact() {
+    let mut source = TestEnv::new();
+    let original = source.audio("nocturne.flac", b"real audio payload");
+    let (_, track) = source
+        .store
+        .import_track_as_song(&original, Some("Nocturne"), None, None)
+        .expect("import");
+    source
+        .store
+        .add_checkpoint(&track.id, "Bridge", 42_000, None, 4, true)
+        .expect("checkpoint");
+    let export_path = source.dir.path().join("library.json");
+    source
+        .store
+        .export_library_to_file(&export_path)
+        .expect("export");
+    let moved = source.dir.path().join("moved-nocturne.flac");
+    fs::rename(&original, &moved).expect("move audio");
+
+    let mut target = LibraryStore::open_in_memory().expect("target");
+    target
+        .import_library_from_file(&export_path)
+        .expect("import");
+
+    let offline = target.list_offline_tracks().expect("offline");
+    assert_eq!(offline.len(), 1);
+    target
+        .relink_track(&offline[0].id, &moved, false)
+        .expect("fingerprint relink should succeed");
+    assert!(target.list_offline_tracks().expect("offline").is_empty());
+    let checkpoints = target
+        .list_checkpoints(&offline[0].id)
+        .expect("checkpoints");
+    assert_eq!(checkpoints.len(), 1);
+    assert_eq!(checkpoints[0].name, "Bridge");
+}
+
+#[test]
+fn import_defaults_missing_active_track_index_to_first_track() {
+    let mut env = TestEnv::new();
+    let mut export = single_song_export("Nocturne", "/music/nocturne.flac", "abc123");
+    export["songs"][0]["active_track_index"] = Value::Null;
+    let path = env.export_file("library.json", &export);
+
+    env.store.import_library_from_file(&path).expect("import");
+
+    let song = &env.store.list_songs().expect("songs")[0];
+    let tracks = env.store.list_tracks(&song.id).expect("tracks");
+    assert_eq!(song.active_track_id.as_deref(), Some(tracks[0].id.as_str()));
+}
+
+#[test]
+fn import_rejects_unsupported_format_version_without_changes() {
+    let mut env = TestEnv::new();
+    let mut export = single_song_export("Nocturne", "/music/nocturne.flac", "abc123");
+    export["format_version"] = json!(2);
+    let path = env.export_file("library.json", &export);
+
+    let err = env
+        .store
+        .import_library_from_file(&path)
+        .expect_err("future format should be rejected");
+
+    assert!(matches!(err, LibraryError::InvalidExport(_)));
+    assert!(env.store.list_songs().expect("songs").is_empty());
+}
+
+#[test]
+fn import_rejects_blank_track_fingerprint_without_changes() {
+    let mut env = TestEnv::new();
+    let path = env.export_file(
+        "library.json",
+        &single_song_export("Nocturne", "/music/nocturne.flac", "   "),
+    );
+
+    let err = env
+        .store
+        .import_library_from_file(&path)
+        .expect_err("blank fingerprint should be rejected");
+
+    assert!(matches!(err, LibraryError::InvalidExport(_)));
+    assert!(env.store.list_songs().expect("songs").is_empty());
+}
+
+#[test]
+fn import_validates_corrupt_entries_even_when_matching_an_existing_track() {
+    let mut env = TestEnv::new();
+    let audio = env.audio("take.wav", b"take one");
+    let (_, track) = env
+        .store
+        .import_track_as_song(&audio, Some("Etude"), None, None)
+        .expect("import");
+    let mut export = single_song_export("   ", "/elsewhere/take.wav", &track.fingerprint);
+    export["songs"][0]["tracks"][0]["file_size"] = json!(track.file_size);
+    let path = env.export_file("library.json", &export);
+
+    let err = env
+        .store
+        .import_library_from_file(&path)
+        .expect_err("corrupt song must fail even when fingerprint matches");
+
+    assert!(matches!(err, LibraryError::InvalidExport(_)));
+}
+
+#[test]
+fn import_leaves_library_unchanged_when_a_later_entry_is_invalid() {
+    let mut env = TestEnv::new();
+    let audio = env.audio("existing.wav", b"existing");
+    let (existing, _) = env
+        .store
+        .import_track_as_song(&audio, Some("Existing"), None, None)
+        .expect("import");
+    let mut export = single_song_export("Valid", "/music/valid.flac", "abc123");
+    let mut invalid = export["songs"][0].clone();
+    invalid["title"] = json!("Broken");
+    invalid["tracks"][0]["fingerprint"] = json!("def456");
+    invalid["active_track_index"] = json!(5);
+    export["songs"].as_array_mut().expect("songs").push(invalid);
+    let path = env.export_file("library.json", &export);
+
+    let err = env
+        .store
+        .import_library_from_file(&path)
+        .expect_err("out-of-range active track should be rejected");
+
+    assert!(matches!(err, LibraryError::InvalidExport(_)));
+    assert_eq!(env.store.list_songs().expect("songs"), vec![existing]);
+}
+
+#[test]
+fn import_rejects_malformed_json() {
+    let mut env = TestEnv::new();
+    let path = env.dir.path().join("library.json");
+    fs::write(&path, b"{ not json").expect("write");
+
+    let err = env
+        .store
+        .import_library_from_file(&path)
+        .expect_err("malformed JSON should be rejected");
+
+    assert!(matches!(err, LibraryError::InvalidExport(_)));
+}
+
+#[test]
+fn export_omits_songs_without_tracks() {
+    let mut env = TestEnv::new();
+    let audio = env.audio("solo.wav", b"solo");
+    let (_, track) = env
+        .store
+        .import_track_as_song(&audio, Some("Emptied"), None, None)
+        .expect("import");
+    env.store.delete_track(&track.id, true).expect("delete");
+    let export_path = env.dir.path().join("library.json");
+
+    env.store
+        .export_library_to_file(&export_path)
+        .expect("export");
+
+    assert_eq!(
+        read_json(&export_path),
+        json!({ "format_version": 1, "songs": [] })
+    );
+}
+
+#[test]
+fn export_replaces_an_existing_file_without_leaving_temp_files() {
+    let env = TestEnv::new();
+    let export_path = env.export_file("library.json", &json!({ "stale": true }));
+
+    env.store
+        .export_library_to_file(&export_path)
+        .expect("export");
+
+    assert_eq!(
+        read_json(&export_path),
+        json!({ "format_version": 1, "songs": [] })
+    );
+    let entries: Vec<_> = fs::read_dir(env.dir.path())
+        .expect("read dir")
+        .map(|entry| entry.expect("entry").file_name())
+        .collect();
+    assert_eq!(entries, ["library.json"]);
+}
+
+#[test]
+fn export_rejects_directory_path_without_leaving_temp_files() {
+    let env = TestEnv::new();
+
+    let err = env
+        .store
+        .export_library_to_file(env.dir.path())
+        .expect_err("directory path should be rejected");
+
+    assert!(matches!(err, LibraryError::InvalidInput(_)));
+    let entries: Vec<_> = fs::read_dir(env.dir.path())
+        .expect("read dir")
+        .map(|entry| entry.expect("entry").file_name())
+        .collect();
+    assert!(entries.is_empty());
+}

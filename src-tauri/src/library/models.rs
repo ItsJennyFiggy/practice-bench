@@ -12,6 +12,8 @@ pub enum LibraryError {
     InvalidInput(&'static str),
     #[error("{entity} not found: {id}")]
     NotFound { entity: &'static str, id: String },
+    #[error("invalid library export: {0}")]
+    InvalidExport(String),
     #[error("cannot remove final track {track_id} from song {song_id} without confirmation")]
     LastTrackGuard { song_id: String, track_id: String },
     #[error("fingerprint mismatch for track {track_id}: expected {expected}, got {actual}")]
