@@ -3,6 +3,7 @@ use std::sync::Arc;
 use practice_bench_lib::audio::{AudioError, AudioOutputHost};
 use practice_bench_lib::commands::{AppError, AppState};
 use practice_bench_lib::library::LibraryError;
+use practice_bench_lib::midi::MidiBridgeError;
 use tempfile::TempDir;
 
 #[test]
@@ -138,6 +139,48 @@ fn app_state_with_audio_session_surfaces_internal_error_when_mutex_is_poisoned()
     let err = state
         .with_audio_session(|_| Ok(()))
         .expect_err("poisoned audio session mutex should return AppError");
+    assert_eq!(err.code, "internal");
+    assert!(!err.message.is_empty());
+}
+
+#[test]
+fn app_error_maps_midi_bridge_errors_to_stable_ipc_codes() {
+    let cases = [
+        (
+            MidiBridgeError::Init("no coremidi".to_string()),
+            "midi_init",
+        ),
+        (MidiBridgeError::Connect("busy".to_string()), "midi_connect"),
+        (
+            MidiBridgeError::PortNotFound("Roland".to_string()),
+            "midi_port_not_found",
+        ),
+    ];
+
+    for (err, expected_code) in cases {
+        let app_err = AppError::from(err);
+        let json = serde_json::to_value(&app_err).expect("serialize AppError");
+        assert_eq!(json["code"], expected_code);
+        assert!(!json["message"].as_str().expect("message").is_empty());
+    }
+}
+
+#[test]
+fn app_state_with_midi_runtime_surfaces_internal_error_when_mutex_is_poisoned() {
+    let state = Arc::new(AppState::in_memory().expect("in-memory state"));
+    let poisoned = Arc::clone(&state);
+
+    let join_res = std::thread::spawn(move || {
+        let _ = poisoned.with_midi_runtime(|_| -> Result<(), MidiBridgeError> {
+            panic!("simulated panic while holding midi runtime lock");
+        });
+    })
+    .join();
+    assert!(join_res.is_err());
+
+    let err = state
+        .with_midi_runtime(|_| Ok(()))
+        .expect_err("poisoned midi runtime mutex should return AppError");
     assert_eq!(err.code, "internal");
     assert!(!err.message.is_empty());
 }

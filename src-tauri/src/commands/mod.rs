@@ -1,16 +1,19 @@
 pub mod audio;
 pub mod library;
+pub mod midi;
 pub mod preferences;
 
 use std::fmt;
 use std::fs;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
 
 use serde::Serialize;
 
 use crate::audio::{AudioError, AudioOutputHost, PlaybackSession};
 use crate::library::{LibraryError, LibraryStore};
+use crate::midi::{LiveMidiSession, MidiBridgeError, MidiRuntime};
 
 const LIBRARY_DB_FILENAME: &str = "practice-bench.sqlite3";
 const DEFAULT_AUDIO_SAMPLE_RATE: u32 = 48_000;
@@ -65,11 +68,29 @@ impl From<AudioError> for AppError {
     }
 }
 
+impl From<MidiBridgeError> for AppError {
+    fn from(err: MidiBridgeError) -> Self {
+        let code = match &err {
+            MidiBridgeError::Init(_) => "midi_init",
+            MidiBridgeError::Connect(_) => "midi_connect",
+            MidiBridgeError::PortNotFound(_) => "midi_port_not_found",
+        };
+        Self {
+            code,
+            message: err.to_string(),
+        }
+    }
+}
+
 /// Thread-safe backend state managed by Tauri for IPC command handlers.
 pub struct AppState {
     library: Mutex<LibraryStore>,
     audio_session: Mutex<PlaybackSession>,
     audio_host: AudioOutputHost,
+    midi_runtime: Arc<Mutex<MidiRuntime>>,
+    midi_session: Mutex<Option<LiveMidiSession>>,
+    midi_lifecycle: Mutex<()>,
+    midi_epoch: Instant,
 }
 
 impl AppState {
@@ -94,6 +115,10 @@ impl AppState {
             library: Mutex::new(store),
             audio_session: Mutex::new(audio_session),
             audio_host,
+            midi_runtime: Arc::new(Mutex::new(MidiRuntime::new())),
+            midi_session: Mutex::new(None),
+            midi_lifecycle: Mutex::new(()),
+            midi_epoch: Instant::now(),
         })
     }
 
@@ -123,5 +148,52 @@ impl AppState {
 
     pub fn audio_host(&self) -> &AudioOutputHost {
         &self.audio_host
+    }
+
+    /// Executes `f` under the MIDI runtime lock, mapping poison and bridge errors to `AppError`.
+    pub fn with_midi_runtime<T>(
+        &self,
+        f: impl FnOnce(&mut MidiRuntime) -> Result<T, MidiBridgeError>,
+    ) -> Result<T, AppError> {
+        let mut runtime = self.midi_runtime.lock().map_err(|_| AppError {
+            code: "internal",
+            message: "midi runtime lock poisoned".to_string(),
+        })?;
+        f(&mut runtime).map_err(Into::into)
+    }
+
+    pub(crate) fn midi_runtime_arc(&self) -> Arc<Mutex<MidiRuntime>> {
+        Arc::clone(&self.midi_runtime)
+    }
+
+    pub(crate) fn lock_midi_lifecycle(&self) -> Result<MutexGuard<'_, ()>, AppError> {
+        self.midi_lifecycle.lock().map_err(|_| AppError {
+            code: "internal",
+            message: "midi lifecycle lock poisoned".to_string(),
+        })
+    }
+
+    // Drop any previous OS MIDI connection after releasing `midi_session` lock to avoid callback deadlock.
+    pub(crate) fn replace_midi_session(
+        &self,
+        next: Option<LiveMidiSession>,
+    ) -> Result<(), AppError> {
+        let previous = {
+            let mut guard = self.midi_session.lock().map_err(|_| AppError {
+                code: "internal",
+                message: "midi session lock poisoned".to_string(),
+            })?;
+            std::mem::replace(&mut *guard, next)
+        };
+        drop(previous);
+        Ok(())
+    }
+
+    pub fn midi_epoch(&self) -> Instant {
+        self.midi_epoch
+    }
+
+    pub fn midi_now_ms(&self) -> u64 {
+        u64::try_from(self.midi_epoch.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 }

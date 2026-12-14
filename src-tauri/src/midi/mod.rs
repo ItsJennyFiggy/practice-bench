@@ -1,6 +1,7 @@
 pub mod bridge;
 pub mod matcher;
 pub mod parser;
+pub mod runtime;
 
 pub use bridge::{
     DEFAULT_LIVE_MONITOR_CAPACITY, LiveMidiSession, MidiBridgeError, MidiBridgeState,
@@ -8,8 +9,11 @@ pub use bridge::{
 };
 pub use matcher::{
     BindingResolver, DEFAULT_CC_THRESHOLD, DEFAULT_CHORD_WINDOW_MS, MidiMatcher, MidiTrigger,
-    PracticeAction, SongOverride,
+    PracticeAction, SongOverride, parse_practice_action,
 };
 pub use parser::{
     MidiEvent, format_cc_name, format_live_monitor_event, format_note_name, parse_midi_message,
+};
+pub use runtime::{
+    BindingSpecRow, MidiIngestResult, MidiRuntime, MidiStatusSnapshot, resolve_binding_specs,
 };

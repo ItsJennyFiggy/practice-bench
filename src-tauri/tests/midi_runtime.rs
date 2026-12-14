@@ -1,0 +1,143 @@
+use practice_bench_lib::midi::{
+    BindingSpecRow, MidiRuntime, MidiTrigger, PracticeAction, resolve_binding_specs,
+};
+
+fn note_trigger_json(note: u8) -> String {
+    serde_json::to_string(&MidiTrigger::Note(note)).expect("serialize trigger")
+}
+
+#[test]
+fn ingest_raw_bytes_records_monitor_and_triggers_bound_action() {
+    let mut runtime = MidiRuntime::new();
+    let mut bindings = std::collections::BTreeMap::new();
+    bindings.insert(PracticeAction::PlayPause, MidiTrigger::Note(60));
+    runtime.set_bindings(bindings);
+
+    let result = runtime.ingest_raw_bytes(&[0x90, 60, 100], 10);
+
+    assert!(result.event.is_some());
+    assert_eq!(
+        result.monitor_entry.as_deref(),
+        Some("Note On · C4 · vel 100")
+    );
+    assert_eq!(result.triggered_actions, vec![PracticeAction::PlayPause]);
+    assert_eq!(
+        runtime.status_snapshot().monitor_entries,
+        vec!["Note On · C4 · vel 100"]
+    );
+}
+
+fn row(
+    song_id: Option<&str>,
+    action: &str,
+    trigger_spec: Option<String>,
+    disabled: bool,
+) -> BindingSpecRow {
+    BindingSpecRow {
+        song_id: song_id.map(str::to_string),
+        action: action.to_string(),
+        trigger_spec,
+        disabled,
+    }
+}
+
+#[test]
+fn resolve_binding_specs_applies_song_overrides_and_disables_over_globals() {
+    let rows = vec![
+        row(None, "play_pause", Some(note_trigger_json(21)), false),
+        row(None, "loop_toggle", Some(note_trigger_json(22)), false),
+        row(
+            Some("song-1"),
+            "PlayPause",
+            Some(note_trigger_json(60)),
+            false,
+        ),
+        row(Some("song-1"), "loop_toggle", None, true),
+    ];
+
+    let for_song = resolve_binding_specs(&rows, Some("song-1"));
+    assert_eq!(
+        for_song.get(&PracticeAction::PlayPause),
+        Some(&MidiTrigger::Note(60))
+    );
+    assert!(!for_song.contains_key(&PracticeAction::LoopToggle));
+
+    let globals = resolve_binding_specs(&rows, None);
+    assert_eq!(
+        globals.get(&PracticeAction::PlayPause),
+        Some(&MidiTrigger::Note(21))
+    );
+    assert_eq!(
+        globals.get(&PracticeAction::LoopToggle),
+        Some(&MidiTrigger::Note(22))
+    );
+}
+
+#[test]
+fn resolve_binding_specs_ignores_unknown_actions_and_malformed_triggers() {
+    let invalid_chord_json = serde_json::to_string(&MidiTrigger::Chord(vec![64])).expect("json");
+    let out_of_range_note_json = serde_json::to_string(&MidiTrigger::Note(200)).expect("json");
+    let rows = vec![
+        row(None, "play_pause", Some(note_trigger_json(21)), false),
+        row(None, "unknown_action", Some(note_trigger_json(64)), false),
+        row(
+            None,
+            "next_checkpoint",
+            Some("not-valid-json".to_string()),
+            false,
+        ),
+        row(None, "loop_toggle", Some(invalid_chord_json), false),
+        row(
+            None,
+            "metronome_toggle",
+            Some(out_of_range_note_json),
+            false,
+        ),
+    ];
+
+    let resolved = resolve_binding_specs(&rows, None);
+    assert_eq!(resolved.len(), 1);
+    assert_eq!(
+        resolved.get(&PracticeAction::PlayPause),
+        Some(&MidiTrigger::Note(21))
+    );
+}
+
+#[test]
+fn set_chord_window_ms_updates_live_chord_matching_window() {
+    let mut runtime = MidiRuntime::new();
+    let mut bindings = std::collections::BTreeMap::new();
+    bindings.insert(
+        PracticeAction::NextCheckpoint,
+        MidiTrigger::chord(vec![60, 64]).expect("chord"),
+    );
+    runtime.set_bindings(bindings);
+    runtime.set_chord_window_ms(150);
+
+    let first = runtime.ingest_raw_bytes(&[0x90, 60, 90], 0);
+    assert!(first.triggered_actions.is_empty());
+
+    let second = runtime.ingest_raw_bytes(&[0x90, 64, 90], 120);
+    assert_eq!(
+        second.triggered_actions,
+        vec![PracticeAction::NextCheckpoint]
+    );
+}
+
+#[test]
+fn poll_expired_flushes_unmatched_chord_prefix_single_note() {
+    let mut runtime = MidiRuntime::new();
+    let mut bindings = std::collections::BTreeMap::new();
+    bindings.insert(PracticeAction::PlayPause, MidiTrigger::Note(60));
+    bindings.insert(
+        PracticeAction::NextCheckpoint,
+        MidiTrigger::chord(vec![60, 64]).expect("chord"),
+    );
+    runtime.set_bindings(bindings);
+
+    let initial = runtime.ingest_raw_bytes(&[0x90, 60, 80], 0);
+    assert!(initial.triggered_actions.is_empty());
+    assert!(runtime.poll_expired(50).is_empty());
+    assert_eq!(runtime.poll_expired(100), vec![PracticeAction::PlayPause]);
+    assert!(runtime.poll_expired(200).is_empty());
+}

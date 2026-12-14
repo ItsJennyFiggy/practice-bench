@@ -61,6 +61,15 @@ pub fn run() {
             commands::audio::set_click_sound,
             commands::audio::list_audio_output_devices,
             commands::audio::select_audio_output_device,
+            commands::midi::list_midi_ports,
+            commands::midi::get_midi_status,
+            commands::midi::select_midi_port,
+            commands::midi::reconcile_midi_ports,
+            commands::midi::disconnect_midi_port,
+            commands::midi::clear_midi_monitor,
+            commands::midi::sync_midi_bindings,
+            commands::midi::set_midi_chord_window,
+            commands::midi::poll_expired_midi_actions,
         ])
         .run(tauri::generate_context!())
         .expect("error while running PracticeBench application");
