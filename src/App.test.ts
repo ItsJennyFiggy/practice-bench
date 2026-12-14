@@ -27,7 +27,7 @@ describe('App studio shell behavior', () => {
     localStorage.clear();
   });
 
-  it('hydrates a persisted light theme and toggles between light and dark with persistence', () => {
+  it('loads a saved light theme on startup and toggles between light and dark', () => {
     localStorage.setItem(THEME_STORAGE_KEY, 'light');
     mounted = mount(App, { target });
     flushSync();
