@@ -19,10 +19,58 @@ const LIBRARY_DB_FILENAME: &str = "practice-bench.sqlite3";
 const DEFAULT_AUDIO_SAMPLE_RATE: u32 = 48_000;
 const DEFAULT_AUDIO_CHANNELS: u16 = 2;
 
+macro_rules! define_app_error_codes {
+    ($(($variant:ident, $wire:literal)),+ $(,)?) => {
+        /// Stable wire error codes returned across the Tauri IPC boundary.
+        ///
+        /// Any variant added or renamed here must also update `shared/ipc-error-codes.json`
+        /// and `src/lib/api.ts` (enforced by both `cargo test` and `npm test`).
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum AppErrorCode {
+            $($variant,)+
+        }
+
+        impl AppErrorCode {
+            /// All backend IPC error codes; compared against `shared/ipc-error-codes.json` in tests.
+            pub const ALL: &'static [Self] = &[$(Self::$variant,)+];
+
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $wire,)+
+                }
+            }
+        }
+    };
+}
+
+define_app_error_codes!(
+    (Db, "db"),
+    (Io, "io"),
+    (InvalidInput, "invalid_input"),
+    (NotFound, "not_found"),
+    (InvalidExport, "invalid_export"),
+    (LastTrackGuard, "last_track_guard"),
+    (FingerprintMismatch, "fingerprint_mismatch"),
+    (AudioDecode, "audio_decode"),
+    (UnsupportedTrack, "unsupported_track"),
+    (AudioOutput, "audio_output"),
+    (MidiInit, "midi_init"),
+    (MidiConnect, "midi_connect"),
+    (MidiPortNotFound, "midi_port_not_found"),
+    (Internal, "internal"),
+);
+
+impl fmt::Display for AppErrorCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Structured error returned across the Tauri IPC boundary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AppError {
-    pub code: &'static str,
+    pub code: AppErrorCode,
     pub message: String,
 }
 
@@ -37,13 +85,13 @@ impl std::error::Error for AppError {}
 impl From<LibraryError> for AppError {
     fn from(err: LibraryError) -> Self {
         let code = match &err {
-            LibraryError::Db(_) => "db",
-            LibraryError::Io(_) => "io",
-            LibraryError::InvalidInput(_) => "invalid_input",
-            LibraryError::NotFound { .. } => "not_found",
-            LibraryError::InvalidExport(_) => "invalid_export",
-            LibraryError::LastTrackGuard { .. } => "last_track_guard",
-            LibraryError::FingerprintMismatch { .. } => "fingerprint_mismatch",
+            LibraryError::Db(_) => AppErrorCode::Db,
+            LibraryError::Io(_) => AppErrorCode::Io,
+            LibraryError::InvalidInput(_) => AppErrorCode::InvalidInput,
+            LibraryError::NotFound { .. } => AppErrorCode::NotFound,
+            LibraryError::InvalidExport(_) => AppErrorCode::InvalidExport,
+            LibraryError::LastTrackGuard { .. } => AppErrorCode::LastTrackGuard,
+            LibraryError::FingerprintMismatch { .. } => AppErrorCode::FingerprintMismatch,
         };
         Self {
             code,
@@ -55,11 +103,11 @@ impl From<LibraryError> for AppError {
 impl From<AudioError> for AppError {
     fn from(err: AudioError) -> Self {
         let code = match &err {
-            AudioError::Io(_) => "io",
-            AudioError::Decode(_) => "audio_decode",
-            AudioError::UnsupportedTrack(_) => "unsupported_track",
-            AudioError::InvalidInput(_) => "invalid_input",
-            AudioError::Output(_) => "audio_output",
+            AudioError::Io(_) => AppErrorCode::Io,
+            AudioError::Decode(_) => AppErrorCode::AudioDecode,
+            AudioError::UnsupportedTrack(_) => AppErrorCode::UnsupportedTrack,
+            AudioError::InvalidInput(_) => AppErrorCode::InvalidInput,
+            AudioError::Output(_) => AppErrorCode::AudioOutput,
         };
         Self {
             code,
@@ -71,9 +119,9 @@ impl From<AudioError> for AppError {
 impl From<MidiBridgeError> for AppError {
     fn from(err: MidiBridgeError) -> Self {
         let code = match &err {
-            MidiBridgeError::Init(_) => "midi_init",
-            MidiBridgeError::Connect(_) => "midi_connect",
-            MidiBridgeError::PortNotFound(_) => "midi_port_not_found",
+            MidiBridgeError::Init(_) => AppErrorCode::MidiInit,
+            MidiBridgeError::Connect(_) => AppErrorCode::MidiConnect,
+            MidiBridgeError::PortNotFound(_) => AppErrorCode::MidiPortNotFound,
         };
         Self {
             code,
@@ -128,7 +176,7 @@ impl AppState {
         f: impl FnOnce(&mut LibraryStore) -> Result<T, LibraryError>,
     ) -> Result<T, AppError> {
         let mut store = self.library.lock().map_err(|_| AppError {
-            code: "internal",
+            code: AppErrorCode::Internal,
             message: "library state lock poisoned".to_string(),
         })?;
         f(&mut store).map_err(Into::into)
@@ -140,7 +188,7 @@ impl AppState {
         f: impl FnOnce(&mut PlaybackSession) -> Result<T, AudioError>,
     ) -> Result<T, AppError> {
         let mut session = self.audio_session.lock().map_err(|_| AppError {
-            code: "internal",
+            code: AppErrorCode::Internal,
             message: "audio session lock poisoned".to_string(),
         })?;
         f(&mut session).map_err(Into::into)
@@ -156,7 +204,7 @@ impl AppState {
         f: impl FnOnce(&mut MidiRuntime) -> Result<T, MidiBridgeError>,
     ) -> Result<T, AppError> {
         let mut runtime = self.midi_runtime.lock().map_err(|_| AppError {
-            code: "internal",
+            code: AppErrorCode::Internal,
             message: "midi runtime lock poisoned".to_string(),
         })?;
         f(&mut runtime).map_err(Into::into)
@@ -168,7 +216,7 @@ impl AppState {
 
     pub(crate) fn lock_midi_lifecycle(&self) -> Result<MutexGuard<'_, ()>, AppError> {
         self.midi_lifecycle.lock().map_err(|_| AppError {
-            code: "internal",
+            code: AppErrorCode::Internal,
             message: "midi lifecycle lock poisoned".to_string(),
         })
     }
@@ -180,7 +228,7 @@ impl AppState {
     ) -> Result<(), AppError> {
         let previous = {
             let mut guard = self.midi_session.lock().map_err(|_| AppError {
-                code: "internal",
+                code: AppErrorCode::Internal,
                 message: "midi session lock poisoned".to_string(),
             })?;
             std::mem::replace(&mut *guard, next)
