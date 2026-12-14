@@ -73,3 +73,12 @@ pub struct SiblingRelinkCandidate {
     pub old_path: String,
     pub matched_path: String,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MidiBindingRecord {
+    pub id: String,
+    pub song_id: Option<String>,
+    pub action: String,
+    pub trigger_spec: Option<String>,
+    pub disabled: bool,
+}
