@@ -12,6 +12,8 @@ pub enum LibraryError {
     InvalidInput(&'static str),
     #[error("{entity} not found: {id}")]
     NotFound { entity: &'static str, id: String },
+    #[error("cannot delete final track {track_id} of song {song_id} without confirmation")]
+    LastTrackGuard { song_id: String, track_id: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

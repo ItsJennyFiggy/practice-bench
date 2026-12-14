@@ -105,6 +105,98 @@ impl LibraryStore {
         Ok(track)
     }
 
+    /// Renames a song in SQLite after validating non-blank title input.
+    pub fn rename_song(&mut self, song_id: &str, new_title: &str) -> Result<Song, LibraryError> {
+        let trimmed = normalize_non_empty(new_title, "song title cannot be empty")?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut song = query_song(&tx, song_id)?;
+        let updated_at = next_timestamp(song.updated_at);
+
+        tx.execute(
+            "UPDATE songs SET title = ?1, updated_at = ?2 WHERE id = ?3",
+            params![trimmed, updated_at, song_id],
+        )?;
+        tx.commit()?;
+
+        song.title = trimmed;
+        song.updated_at = updated_at;
+        Ok(song)
+    }
+
+    /// Renames a track display label in SQLite without touching the audio file on disk.
+    pub fn rename_track(&mut self, track_id: &str, new_label: &str) -> Result<Track, LibraryError> {
+        let trimmed = normalize_non_empty(new_label, "track label cannot be empty")?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut track = query_track(&tx, track_id)?;
+        let track_updated_at = next_timestamp(track.updated_at);
+
+        tx.execute(
+            "UPDATE tracks SET label = ?1, updated_at = ?2 WHERE id = ?3",
+            params![trimmed, track_updated_at, track_id],
+        )?;
+        tx.execute(
+            "UPDATE songs SET updated_at = MAX(updated_at + 1, ?1) WHERE id = ?2",
+            params![now_unix_ms(), track.song_id],
+        )?;
+        tx.commit()?;
+
+        track.label = trimmed;
+        track.updated_at = track_updated_at;
+        Ok(track)
+    }
+
+    /// Removes a track reference from SQLite, guarding final-track deletion unless confirmed.
+    pub fn delete_track(
+        &mut self,
+        track_id: &str,
+        confirm_empty_song: bool,
+    ) -> Result<Song, LibraryError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let track = query_track(&tx, track_id)?;
+        let mut song = query_song(&tx, &track.song_id)?;
+
+        let track_count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM tracks WHERE song_id = ?1",
+            params![song.id],
+            |row| row.get(0),
+        )?;
+        if track_count <= 1 && !confirm_empty_song {
+            return Err(LibraryError::LastTrackGuard {
+                song_id: song.id,
+                track_id: track.id,
+            });
+        }
+
+        let next_active_track_id = if song.active_track_id.as_deref() == Some(track_id) {
+            tx.query_row(
+                "SELECT id FROM tracks WHERE song_id = ?1 AND id != ?2 ORDER BY sort_order ASC, created_at ASC LIMIT 1",
+                params![song.id, track_id],
+                |row| row.get(0),
+            )
+            .optional()?
+        } else {
+            song.active_track_id.clone()
+        };
+
+        let updated_at = next_timestamp(song.updated_at);
+        tx.execute(
+            "UPDATE songs SET active_track_id = ?1, updated_at = ?2 WHERE id = ?3",
+            params![next_active_track_id, updated_at, song.id],
+        )?;
+        tx.execute("DELETE FROM tracks WHERE id = ?1", params![track_id])?;
+        tx.commit()?;
+
+        song.active_track_id = next_active_track_id;
+        song.updated_at = updated_at;
+        Ok(song)
+    }
+
     /// Fetches a song by ID.
     pub fn get_song(&self, song_id: &str) -> Result<Song, LibraryError> {
         query_song(&self.conn, song_id)
@@ -270,15 +362,17 @@ fn resolve_name(
     blank_msg: &'static str,
 ) -> Result<String, LibraryError> {
     match explicit {
-        Some(value) => {
-            let trimmed = value.trim();
-            if trimmed.is_empty() {
-                return Err(LibraryError::InvalidInput(blank_msg));
-            }
-            Ok(trimmed.to_string())
-        }
+        Some(value) => normalize_non_empty(value, blank_msg),
         None => Ok(default_display_name(path)),
     }
+}
+
+fn normalize_non_empty(value: &str, blank_msg: &'static str) -> Result<String, LibraryError> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err(LibraryError::InvalidInput(blank_msg));
+    }
+    Ok(trimmed.to_string())
 }
 
 fn now_unix_ms() -> i64 {
