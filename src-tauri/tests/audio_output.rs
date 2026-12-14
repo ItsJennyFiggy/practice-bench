@@ -1,0 +1,148 @@
+use practice_bench_lib::audio::{
+    ClickSound, DecodedAudio, MixerSettings, PlaybackRenderer, ScheduledClick,
+};
+
+fn track_with(sample_rate: u32, channels: u16, samples: Vec<f32>) -> DecodedAudio {
+    let frames = samples.len() / usize::from(channels);
+    DecodedAudio {
+        sample_rate,
+        channels,
+        duration_ms: ((frames as u64) * 1_000) / u64::from(sample_rate),
+        samples,
+    }
+}
+
+#[test]
+fn renderer_outputs_silence_when_paused_without_advancing_position() {
+    let mut renderer = PlaybackRenderer::new(4_000, 2).expect("renderer");
+    renderer.load_track(track_with(4_000, 1, vec![0.6; 400]));
+    renderer.seek_ms(25);
+
+    let mut buf = vec![1.0_f32; 40];
+    renderer.render_interleaved(&mut buf);
+
+    assert!(buf.iter().all(|&sample| sample == 0.0));
+    assert_eq!(renderer.position_ms(), 25);
+    assert!(!renderer.is_playing());
+}
+
+#[test]
+fn renderer_renders_track_audio_and_auto_stops_at_end_of_track() {
+    let mut renderer = PlaybackRenderer::new(1_000, 1).expect("renderer");
+    renderer.load_track(track_with(1_000, 1, vec![0.4; 4]));
+    renderer.set_playing(true);
+
+    let mut buf = vec![0.0_f32; 6];
+    renderer.render_interleaved(&mut buf);
+
+    assert_eq!(&buf[..4], &[0.4, 0.4, 0.4, 0.4]);
+    assert_eq!(&buf[4..], &[0.0, 0.0]);
+    assert!(!renderer.is_playing());
+}
+
+#[test]
+fn renderer_plays_pre_roll_clicks_before_zero_then_starts_track_audio() {
+    let mut renderer = PlaybackRenderer::new(1_000, 1).expect("renderer");
+    renderer.load_track(track_with(1_000, 1, vec![0.25; 200]));
+    renderer.set_scheduled_clicks(&[ScheduledClick {
+        timestamp_ms: -50,
+        accent: true,
+    }]);
+    renderer.seek_ms(-50);
+    renderer.set_playing(true);
+
+    let mut pre_roll = vec![0.0_f32; 50];
+    renderer.render_interleaved(&mut pre_roll);
+    assert!(pre_roll.iter().any(|&sample| sample.abs() > 0.05));
+    assert_eq!(renderer.position_ms(), 0);
+
+    let mut track_start = vec![0.0_f32; 10];
+    renderer.render_interleaved(&mut track_start);
+    assert_eq!(track_start, vec![0.25; 10]);
+}
+
+/// 1 kHz mono renderer (1 sample = 1 ms) playing a constant 0.3 track with one click at 0 ms.
+fn renderer_with_click_at_zero(track_muted: bool, cue_muted: bool) -> PlaybackRenderer {
+    let mut renderer = PlaybackRenderer::new(1_000, 1).expect("renderer");
+    renderer.load_track(track_with(1_000, 1, vec![0.3; 100]));
+    renderer.set_scheduled_clicks(&[ScheduledClick {
+        timestamp_ms: 0,
+        accent: true,
+    }]);
+    renderer.set_mixer(MixerSettings {
+        track_volume: 1.0,
+        cue_volume: 1.0,
+        track_muted,
+        cue_muted,
+    });
+    renderer.set_playing(true);
+    renderer
+}
+
+#[test]
+fn renderer_track_mute_leaves_only_cue_clicks_audible() {
+    let mut renderer = renderer_with_click_at_zero(true, false);
+
+    let mut out = vec![0.0_f32; 40];
+    renderer.render_interleaved(&mut out);
+
+    assert!(out[..30].iter().any(|&sample| sample.abs() > 0.05));
+    // The 30 ms click has ended, so an unmuted track would read 0.3 here.
+    assert_eq!(&out[30..], &[0.0; 10]);
+}
+
+#[test]
+fn renderer_cue_mute_leaves_only_track_audio_audible() {
+    let mut renderer = renderer_with_click_at_zero(false, true);
+
+    let mut out = vec![0.0_f32; 40];
+    renderer.render_interleaved(&mut out);
+
+    assert_eq!(out, vec![0.3; 40]);
+}
+
+#[test]
+fn renderer_resamples_source_audio_when_output_rate_differs() {
+    let mut renderer = PlaybackRenderer::new(2_000, 1).expect("renderer");
+    renderer.load_track(track_with(1_000, 1, vec![0.0, 1.0, 0.0]));
+    renderer.set_playing(true);
+
+    let mut out = vec![0.0_f32; 4];
+    renderer.render_interleaved(&mut out);
+
+    assert!((out[0] - 0.0).abs() < 1e-5);
+    assert!((out[1] - 0.5).abs() < 1e-5);
+    assert!((out[2] - 1.0).abs() < 1e-5);
+    assert!((out[3] - 0.5).abs() < 1e-5);
+}
+
+#[test]
+fn renderer_maps_mono_source_to_stereo_output_channels() {
+    let mut renderer = PlaybackRenderer::new(1_000, 2).expect("renderer");
+    renderer.load_track(track_with(1_000, 1, vec![0.6, -0.2]));
+    renderer.set_playing(true);
+
+    let mut stereo = vec![0.0_f32; 4];
+    renderer.render_interleaved(&mut stereo);
+    assert_eq!(stereo, vec![0.6, 0.6, -0.2, -0.2]);
+}
+
+#[test]
+fn renderer_rebuilds_click_buffers_when_click_sound_changes() {
+    let mut renderer = PlaybackRenderer::new(8_000, 1).expect("renderer");
+    renderer.set_scheduled_clicks(&[ScheduledClick {
+        timestamp_ms: 0,
+        accent: true,
+    }]);
+    renderer.set_playing(true);
+
+    let mut woodblock = vec![0.0_f32; 120];
+    renderer.render_interleaved(&mut woodblock);
+
+    renderer.set_click_sound(ClickSound::Soft);
+    renderer.seek_ms(0);
+    let mut soft = vec![0.0_f32; 120];
+    renderer.render_interleaved(&mut soft);
+
+    assert_ne!(woodblock, soft);
+}
