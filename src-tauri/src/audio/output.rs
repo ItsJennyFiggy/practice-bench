@@ -1,4 +1,5 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, DeviceId, FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
@@ -283,6 +284,172 @@ impl LiveAudioStream {
     pub fn channels(&self) -> u16 {
         self.channels
     }
+}
+
+/// Device format metadata returned after opening an output stream on the audio host thread.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioStreamInfo {
+    pub device_name: String,
+    pub sample_rate: u32,
+    pub channels: u16,
+}
+
+enum StreamCommand {
+    Open {
+        device_name: Option<String>,
+        renderer: Arc<Mutex<PlaybackRenderer>>,
+        reply: mpsc::Sender<Result<AudioStreamInfo, AudioError>>,
+    },
+    EnsureOpen {
+        device_name: Option<String>,
+        renderer: Arc<Mutex<PlaybackRenderer>>,
+        reply: mpsc::Sender<Result<AudioStreamInfo, AudioError>>,
+    },
+    Close {
+        reply: mpsc::Sender<()>,
+    },
+}
+
+/// `Send + Sync` controller owning the OS audio stream on a dedicated thread so `!Send`
+/// platform streams (`CoreAudio`, `WASAPI`) remain safely accessible from async IPC handlers.
+pub struct AudioOutputHost {
+    tx: Mutex<Option<mpsc::Sender<StreamCommand>>>,
+    worker: Mutex<Option<thread::JoinHandle<()>>>,
+}
+
+impl AudioOutputHost {
+    pub fn new() -> Result<Self, AudioError> {
+        let (tx, rx) = mpsc::channel::<StreamCommand>();
+        let worker = thread::Builder::new()
+            .name("practice-bench-audio-host".to_string())
+            .spawn(move || {
+                let mut active_stream: Option<LiveAudioStream> = None;
+                while let Ok(cmd) = rx.recv() {
+                    match cmd {
+                        StreamCommand::Open {
+                            device_name,
+                            renderer,
+                            reply,
+                        } => {
+                            let _ = reply.send(open_and_store(
+                                &mut active_stream,
+                                device_name,
+                                renderer,
+                            ));
+                        }
+                        StreamCommand::EnsureOpen {
+                            device_name,
+                            renderer,
+                            reply,
+                        } => {
+                            let res = match &active_stream {
+                                Some(stream) => Ok(stream_info(stream)),
+                                None => open_and_store(&mut active_stream, device_name, renderer),
+                            };
+                            let _ = reply.send(res);
+                        }
+                        StreamCommand::Close { reply } => {
+                            drop(active_stream.take());
+                            let _ = reply.send(());
+                        }
+                    }
+                }
+            })
+            .map_err(|err| AudioError::Output(err.to_string()))?;
+
+        Ok(Self {
+            tx: Mutex::new(Some(tx)),
+            worker: Mutex::new(Some(worker)),
+        })
+    }
+
+    pub fn open(
+        &self,
+        device_name: Option<String>,
+        renderer: Arc<Mutex<PlaybackRenderer>>,
+    ) -> Result<AudioStreamInfo, AudioError> {
+        self.request_open(|reply| StreamCommand::Open {
+            device_name,
+            renderer,
+            reply,
+        })
+    }
+
+    pub fn ensure_open(
+        &self,
+        device_name: Option<String>,
+        renderer: Arc<Mutex<PlaybackRenderer>>,
+    ) -> Result<AudioStreamInfo, AudioError> {
+        self.request_open(|reply| StreamCommand::EnsureOpen {
+            device_name,
+            renderer,
+            reply,
+        })
+    }
+
+    pub fn close(&self) {
+        let tx = self.tx.lock().ok().and_then(|guard| guard.clone());
+        if let Some(tx) = tx {
+            let (reply_tx, reply_rx) = mpsc::channel();
+            if tx.send(StreamCommand::Close { reply: reply_tx }).is_ok() {
+                let _ = reply_rx.recv();
+            }
+        }
+    }
+
+    fn request_open(
+        &self,
+        build: impl FnOnce(mpsc::Sender<Result<AudioStreamInfo, AudioError>>) -> StreamCommand,
+    ) -> Result<AudioStreamInfo, AudioError> {
+        let tx =
+            {
+                let guard = self.tx.lock().map_err(|_| {
+                    AudioError::Output("audio output host lock poisoned".to_string())
+                })?;
+                guard.as_ref().cloned().ok_or_else(|| {
+                    AudioError::Output("audio output host is shut down".to_string())
+                })?
+            };
+        let (reply_tx, reply_rx) = mpsc::channel();
+        tx.send(build(reply_tx))
+            .map_err(|_| AudioError::Output("audio output host thread stopped".to_string()))?;
+        reply_rx
+            .recv()
+            .map_err(|_| AudioError::Output("audio output host stopped replying".to_string()))?
+    }
+}
+
+impl Drop for AudioOutputHost {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.tx.lock() {
+            guard.take();
+        }
+        if let Ok(mut guard) = self.worker.lock()
+            && let Some(handle) = guard.take()
+        {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn stream_info(stream: &LiveAudioStream) -> AudioStreamInfo {
+    AudioStreamInfo {
+        device_name: stream.device_name().to_string(),
+        sample_rate: stream.sample_rate(),
+        channels: stream.channels(),
+    }
+}
+
+fn open_and_store(
+    active_stream: &mut Option<LiveAudioStream>,
+    device_name: Option<String>,
+    renderer: Arc<Mutex<PlaybackRenderer>>,
+) -> Result<AudioStreamInfo, AudioError> {
+    drop(active_stream.take());
+    let stream = open_output_stream(device_name.as_deref(), renderer)?;
+    let info = stream_info(&stream);
+    *active_stream = Some(stream);
+    Ok(info)
 }
 
 fn device_name(device: &Device) -> Option<String> {

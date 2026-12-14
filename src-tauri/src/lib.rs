@@ -47,6 +47,20 @@ pub fn run() {
             commands::preferences::set_setting,
             commands::preferences::delete_setting,
             commands::preferences::list_settings,
+            commands::audio::load_track_audio,
+            commands::audio::unload_track_audio,
+            commands::audio::sync_active_track_markers,
+            commands::audio::set_playing,
+            commands::audio::seek_ms,
+            commands::audio::jump_to_checkpoint,
+            commands::audio::restart_checkpoint,
+            commands::audio::previous_checkpoint,
+            commands::audio::next_checkpoint,
+            commands::audio::get_transport_snapshot,
+            commands::audio::set_mixer,
+            commands::audio::set_click_sound,
+            commands::audio::list_audio_output_devices,
+            commands::audio::select_audio_output_device,
         ])
         .run(tauri::generate_context!())
         .expect("error while running PracticeBench application");

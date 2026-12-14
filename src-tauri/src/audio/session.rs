@@ -54,6 +54,10 @@ impl PlaybackSession {
         Arc::clone(&self.renderer)
     }
 
+    pub fn active_track_id(&self) -> Option<&str> {
+        self.active_track_id.as_deref()
+    }
+
     /// Loads decoded track audio, builds its waveform overview, and arms playback cues paused at `0ms`.
     pub fn load_decoded_track(
         &mut self,

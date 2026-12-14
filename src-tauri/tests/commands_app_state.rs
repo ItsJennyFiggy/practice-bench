@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use practice_bench_lib::audio::{AudioError, AudioOutputHost};
 use practice_bench_lib::commands::{AppError, AppState};
 use practice_bench_lib::library::LibraryError;
 use tempfile::TempDir;
@@ -80,6 +81,63 @@ fn app_state_with_library_surfaces_internal_error_when_mutex_is_poisoned() {
     let err = state
         .with_library(|_| Ok(()))
         .expect_err("poisoned mutex should return AppError");
+    assert_eq!(err.code, "internal");
+    assert!(!err.message.is_empty());
+}
+
+#[test]
+fn audio_output_host_is_send_sync_and_shuts_down_cleanly_without_opening_hardware() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<AudioOutputHost>();
+    assert_send_sync::<AppState>();
+
+    let host = AudioOutputHost::new().expect("spawn audio host thread");
+    host.close();
+}
+
+#[test]
+fn app_error_maps_audio_errors_to_stable_ipc_codes() {
+    let cases = [
+        (
+            AudioError::Io(std::io::Error::new(std::io::ErrorKind::NotFound, "missing")),
+            "io",
+        ),
+        (AudioError::Decode("bad header".to_string()), "audio_decode"),
+        (
+            AudioError::UnsupportedTrack("zero sample rate"),
+            "unsupported_track",
+        ),
+        (AudioError::InvalidInput("no track loaded"), "invalid_input"),
+        (
+            AudioError::Output("device busy".to_string()),
+            "audio_output",
+        ),
+    ];
+
+    for (err, expected_code) in cases {
+        let app_err = AppError::from(err);
+        let json = serde_json::to_value(&app_err).expect("serialize AppError");
+        assert_eq!(json["code"], expected_code);
+        assert!(!json["message"].as_str().expect("message").is_empty());
+    }
+}
+
+#[test]
+fn app_state_with_audio_session_surfaces_internal_error_when_mutex_is_poisoned() {
+    let state = Arc::new(AppState::in_memory().expect("in-memory state"));
+    let poisoned = Arc::clone(&state);
+
+    let join_res = std::thread::spawn(move || {
+        let _ = poisoned.with_audio_session(|_| -> Result<(), AudioError> {
+            panic!("simulated panic while holding audio session lock");
+        });
+    })
+    .join();
+    assert!(join_res.is_err());
+
+    let err = state
+        .with_audio_session(|_| Ok(()))
+        .expect_err("poisoned audio session mutex should return AppError");
     assert_eq!(err.code, "internal");
     assert!(!err.message.is_empty());
 }
