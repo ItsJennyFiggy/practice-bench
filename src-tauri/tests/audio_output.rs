@@ -61,8 +61,8 @@ fn renderer_plays_pre_roll_clicks_before_zero_then_starts_track_audio() {
     assert_eq!(track_start, vec![0.25; 10]);
 }
 
-#[test]
-fn renderer_overlays_playback_cues_respecting_independent_mixer_mutes() {
+/// 1 kHz mono renderer (1 sample = 1 ms) playing a constant 0.3 track with one click at 0 ms.
+fn renderer_with_click_at_zero(track_muted: bool, cue_muted: bool) -> PlaybackRenderer {
     let mut renderer = PlaybackRenderer::new(1_000, 1).expect("renderer");
     renderer.load_track(track_with(1_000, 1, vec![0.3; 100]));
     renderer.set_scheduled_clicks(&[ScheduledClick {
@@ -72,27 +72,33 @@ fn renderer_overlays_playback_cues_respecting_independent_mixer_mutes() {
     renderer.set_mixer(MixerSettings {
         track_volume: 1.0,
         cue_volume: 1.0,
-        track_muted: true,
-        cue_muted: false,
+        track_muted,
+        cue_muted,
     });
     renderer.set_playing(true);
+    renderer
+}
 
-    let mut cue_only = vec![0.0_f32; 25];
-    renderer.render_interleaved(&mut cue_only);
-    // Click onset starts at 0.0 (unmuted 0.3 track would fail this check), proving track mute works.
-    assert_eq!(cue_only[0], 0.0);
-    assert!(cue_only.iter().any(|&sample| sample.abs() > 0.05));
+#[test]
+fn renderer_track_mute_leaves_only_cue_clicks_audible() {
+    let mut renderer = renderer_with_click_at_zero(true, false);
 
-    renderer.seek_ms(0);
-    renderer.set_mixer(MixerSettings {
-        track_volume: 1.0,
-        cue_volume: 1.0,
-        track_muted: false,
-        cue_muted: true,
-    });
-    let mut track_only = vec![0.0_f32; 25];
-    renderer.render_interleaved(&mut track_only);
-    assert_eq!(track_only, vec![0.3; 25]);
+    let mut out = vec![0.0_f32; 40];
+    renderer.render_interleaved(&mut out);
+
+    assert!(out[..30].iter().any(|&sample| sample.abs() > 0.05));
+    // The 30 ms click has ended, so an unmuted track would read 0.3 here.
+    assert_eq!(&out[30..], &[0.0; 10]);
+}
+
+#[test]
+fn renderer_cue_mute_leaves_only_track_audio_audible() {
+    let mut renderer = renderer_with_click_at_zero(false, true);
+
+    let mut out = vec![0.0_f32; 40];
+    renderer.render_interleaved(&mut out);
+
+    assert_eq!(out, vec![0.3; 40]);
 }
 
 #[test]
