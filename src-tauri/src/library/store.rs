@@ -201,6 +201,104 @@ impl LibraryStore {
         Ok(song)
     }
 
+    /// Switches the active track on a song, rejecting tracks owned by another song.
+    pub fn set_active_track(
+        &mut self,
+        song_id: &str,
+        track_id: &str,
+    ) -> Result<Song, LibraryError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut song = query_song(&tx, song_id)?;
+        let track = query_track(&tx, track_id)?;
+        if track.song_id != song_id {
+            return Err(LibraryError::InvalidInput("track does not belong to song"));
+        }
+
+        let updated_at = next_timestamp(song.updated_at);
+        tx.execute(
+            "UPDATE songs SET active_track_id = ?1, updated_at = ?2 WHERE id = ?3",
+            params![track_id, updated_at, song_id],
+        )?;
+        tx.commit()?;
+
+        song.active_track_id = Some(track.id);
+        song.updated_at = updated_at;
+        Ok(song)
+    }
+
+    /// Merges all tracks and non-conflicting per-song MIDI overrides from `source` into `target`.
+    pub fn merge_songs(
+        &mut self,
+        source_song_id: &str,
+        target_song_id: &str,
+    ) -> Result<Song, LibraryError> {
+        if source_song_id == target_song_id {
+            return Err(LibraryError::InvalidInput(
+                "cannot merge a song into itself",
+            ));
+        }
+
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let _source = query_song(&tx, source_song_id)?;
+        let target = query_song(&tx, target_song_id)?;
+
+        let base_order: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM tracks WHERE song_id = ?1",
+            params![target_song_id],
+            |row| row.get(0),
+        )?;
+        let moved_ids: Vec<String> = {
+            let mut stmt = tx.prepare(
+                "SELECT id FROM tracks WHERE song_id = ?1 ORDER BY sort_order ASC, created_at ASC",
+            )?;
+            let rows = stmt.query_map(params![source_song_id], |row| row.get(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+
+        for (offset, track_id) in moved_ids.iter().enumerate() {
+            let sort_order = base_order.saturating_add(i64::try_from(offset).unwrap_or(i64::MAX));
+            tx.execute(
+                "UPDATE tracks SET song_id = ?1, sort_order = ?2 WHERE id = ?3",
+                params![target_song_id, sort_order, track_id],
+            )?;
+        }
+
+        let updated_at = next_timestamp(target.updated_at);
+        tx.execute(
+            "UPDATE songs SET active_track_id = COALESCE(active_track_id, ?1), updated_at = ?2 WHERE id = ?3",
+            params![moved_ids.first().map(String::as_str), updated_at, target_song_id],
+        )?;
+        tx.execute(
+            "UPDATE midi_bindings SET song_id = ?1
+             WHERE song_id = ?2
+               AND action NOT IN (SELECT action FROM midi_bindings WHERE song_id = ?1)",
+            params![target_song_id, source_song_id],
+        )?;
+        tx.execute(
+            "UPDATE songs SET active_track_id = NULL WHERE id = ?1",
+            params![source_song_id],
+        )?;
+        tx.execute("DELETE FROM songs WHERE id = ?1", params![source_song_id])?;
+
+        let merged = query_song(&tx, target_song_id)?;
+        tx.commit()?;
+        Ok(merged)
+    }
+
+    /// Lists all songs ordered by `updated_at DESC, created_at DESC`.
+    pub fn list_songs(&self) -> Result<Vec<Song>, LibraryError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, title, active_track_id, created_at, updated_at
+             FROM songs ORDER BY updated_at DESC, created_at DESC",
+        )?;
+        let rows = stmt.query_map([], row_to_song)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
     /// Fetches a song by ID.
     pub fn get_song(&self, song_id: &str) -> Result<Song, LibraryError> {
         query_song(&self.conn, song_id)
@@ -300,20 +398,22 @@ fn query_song(conn: &Connection, song_id: &str) -> Result<Song, LibraryError> {
     conn.query_row(
         "SELECT id, title, active_track_id, created_at, updated_at FROM songs WHERE id = ?1",
         params![song_id],
-        |row| {
-            Ok(Song {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                active_track_id: row.get(2)?,
-                created_at: row.get(3)?,
-                updated_at: row.get(4)?,
-            })
-        },
+        row_to_song,
     )
     .optional()?
     .ok_or_else(|| LibraryError::NotFound {
         entity: "song",
         id: song_id.to_string(),
+    })
+}
+
+fn row_to_song(row: &Row<'_>) -> rusqlite::Result<Song> {
+    Ok(Song {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        active_track_id: row.get(2)?,
+        created_at: row.get(3)?,
+        updated_at: row.get(4)?,
     })
 }
 
