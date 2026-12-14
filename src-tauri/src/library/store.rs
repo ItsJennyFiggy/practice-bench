@@ -55,7 +55,7 @@ impl LibraryStore {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let now = now_unix_ms();
+        let now = next_song_timestamp(&tx, 0)?;
         let song_id = Uuid::new_v4().to_string();
 
         tx.execute(
@@ -99,8 +99,8 @@ impl LibraryStore {
             |row| row.get(0),
         )?;
 
-        let track = insert_track(&tx, song_id, &prepared, sort_order, now_unix_ms())?;
-        let updated_at = next_timestamp(song.updated_at);
+        let updated_at = next_song_timestamp(&tx, song.updated_at)?;
+        let track = insert_track(&tx, song_id, &prepared, sort_order, updated_at)?;
         tx.execute(
             "UPDATE songs SET active_track_id = COALESCE(active_track_id, ?1), updated_at = ?2 WHERE id = ?3",
             params![track.id, updated_at, song_id],
@@ -116,7 +116,7 @@ impl LibraryStore {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut song = query_song(&tx, song_id)?;
-        let updated_at = next_timestamp(song.updated_at);
+        let updated_at = next_song_timestamp(&tx, song.updated_at)?;
 
         tx.execute(
             "UPDATE songs SET title = ?1, updated_at = ?2 WHERE id = ?3",
@@ -136,15 +136,15 @@ impl LibraryStore {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut track = query_track(&tx, track_id)?;
-        let track_updated_at = next_timestamp(track.updated_at);
+        let track_updated_at = next_song_timestamp(&tx, track.updated_at)?;
 
         tx.execute(
             "UPDATE tracks SET label = ?1, updated_at = ?2 WHERE id = ?3",
             params![trimmed, track_updated_at, track_id],
         )?;
         tx.execute(
-            "UPDATE songs SET updated_at = MAX(updated_at + 1, ?1) WHERE id = ?2",
-            params![now_unix_ms(), track.song_id],
+            "UPDATE songs SET updated_at = ?1 WHERE id = ?2",
+            params![track_updated_at, track.song_id],
         )?;
         tx.commit()?;
 
@@ -165,30 +165,10 @@ impl LibraryStore {
         let track = query_track(&tx, track_id)?;
         let mut song = query_song(&tx, &track.song_id)?;
 
-        let track_count: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM tracks WHERE song_id = ?1",
-            params![song.id],
-            |row| row.get(0),
-        )?;
-        if track_count <= 1 && !confirm_empty_song {
-            return Err(LibraryError::LastTrackGuard {
-                song_id: song.id,
-                track_id: track.id,
-            });
-        }
+        let next_active_track_id =
+            next_active_after_removal(&tx, &song, track_id, confirm_empty_song)?;
 
-        let next_active_track_id = if song.active_track_id.as_deref() == Some(track_id) {
-            tx.query_row(
-                "SELECT id FROM tracks WHERE song_id = ?1 AND id != ?2 ORDER BY sort_order ASC, created_at ASC LIMIT 1",
-                params![song.id, track_id],
-                |row| row.get(0),
-            )
-            .optional()?
-        } else {
-            song.active_track_id.clone()
-        };
-
-        let updated_at = next_timestamp(song.updated_at);
+        let updated_at = next_song_timestamp(&tx, song.updated_at)?;
         tx.execute(
             "UPDATE songs SET active_track_id = ?1, updated_at = ?2 WHERE id = ?3",
             params![next_active_track_id, updated_at, song.id],
@@ -199,6 +179,97 @@ impl LibraryStore {
         song.active_track_id = next_active_track_id;
         song.updated_at = updated_at;
         Ok(song)
+    }
+
+    /// Switches the active track on a song, rejecting tracks owned by another song.
+    pub fn set_active_track(
+        &mut self,
+        song_id: &str,
+        track_id: &str,
+    ) -> Result<Song, LibraryError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut song = query_song(&tx, song_id)?;
+        let track = query_track(&tx, track_id)?;
+        if track.song_id != song_id {
+            return Err(LibraryError::InvalidInput("track does not belong to song"));
+        }
+
+        let updated_at = next_song_timestamp(&tx, song.updated_at)?;
+        tx.execute(
+            "UPDATE songs SET active_track_id = ?1, updated_at = ?2 WHERE id = ?3",
+            params![track_id, updated_at, song_id],
+        )?;
+        tx.commit()?;
+
+        song.active_track_id = Some(track.id);
+        song.updated_at = updated_at;
+        Ok(song)
+    }
+
+    /// Moves a track (and its checkpoints) to another song, guarding final-track removal unless confirmed.
+    pub fn move_track(
+        &mut self,
+        track_id: &str,
+        target_song_id: &str,
+        confirm_empty_source: bool,
+    ) -> Result<Track, LibraryError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut track = query_track(&tx, track_id)?;
+        let source = query_song(&tx, &track.song_id)?;
+        let target = query_song(&tx, target_song_id)?;
+        if track.song_id == target_song_id {
+            return Err(LibraryError::InvalidInput(
+                "track already belongs to target song",
+            ));
+        }
+
+        let next_source_active =
+            next_active_after_removal(&tx, &source, track_id, confirm_empty_source)?;
+        let target_sort_order: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM tracks WHERE song_id = ?1",
+            params![target_song_id],
+            |row| row.get(0),
+        )?;
+        let updated_at = next_song_timestamp(
+            &tx,
+            source
+                .updated_at
+                .max(target.updated_at)
+                .max(track.updated_at),
+        )?;
+
+        tx.execute(
+            "UPDATE songs SET active_track_id = ?1, updated_at = ?2 WHERE id = ?3",
+            params![next_source_active, updated_at, source.id],
+        )?;
+        tx.execute(
+            "UPDATE tracks SET song_id = ?1, sort_order = ?2, updated_at = ?3 WHERE id = ?4",
+            params![target_song_id, target_sort_order, updated_at, track_id],
+        )?;
+        tx.execute(
+            "UPDATE songs SET active_track_id = COALESCE(active_track_id, ?1), updated_at = ?2 WHERE id = ?3",
+            params![track_id, updated_at, target_song_id],
+        )?;
+        tx.commit()?;
+
+        track.song_id = target_song_id.to_string();
+        track.sort_order = target_sort_order;
+        track.updated_at = updated_at;
+        Ok(track)
+    }
+
+    /// Lists all songs ordered by `updated_at DESC, created_at DESC`.
+    pub fn list_songs(&self) -> Result<Vec<Song>, LibraryError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, title, active_track_id, created_at, updated_at
+             FROM songs ORDER BY updated_at DESC, created_at DESC",
+        )?;
+        let rows = stmt.query_map([], row_to_song)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
     /// Fetches a song by ID.
@@ -300,20 +371,22 @@ fn query_song(conn: &Connection, song_id: &str) -> Result<Song, LibraryError> {
     conn.query_row(
         "SELECT id, title, active_track_id, created_at, updated_at FROM songs WHERE id = ?1",
         params![song_id],
-        |row| {
-            Ok(Song {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                active_track_id: row.get(2)?,
-                created_at: row.get(3)?,
-                updated_at: row.get(4)?,
-            })
-        },
+        row_to_song,
     )
     .optional()?
     .ok_or_else(|| LibraryError::NotFound {
         entity: "song",
         id: song_id.to_string(),
+    })
+}
+
+fn row_to_song(row: &Row<'_>) -> rusqlite::Result<Song> {
+    Ok(Song {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        active_track_id: row.get(2)?,
+        created_at: row.get(3)?,
+        updated_at: row.get(4)?,
     })
 }
 
@@ -394,7 +467,42 @@ fn now_unix_ms() -> i64 {
         .unwrap_or(0)
 }
 
-// Guarantee monotonic `updated_at` advancement across sub-millisecond edits in fast operations.
-fn next_timestamp(previous: i64) -> i64 {
-    now_unix_ms().max(previous.saturating_add(1))
+fn next_active_after_removal(
+    tx: &Transaction<'_>,
+    song: &Song,
+    track_id: &str,
+    confirm_empty_song: bool,
+) -> Result<Option<String>, LibraryError> {
+    let track_count: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM tracks WHERE song_id = ?1",
+        params![song.id],
+        |row| row.get(0),
+    )?;
+    if track_count <= 1 && !confirm_empty_song {
+        return Err(LibraryError::LastTrackGuard {
+            song_id: song.id.clone(),
+            track_id: track_id.to_string(),
+        });
+    }
+    if song.active_track_id.as_deref() == Some(track_id) {
+        tx.query_row(
+            "SELECT id FROM tracks WHERE song_id = ?1 AND id != ?2 ORDER BY sort_order ASC, created_at ASC LIMIT 1",
+            params![song.id, track_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(Into::into)
+    } else {
+        Ok(song.active_track_id.clone())
+    }
+}
+
+// Guarantee store-wide monotonic timestamps so fast edits strictly outrank prior inserts/updates.
+fn next_song_timestamp(tx: &Transaction<'_>, previous: i64) -> Result<i64, LibraryError> {
+    let latest: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(updated_at), 0) FROM songs",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(now_unix_ms().max(latest.max(previous).saturating_add(1)))
 }
