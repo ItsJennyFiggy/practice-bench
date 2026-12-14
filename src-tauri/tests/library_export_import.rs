@@ -303,8 +303,13 @@ fn import_validates_corrupt_entries_even_when_matching_an_existing_track() {
 }
 
 #[test]
-fn import_rolls_back_every_song_when_a_later_entry_is_invalid() {
+fn import_leaves_library_unchanged_when_a_later_entry_is_invalid() {
     let mut env = TestEnv::new();
+    let audio = env.audio("existing.wav", b"existing");
+    let (existing, _) = env
+        .store
+        .import_track_as_song(&audio, Some("Existing"), None, None)
+        .expect("import");
     let mut export = single_song_export("Valid", "/music/valid.flac", "abc123");
     let mut invalid = export["songs"][0].clone();
     invalid["title"] = json!("Broken");
@@ -319,7 +324,7 @@ fn import_rolls_back_every_song_when_a_later_entry_is_invalid() {
         .expect_err("out-of-range active track should be rejected");
 
     assert!(matches!(err, LibraryError::InvalidExport(_)));
-    assert!(env.store.list_songs().expect("songs").is_empty());
+    assert_eq!(env.store.list_songs().expect("songs"), vec![existing]);
 }
 
 #[test]
