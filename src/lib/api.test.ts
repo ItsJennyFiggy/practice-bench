@@ -1,26 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { isAppError, toAppError } from './api';
+import ipcErrorCodes from '../../shared/ipc-error-codes.json';
+import { APP_ERROR_CODES, isAppError, toAppError } from './api';
 
 describe('IPC error guard and normalization', () => {
-  it('recognizes every Rust AppError wire code across library, audio, and MIDI domains', () => {
-    const backendErrorCodes = [
-      'db',
-      'io',
-      'invalid_input',
-      'not_found',
-      'invalid_export',
-      'last_track_guard',
-      'fingerprint_mismatch',
-      'audio_decode',
-      'unsupported_track',
-      'audio_output',
-      'midi_init',
-      'midi_connect',
-      'midi_port_not_found',
-      'internal',
-    ];
+  it('matches every code in the shared Rust IPC error-code contract', () => {
+    expect(new Set(ipcErrorCodes).size).toBe(ipcErrorCodes.length);
+    expect([...APP_ERROR_CODES].sort()).toEqual([...ipcErrorCodes].sort());
 
-    for (const code of backendErrorCodes) {
+    for (const code of ipcErrorCodes) {
       expect(isAppError({ code, message: 'backend detail' })).toBe(true);
     }
   });

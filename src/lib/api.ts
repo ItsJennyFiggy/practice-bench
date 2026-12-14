@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 
+// Keep synchronized with `shared/ipc-error-codes.json` and Rust `AppErrorCode`.
 export const APP_ERROR_CODES = [
   'db',
   'io',

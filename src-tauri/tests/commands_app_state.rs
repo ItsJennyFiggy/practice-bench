@@ -1,7 +1,8 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use practice_bench_lib::audio::{AudioError, AudioOutputHost};
-use practice_bench_lib::commands::{AppError, AppState};
+use practice_bench_lib::commands::{AppError, AppErrorCode, AppState};
 use practice_bench_lib::library::LibraryError;
 use practice_bench_lib::midi::MidiBridgeError;
 use tempfile::TempDir;
@@ -82,7 +83,7 @@ fn app_state_with_library_surfaces_internal_error_when_mutex_is_poisoned() {
     let err = state
         .with_library(|_| Ok(()))
         .expect_err("poisoned mutex should return AppError");
-    assert_eq!(err.code, "internal");
+    assert_eq!(err.code, AppErrorCode::Internal);
     assert!(!err.message.is_empty());
 }
 
@@ -139,7 +140,7 @@ fn app_state_with_audio_session_surfaces_internal_error_when_mutex_is_poisoned()
     let err = state
         .with_audio_session(|_| Ok(()))
         .expect_err("poisoned audio session mutex should return AppError");
-    assert_eq!(err.code, "internal");
+    assert_eq!(err.code, AppErrorCode::Internal);
     assert!(!err.message.is_empty());
 }
 
@@ -181,6 +182,38 @@ fn app_state_with_midi_runtime_surfaces_internal_error_when_mutex_is_poisoned() 
     let err = state
         .with_midi_runtime(|_| Ok(()))
         .expect_err("poisoned midi runtime mutex should return AppError");
-    assert_eq!(err.code, "internal");
+    assert_eq!(err.code, AppErrorCode::Internal);
     assert!(!err.message.is_empty());
+}
+
+#[test]
+fn app_error_codes_match_shared_ipc_contract() {
+    let manifest: Vec<String> =
+        serde_json::from_str(include_str!("../../shared/ipc-error-codes.json"))
+            .expect("parse shared/ipc-error-codes.json");
+    let manifest_codes: BTreeSet<String> = manifest.iter().cloned().collect();
+    assert_eq!(
+        manifest_codes.len(),
+        manifest.len(),
+        "shared/ipc-error-codes.json contains duplicate entries"
+    );
+
+    let mut rust_codes = BTreeSet::new();
+    for &code in AppErrorCode::ALL {
+        let serialized = serde_json::to_value(code).expect("serialize AppErrorCode");
+        assert_eq!(
+            serialized,
+            serde_json::Value::String(code.as_str().to_string())
+        );
+        assert!(
+            rust_codes.insert(code.as_str().to_string()),
+            "duplicate AppErrorCode wire string: {}",
+            code.as_str()
+        );
+    }
+
+    assert_eq!(
+        rust_codes, manifest_codes,
+        "Rust AppErrorCode diverged from shared/ipc-error-codes.json; update shared/ipc-error-codes.json and src/lib/api.ts"
+    );
 }

@@ -1,0 +1,16 @@
+[
+  "db",
+  "io",
+  "invalid_input",
+  "not_found",
+  "invalid_export",
+  "last_track_guard",
+  "fingerprint_mismatch",
+  "audio_decode",
+  "unsupported_track",
+  "audio_output",
+  "midi_init",
+  "midi_connect",
+  "midi_port_not_found",
+  "internal"
+]
