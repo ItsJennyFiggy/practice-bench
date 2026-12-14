@@ -1,0 +1,155 @@
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use tauri::{AppHandle, Emitter, State};
+
+use crate::commands::{AppError, AppState};
+use crate::library::MidiBindingRecord;
+use crate::midi::{
+    BindingSpecRow, MidiConnectionState, MidiRuntime, MidiStatusSnapshot, PortReconcileAction,
+    PracticeAction, list_midi_input_ports, open_midi_input, resolve_binding_specs,
+};
+
+fn to_binding_spec(record: MidiBindingRecord) -> BindingSpecRow {
+    BindingSpecRow {
+        song_id: record.song_id,
+        action: record.action,
+        trigger_spec: record.trigger_spec,
+        disabled: record.disabled,
+    }
+}
+
+fn spawn_midi_connection(
+    app: AppHandle,
+    port_name: &str,
+    runtime: Arc<Mutex<MidiRuntime>>,
+    epoch: Instant,
+) -> Result<crate::midi::LiveMidiSession, AppError> {
+    open_midi_input(port_name, move |bytes| {
+        let now_ms = u64::try_from(epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let result = {
+            let Ok(mut guard) = runtime.lock() else {
+                return;
+            };
+            guard.ingest_raw_bytes(bytes, now_ms)
+        };
+        if result.event.is_some() || !result.triggered_actions.is_empty() {
+            let _ = app.emit("midi://input", &result);
+        }
+    })
+    .map_err(Into::into)
+}
+
+fn reconcile_live_connection(
+    app: &AppHandle,
+    state: &AppState,
+) -> Result<MidiConnectionState, AppError> {
+    let ports = list_midi_input_ports()?;
+    let action = state.with_midi_runtime(|rt| Ok(rt.reconcile_ports(&ports)))?;
+    match action {
+        PortReconcileAction::Stay => {}
+        PortReconcileAction::Disconnect => {
+            state.replace_midi_session(None)?;
+        }
+        PortReconcileAction::Connect(port) => {
+            state.replace_midi_session(None)?;
+            state.with_midi_runtime(|rt| {
+                rt.mark_disconnected();
+                Ok(())
+            })?;
+            let session = spawn_midi_connection(
+                app.clone(),
+                &port,
+                state.midi_runtime_arc(),
+                state.midi_epoch(),
+            )?;
+            state.replace_midi_session(Some(session))?;
+            state.with_midi_runtime(|rt| {
+                rt.mark_connected(port);
+                Ok(())
+            })?;
+        }
+    }
+    state.with_midi_runtime(|rt| Ok(rt.status()))
+}
+
+#[tauri::command(async)]
+pub fn list_midi_ports() -> Result<Vec<String>, AppError> {
+    list_midi_input_ports().map_err(Into::into)
+}
+
+#[tauri::command(async)]
+pub fn get_midi_status(state: State<'_, AppState>) -> Result<MidiStatusSnapshot, AppError> {
+    state.with_midi_runtime(|rt| Ok(rt.status_snapshot()))
+}
+
+#[tauri::command(async)]
+pub fn select_midi_port(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    port_name: Option<String>,
+) -> Result<MidiConnectionState, AppError> {
+    let _lifecycle = state.lock_midi_lifecycle()?;
+    state.with_midi_runtime(|rt| {
+        rt.set_preferred_port(port_name);
+        Ok(())
+    })?;
+    reconcile_live_connection(&app, &state)
+}
+
+#[tauri::command(async)]
+pub fn reconcile_midi_ports(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<MidiConnectionState, AppError> {
+    let _lifecycle = state.lock_midi_lifecycle()?;
+    reconcile_live_connection(&app, &state)
+}
+
+#[tauri::command(async)]
+pub fn disconnect_midi_port(state: State<'_, AppState>) -> Result<MidiConnectionState, AppError> {
+    let _lifecycle = state.lock_midi_lifecycle()?;
+    state.replace_midi_session(None)?;
+    state.with_midi_runtime(|rt| {
+        rt.mark_disconnected();
+        Ok(rt.status())
+    })
+}
+
+#[tauri::command(async)]
+pub fn clear_midi_monitor(state: State<'_, AppState>) -> Result<(), AppError> {
+    state.with_midi_runtime(|rt| {
+        rt.clear_monitor();
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+pub fn sync_midi_bindings(
+    state: State<'_, AppState>,
+    song_id: Option<String>,
+) -> Result<(), AppError> {
+    let records = state.with_library(|store| store.list_midi_bindings(song_id.as_deref()))?;
+    let rows: Vec<BindingSpecRow> = records.into_iter().map(to_binding_spec).collect();
+    let effective = resolve_binding_specs(&rows, song_id.as_deref());
+    state.with_midi_runtime(|rt| {
+        rt.set_bindings(effective);
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+pub fn set_midi_chord_window(state: State<'_, AppState>, window_ms: u64) -> Result<(), AppError> {
+    state.with_midi_runtime(|rt| {
+        rt.set_chord_window_ms(window_ms);
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+pub fn poll_expired_midi_actions(
+    state: State<'_, AppState>,
+) -> Result<Vec<PracticeAction>, AppError> {
+    let now_ms = state.midi_now_ms();
+    state.with_midi_runtime(|rt| Ok(rt.poll_expired(now_ms)))
+}

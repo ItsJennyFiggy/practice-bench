@@ -22,6 +22,20 @@ pub enum PracticeAction {
     MetronomeToggle,
 }
 
+/// Parses either canonical snake_case or PascalCase action strings into `PracticeAction`.
+pub fn parse_practice_action(raw: &str) -> Option<PracticeAction> {
+    match raw.trim() {
+        "play_pause" | "PlayPause" => Some(PracticeAction::PlayPause),
+        "previous_track" | "PreviousTrack" => Some(PracticeAction::PreviousTrack),
+        "next_track" | "NextTrack" => Some(PracticeAction::NextTrack),
+        "loop_toggle" | "LoopToggle" => Some(PracticeAction::LoopToggle),
+        "prev_checkpoint" | "PrevCheckpoint" => Some(PracticeAction::PrevCheckpoint),
+        "next_checkpoint" | "NextCheckpoint" => Some(PracticeAction::NextCheckpoint),
+        "metronome_toggle" | "MetronomeToggle" => Some(PracticeAction::MetronomeToggle),
+        _ => None,
+    }
+}
+
 /// Normalized trigger condition bound to a `PracticeAction`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MidiTrigger {
@@ -135,6 +149,11 @@ impl MidiMatcher {
     pub fn set_bindings(&mut self, bindings: BTreeMap<PracticeAction, MidiTrigger>) {
         self.bindings = bindings;
         self.pending_notes.clear();
+    }
+
+    /// Updates the chord simultaneity window in milliseconds.
+    pub fn set_chord_window_ms(&mut self, chord_window_ms: u64) {
+        self.chord_window_ms = chord_window_ms;
     }
 
     /// Consumes raw MIDI bytes at `now_ms`, returning any triggered actions in deterministic order.
