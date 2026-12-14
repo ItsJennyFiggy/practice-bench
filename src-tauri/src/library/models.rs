@@ -44,3 +44,15 @@ pub struct FileFingerprint {
     pub file_size: u64,
     pub hash: String,
 }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Checkpoint {
+    pub id: String,
+    pub track_id: String,
+    pub name: String,
+    pub timestamp_ms: u64,
+    pub bpm_override: Option<f64>,
+    pub count_in_beats: u32,
+    pub cue_during_playback: bool,
+    pub sort_order: i64,
+}
