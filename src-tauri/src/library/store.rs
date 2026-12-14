@@ -165,28 +165,8 @@ impl LibraryStore {
         let track = query_track(&tx, track_id)?;
         let mut song = query_song(&tx, &track.song_id)?;
 
-        let track_count: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM tracks WHERE song_id = ?1",
-            params![song.id],
-            |row| row.get(0),
-        )?;
-        if track_count <= 1 && !confirm_empty_song {
-            return Err(LibraryError::LastTrackGuard {
-                song_id: song.id,
-                track_id: track.id,
-            });
-        }
-
-        let next_active_track_id = if song.active_track_id.as_deref() == Some(track_id) {
-            tx.query_row(
-                "SELECT id FROM tracks WHERE song_id = ?1 AND id != ?2 ORDER BY sort_order ASC, created_at ASC LIMIT 1",
-                params![song.id, track_id],
-                |row| row.get(0),
-            )
-            .optional()?
-        } else {
-            song.active_track_id.clone()
-        };
+        let next_active_track_id =
+            next_active_after_removal(&tx, &song, track_id, confirm_empty_song)?;
 
         let updated_at = next_song_timestamp(&tx, song.updated_at)?;
         tx.execute(
@@ -228,65 +208,58 @@ impl LibraryStore {
         Ok(song)
     }
 
-    /// Merges all tracks and non-conflicting per-song MIDI overrides from `source` into `target`.
-    pub fn merge_songs(
+    /// Moves a track (and its checkpoints) to another song, guarding final-track removal unless confirmed.
+    pub fn move_track(
         &mut self,
-        source_song_id: &str,
+        track_id: &str,
         target_song_id: &str,
-    ) -> Result<Song, LibraryError> {
-        if source_song_id == target_song_id {
-            return Err(LibraryError::InvalidInput(
-                "cannot merge a song into itself",
-            ));
-        }
-
+        confirm_empty_source: bool,
+    ) -> Result<Track, LibraryError> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let _source = query_song(&tx, source_song_id)?;
+        let mut track = query_track(&tx, track_id)?;
+        let source = query_song(&tx, &track.song_id)?;
         let target = query_song(&tx, target_song_id)?;
+        if track.song_id == target_song_id {
+            return Err(LibraryError::InvalidInput(
+                "track already belongs to target song",
+            ));
+        }
 
-        let base_order: i64 = tx.query_row(
+        let next_source_active =
+            next_active_after_removal(&tx, &source, track_id, confirm_empty_source)?;
+        let target_sort_order: i64 = tx.query_row(
             "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM tracks WHERE song_id = ?1",
             params![target_song_id],
             |row| row.get(0),
         )?;
-        let moved_ids: Vec<String> = {
-            let mut stmt = tx.prepare(
-                "SELECT id FROM tracks WHERE song_id = ?1 ORDER BY sort_order ASC, created_at ASC",
-            )?;
-            let rows = stmt.query_map(params![source_song_id], |row| row.get(0))?;
-            rows.collect::<Result<Vec<_>, _>>()?
-        };
+        let updated_at = next_song_timestamp(
+            &tx,
+            source
+                .updated_at
+                .max(target.updated_at)
+                .max(track.updated_at),
+        )?;
 
-        for (offset, track_id) in moved_ids.iter().enumerate() {
-            let sort_order = base_order.saturating_add(i64::try_from(offset).unwrap_or(i64::MAX));
-            tx.execute(
-                "UPDATE tracks SET song_id = ?1, sort_order = ?2 WHERE id = ?3",
-                params![target_song_id, sort_order, track_id],
-            )?;
-        }
-
-        let updated_at = next_song_timestamp(&tx, target.updated_at)?;
+        tx.execute(
+            "UPDATE songs SET active_track_id = ?1, updated_at = ?2 WHERE id = ?3",
+            params![next_source_active, updated_at, source.id],
+        )?;
+        tx.execute(
+            "UPDATE tracks SET song_id = ?1, sort_order = ?2, updated_at = ?3 WHERE id = ?4",
+            params![target_song_id, target_sort_order, updated_at, track_id],
+        )?;
         tx.execute(
             "UPDATE songs SET active_track_id = COALESCE(active_track_id, ?1), updated_at = ?2 WHERE id = ?3",
-            params![moved_ids.first().map(String::as_str), updated_at, target_song_id],
+            params![track_id, updated_at, target_song_id],
         )?;
-        tx.execute(
-            "UPDATE midi_bindings SET song_id = ?1
-             WHERE song_id = ?2
-               AND action NOT IN (SELECT action FROM midi_bindings WHERE song_id = ?1)",
-            params![target_song_id, source_song_id],
-        )?;
-        tx.execute(
-            "UPDATE songs SET active_track_id = NULL WHERE id = ?1",
-            params![source_song_id],
-        )?;
-        tx.execute("DELETE FROM songs WHERE id = ?1", params![source_song_id])?;
-
-        let merged = query_song(&tx, target_song_id)?;
         tx.commit()?;
-        Ok(merged)
+
+        track.song_id = target_song_id.to_string();
+        track.sort_order = target_sort_order;
+        track.updated_at = updated_at;
+        Ok(track)
     }
 
     /// Lists all songs ordered by `updated_at DESC, created_at DESC`.
@@ -492,6 +465,36 @@ fn now_unix_ms() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| i64::try_from(duration.as_millis()).unwrap_or(i64::MAX))
         .unwrap_or(0)
+}
+
+fn next_active_after_removal(
+    tx: &Transaction<'_>,
+    song: &Song,
+    track_id: &str,
+    confirm_empty_song: bool,
+) -> Result<Option<String>, LibraryError> {
+    let track_count: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM tracks WHERE song_id = ?1",
+        params![song.id],
+        |row| row.get(0),
+    )?;
+    if track_count <= 1 && !confirm_empty_song {
+        return Err(LibraryError::LastTrackGuard {
+            song_id: song.id.clone(),
+            track_id: track_id.to_string(),
+        });
+    }
+    if song.active_track_id.as_deref() == Some(track_id) {
+        tx.query_row(
+            "SELECT id FROM tracks WHERE song_id = ?1 AND id != ?2 ORDER BY sort_order ASC, created_at ASC LIMIT 1",
+            params![song.id, track_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(Into::into)
+    } else {
+        Ok(song.active_track_id.clone())
+    }
 }
 
 // Guarantee store-wide monotonic timestamps so fast edits strictly outrank prior inserts/updates.

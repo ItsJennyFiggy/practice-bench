@@ -12,7 +12,7 @@ pub enum LibraryError {
     InvalidInput(&'static str),
     #[error("{entity} not found: {id}")]
     NotFound { entity: &'static str, id: String },
-    #[error("cannot delete final track {track_id} of song {song_id} without confirmation")]
+    #[error("cannot remove final track {track_id} from song {song_id} without confirmation")]
     LastTrackGuard { song_id: String, track_id: String },
 }
 

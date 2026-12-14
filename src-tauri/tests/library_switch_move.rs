@@ -2,7 +2,6 @@ use std::fs;
 use std::path::PathBuf;
 
 use practice_bench_lib::library::{LibraryError, LibraryStore};
-use rusqlite::params;
 use tempfile::TempDir;
 
 struct TestEnv {
@@ -34,7 +33,7 @@ fn list_songs_orders_by_most_recently_updated() {
         .store
         .import_track_as_song(&a, Some("First"), None, None)
         .expect("first");
-    let (_second, _) = env
+    let _second = env
         .store
         .import_track_as_song(&b, Some("Second"), None, None)
         .expect("second");
@@ -138,147 +137,148 @@ fn set_active_track_rejects_unknown_track() {
 }
 
 #[test]
-fn merge_songs_moves_tracks_preserves_checkpoints_and_removes_source() {
+fn move_track_transfers_track_preserves_checkpoints_and_promotes_source_sibling() {
     let mut env = TestEnv::new();
-    let a = env.audio("target.wav", b"target");
-    let b = env.audio("source.wav", b"source");
-    let (target, target_track) = env
+    let a = env.audio("keep.wav", b"keep");
+    let b = env.audio("misfiled.wav", b"misfiled");
+    let c = env.audio("target.wav", b"target");
+    let (source, moved_track) = env
         .store
-        .import_track_as_song(&a, Some("Suite"), None, None)
-        .expect("target");
-    let (source, source_track) = env
-        .store
-        .import_track_as_song(&b, Some("Suite Alt"), None, None)
+        .import_track_as_song(&b, Some("Song A"), Some("Misfiled"), None)
         .expect("source");
-    let source_cp = env
+    let source_sibling = env
         .store
-        .add_checkpoint(&source_track.id, "Solo", 45_000, Some(110.0), 4, true)
-        .expect("checkpoint");
-
-    let merged = env
-        .store
-        .merge_songs(&source.id, &target.id)
-        .expect("merge");
-    assert_eq!(merged.active_track_id, Some(target_track.id));
-    let tracks = env.store.list_tracks(&target.id).expect("tracks");
-    assert_eq!(tracks.len(), 2);
-    assert_eq!(
-        (tracks[1].id.as_str(), tracks[1].sort_order),
-        (source_track.id.as_str(), 1)
-    );
-    assert_eq!(
-        env.store.list_checkpoints(&source_track.id).expect("cps"),
-        vec![source_cp]
-    );
-    assert!(matches!(
-        env.store.get_song(&source.id),
-        Err(LibraryError::NotFound { entity: "song", .. })
-    ));
-}
-
-#[test]
-fn merge_songs_keeps_target_midi_overrides_and_moves_non_conflicting_source_overrides() {
-    let mut env = TestEnv::new();
-    let a = env.audio("target.wav", b"target");
-    let b = env.audio("source.wav", b"source");
+        .add_version(&source.id, &a, Some("Keep"), None)
+        .expect("sibling");
     let (target, _) = env
         .store
-        .import_track_as_song(&a, Some("Target"), None, None)
+        .import_track_as_song(&c, Some("Song B"), Some("Main"), None)
         .expect("target");
-    let (source, _) = env
+    let cp = env
         .store
-        .import_track_as_song(&b, Some("Source"), None, None)
-        .expect("source");
+        .add_checkpoint(&moved_track.id, "Chorus", 32_000, Some(120.0), 4, true)
+        .expect("checkpoint");
 
-    env.store
-        .connection()
-        .execute(
-            "INSERT INTO midi_bindings (id, song_id, action, trigger_spec, disabled)
-             VALUES ('t1', ?1, 'play_pause', '{\"Note\":60}', 0),
-                    ('s1', ?2, 'play_pause', '{\"Note\":62}', 0),
-                    ('s2', ?2, 'loop_toggle', '{\"Note\":64}', 1)",
-            params![target.id, source.id],
-        )
-        .expect("seed midi bindings");
-
-    env.store
-        .merge_songs(&source.id, &target.id)
-        .expect("merge");
-    let rows: Vec<(String, String, i64)> = {
-        let mut stmt = env
-            .store
-            .connection()
-            .prepare(
-                "SELECT action, trigger_spec, disabled
-                 FROM midi_bindings WHERE song_id = ?1 ORDER BY action ASC",
-            )
-            .expect("prepare");
-        stmt.query_map(params![target.id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })
-        .expect("query")
-        .collect::<Result<_, _>>()
-        .expect("collect")
-    };
-
+    let moved = env
+        .store
+        .move_track(&moved_track.id, &target.id, false)
+        .expect("move");
+    assert_eq!(moved.song_id, target.id);
+    assert_eq!(moved.sort_order, 1);
+    assert_eq!(moved.file_path, moved_track.file_path);
     assert_eq!(
-        rows,
-        vec![
-            ("loop_toggle".to_string(), "{\"Note\":64}".to_string(), 1),
-            ("play_pause".to_string(), "{\"Note\":60}".to_string(), 0),
-        ]
+        env.store
+            .get_song(&source.id)
+            .expect("source")
+            .active_track_id,
+        Some(source_sibling.id)
     );
-    let source_leftovers: i64 = env
-        .store
-        .connection()
-        .query_row(
-            "SELECT COUNT(*) FROM midi_bindings WHERE song_id = ?1",
-            params![source.id],
-            |row| row.get(0),
-        )
-        .expect("source count");
-    assert_eq!(source_leftovers, 0);
+    assert_eq!(
+        env.store
+            .list_tracks(&source.id)
+            .expect("source tracks")
+            .len(),
+        1
+    );
+    assert_eq!(
+        env.store
+            .list_tracks(&target.id)
+            .expect("target tracks")
+            .len(),
+        2
+    );
+    assert_eq!(
+        env.store.list_checkpoints(&moved_track.id).expect("cps"),
+        vec![cp]
+    );
+    assert_eq!(fs::read(&b).expect("disk file intact"), b"misfiled");
 }
 
 #[test]
-fn merge_songs_restores_target_active_track_when_target_is_empty() {
+fn move_track_guards_final_track_until_confirmed() {
     let mut env = TestEnv::new();
-    let a = env.audio("target.wav", b"target");
-    let b = env.audio("source.wav", b"source");
-    let (target, target_track) = env
+    let a = env.audio("solo.wav", b"solo");
+    let b = env.audio("dest.wav", b"dest");
+    let (source, solo) = env
         .store
-        .import_track_as_song(&a, Some("Target"), None, None)
-        .expect("target");
-    let (source, source_track) = env
-        .store
-        .import_track_as_song(&b, Some("Source"), None, None)
+        .import_track_as_song(&a, Some("Solo"), None, None)
         .expect("source");
+    let (target, _) = env
+        .store
+        .import_track_as_song(&b, Some("Dest"), None, None)
+        .expect("target");
+
+    let err = env
+        .store
+        .move_track(&solo.id, &target.id, false)
+        .expect_err("last track guard");
+    assert!(matches!(err, LibraryError::LastTrackGuard { .. }));
+    assert_eq!(
+        env.store
+            .list_tracks(&source.id)
+            .expect("still present")
+            .len(),
+        1
+    );
+
+    let moved = env
+        .store
+        .move_track(&solo.id, &target.id, true)
+        .expect("confirmed move");
+    assert_eq!(moved.song_id, target.id);
+    assert_eq!(
+        env.store
+            .get_song(&source.id)
+            .expect("empty source")
+            .active_track_id,
+        None
+    );
+}
+
+#[test]
+fn move_track_restores_empty_target_active_track() {
+    let mut env = TestEnv::new();
+    let a = env.audio("src.wav", b"src");
+    let b = env.audio("dst.wav", b"dst");
+    let (_source, src_track) = env
+        .store
+        .import_track_as_song(&a, Some("Source"), None, None)
+        .expect("source");
+    let (target, dst_track) = env
+        .store
+        .import_track_as_song(&b, Some("Target"), None, None)
+        .expect("target");
 
     let emptied = env
         .store
-        .delete_track(&target_track.id, true)
-        .expect("delete last track");
+        .delete_track(&dst_track.id, true)
+        .expect("empty target");
     assert_eq!(emptied.active_track_id, None);
 
-    let merged = env
-        .store
-        .merge_songs(&source.id, &target.id)
-        .expect("merge");
-    assert_eq!(merged.active_track_id, Some(source_track.id));
+    env.store
+        .move_track(&src_track.id, &target.id, true)
+        .expect("move");
+    assert_eq!(
+        env.store
+            .get_song(&target.id)
+            .expect("target")
+            .active_track_id,
+        Some(src_track.id)
+    );
 }
 
 #[test]
-fn merge_songs_rejects_merging_song_into_itself() {
+fn move_track_rejects_moving_onto_same_song() {
     let mut env = TestEnv::new();
-    let a = env.audio("self.wav", b"self");
-    let (song, _) = env
+    let a = env.audio("same.wav", b"same");
+    let (song, track) = env
         .store
-        .import_track_as_song(&a, Some("Self"), None, None)
+        .import_track_as_song(&a, Some("Same"), None, None)
         .expect("import");
 
     let err = env
         .store
-        .merge_songs(&song.id, &song.id)
-        .expect_err("self-merge");
+        .move_track(&track.id, &song.id, true)
+        .expect_err("same song");
     assert!(matches!(err, LibraryError::InvalidInput(_)));
 }
