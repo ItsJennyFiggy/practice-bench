@@ -341,4 +341,221 @@ describe('MidiBindingsStore', () => {
       store.effectiveBindings.find((b) => b.action === 'LoopToggle'),
     ).toMatchObject({ origin: 'disabled', label: null, globalLabel: 'E4' });
   });
+
+  it('when a valid MIDI trigger arrives, saves a global MIDI binding and stops listening for MIDI bindings', async () => {
+    let stored: MidiBindingRecord[] = [];
+    const store = createMidiBindingsStore(
+      createFakeApi({
+        listMidiBindings: async () => [...stored],
+        upsertGlobalMidiBinding: async (action, triggerSpec) => {
+          const rec = makeRecord('g1', action, triggerSpec);
+          stored = [rec];
+          return rec;
+        },
+        syncMidiBindings: async () => undefined,
+      }),
+    );
+
+    store.enterMapMode();
+    expect(store.armGlobalAction('PlayPause')).toBe(true);
+
+    const saved = await store.captureTrigger({ Note: 60 });
+
+    expect(saved?.action).toBe('PlayPause');
+    expect(store.armedTarget).toBeNull();
+    expect(store.mapModeActive).toBe(true);
+    expect(
+      store.effectiveBindings.find((b) => b.action === 'PlayPause'),
+    ).toMatchObject({ origin: 'global', label: 'C4' });
+  });
+
+  it('when a valid MIDI trigger arrives, saves a per-song MIDI binding and stops listening for MIDI bindings', async () => {
+    let stored: MidiBindingRecord[] = [];
+    const store = createMidiBindingsStore(
+      createFakeApi({
+        listMidiBindings: async () => [...stored],
+        upsertSongMidiOverride: async ({
+          songId,
+          action,
+          triggerSpec,
+          disabled,
+        }) => {
+          const rec = makeRecord(
+            's1',
+            action,
+            triggerSpec ?? null,
+            songId,
+            disabled,
+          );
+          stored = [rec];
+          return rec;
+        },
+        syncMidiBindings: async () => undefined,
+      }),
+    );
+
+    await store.loadForSong('song-1');
+    store.enterMapMode();
+    expect(store.armSongAction('NextTrack')).toBe(true);
+
+    await store.captureTrigger({ Note: 69 });
+
+    expect(store.armedTarget).toBeNull();
+    expect(
+      store.effectiveBindings.find((b) => b.action === 'NextTrack'),
+    ).toMatchObject({ origin: 'override', label: 'A4' });
+  });
+
+  it('when no song is selected, does not listen for song-level MIDI bindings and shows an error', () => {
+    const store = createMidiBindingsStore(createFakeApi());
+
+    store.enterMapMode();
+    expect(store.armSongAction('PlayPause')).toBe(false);
+
+    expect(store.armedTarget).toBeNull();
+    expect(store.error?.code).toBe('invalid_input');
+  });
+
+  it('when an invalid MIDI trigger arrives, continues listening for a new MIDI binding for the same action and shows an error', async () => {
+    const initial = [makeRecord('g1', 'PlayPause', '{"Note":60}')];
+    const store = createMidiBindingsStore(
+      createFakeApi({
+        listMidiBindings: async () => initial,
+        syncMidiBindings: async () => undefined,
+      }),
+    );
+
+    await store.loadForSong('song-1');
+    store.enterMapMode();
+    store.armGlobalAction('PlayPause');
+
+    await expect(store.captureTrigger({ Chord: [60] })).rejects.toMatchObject({
+      code: 'invalid_input',
+    });
+
+    expect(store.armedTarget).toEqual({
+      scope: 'global',
+      songId: null,
+      action: 'PlayPause',
+    });
+    expect(store.records).toEqual(initial);
+    expect(store.error?.code).toBe('invalid_input');
+  });
+
+  it('stops listening for a song-level MIDI binding when switching to another song', async () => {
+    const store = createMidiBindingsStore(
+      createFakeApi({
+        listMidiBindings: async () => [],
+        syncMidiBindings: async () => undefined,
+      }),
+    );
+
+    await store.loadForSong('song-1');
+    store.enterMapMode();
+    store.armSongAction('PlayPause');
+    expect(store.armedTarget).not.toBeNull();
+
+    await store.loadForSong('song-2');
+    expect(store.armedTarget).toBeNull();
+    expect(store.mapModeActive).toBe(true);
+  });
+
+  it('ignores incoming MIDI triggers without saving anything when no action is listening for a MIDI binding', async () => {
+    const store = createMidiBindingsStore(createFakeApi());
+
+    store.enterMapMode();
+    expect(await store.captureTrigger({ Note: 60 })).toBeNull();
+
+    store.exitMapMode();
+    expect(await store.captureTrigger({ Note: 60 })).toBeNull();
+    expect(store.error).toBeNull();
+  });
+
+  it('keeps listening for the newly selected action even if the previous MIDI binding is still saving', async () => {
+    const saveGate = deferred<void>();
+    let stored: MidiBindingRecord[] = [];
+    const store = createMidiBindingsStore(
+      createFakeApi({
+        listMidiBindings: async () => [...stored],
+        upsertGlobalMidiBinding: async (action, spec) => {
+          await saveGate.promise;
+          const rec = makeRecord('g1', action, spec);
+          stored = [rec];
+          return rec;
+        },
+        syncMidiBindings: async () => undefined,
+      }),
+    );
+
+    store.enterMapMode();
+    store.armGlobalAction('PlayPause');
+    const saving = store.captureTrigger({ Note: 60 });
+    store.armGlobalAction('LoopToggle');
+
+    saveGate.resolve();
+    await saving;
+
+    expect(store.armedTarget).toEqual({
+      scope: 'global',
+      songId: null,
+      action: 'LoopToggle',
+    });
+    expect(
+      store.effectiveBindings.find((b) => b.action === 'PlayPause'),
+    ).toMatchObject({ origin: 'global', label: 'C4' });
+  });
+
+  it('when saving a mapped trigger fails, stays in MIDI Map Mode and leaves existing MIDI bindings unchanged', async () => {
+    const initial = [makeRecord('g1', 'PlayPause', '{"Note":60}')];
+    let shouldFail = true;
+    const store = createMidiBindingsStore(
+      createFakeApi({
+        listMidiBindings: async () => initial,
+        upsertGlobalMidiBinding: async (action, spec) => {
+          if (shouldFail) throw { code: 'db', message: 'write failed' };
+          return makeRecord('g2', action, spec);
+        },
+        syncMidiBindings: async () => undefined,
+      }),
+    );
+
+    await store.loadForSong('song-1');
+    store.enterMapMode();
+    store.armGlobalAction('LoopToggle');
+
+    await expect(store.captureTrigger({ Note: 64 })).rejects.toMatchObject({
+      code: 'db',
+    });
+
+    expect(store.mapModeActive).toBe(true);
+    expect(store.armedTarget).toBeNull();
+    expect(store.records).toEqual(initial);
+    expect(store.error?.code).toBe('db');
+
+    shouldFail = false;
+    store.armGlobalAction('LoopToggle');
+    await store.captureTrigger({ Note: 65 });
+    expect(store.error).toBeNull();
+  });
+
+  it('keeps listening for a global MIDI binding even when switching to another song', async () => {
+    const store = createMidiBindingsStore(
+      createFakeApi({
+        listMidiBindings: async () => [],
+        syncMidiBindings: async () => undefined,
+      }),
+    );
+
+    await store.loadForSong('song-1');
+    store.enterMapMode();
+    store.armGlobalAction('PlayPause');
+
+    await store.loadForSong('song-2');
+
+    expect(store.armedTarget).toEqual({
+      scope: 'global',
+      songId: null,
+      action: 'PlayPause',
+    });
+  });
 });
