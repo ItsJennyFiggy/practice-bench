@@ -1,4 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+
+export type { UnlistenFn };
 
 // Keep synchronized with `shared/ipc-error-codes.json` and Rust `AppErrorCode`.
 export const APP_ERROR_CODES = [
@@ -85,6 +88,79 @@ export interface MidiBindingRecord {
   action: string;
   trigger_spec: string | null;
   disabled: boolean;
+}
+
+export interface WaveformOverview {
+  duration_ms: number;
+  sample_rate: number;
+  channels: number;
+  peaks: number[];
+  rms: number[];
+}
+
+export interface ScheduledClick {
+  timestamp_ms: number;
+  accent: boolean;
+}
+
+export interface TransportSnapshot {
+  track_id: string | null;
+  is_playing: boolean;
+  position_ms: number;
+  duration_ms: number;
+  active_count_in: ScheduledClick[];
+}
+
+export interface LoadedTrackAudio {
+  track_id: string;
+  duration_ms: number;
+  waveform: WaveformOverview;
+  snapshot: TransportSnapshot;
+}
+
+export interface MixerSettings {
+  track_volume: number;
+  cue_volume: number;
+  track_muted: boolean;
+  cue_muted: boolean;
+}
+
+export type ClickSound = 'Woodblock' | 'Soft' | 'Digital';
+
+export interface AudioOutputDeviceInfo {
+  name: string;
+  is_default: boolean;
+}
+
+export interface AudioStreamInfo {
+  device_name: string;
+  sample_rate: number;
+  channels: number;
+}
+
+export type MidiTrigger =
+  | { Note: number }
+  | { Chord: number[] }
+  | { ControlChange: { controller: number; threshold: number } };
+
+export type MidiEvent =
+  | { NoteOn: { channel: number; note: number; velocity: number } }
+  | { NoteOff: { channel: number; note: number; velocity: number } }
+  | { ControlChange: { channel: number; controller: number; value: number } };
+
+export type MidiConnectionState =
+  'Disconnected' | { Connected: { port_name: string } };
+
+export interface MidiStatusSnapshot {
+  status: MidiConnectionState;
+  preferred_port: string | null;
+  monitor_entries: string[];
+}
+
+export interface MidiIngestResult {
+  event: MidiEvent | null;
+  monitor_entry: string | null;
+  triggered_actions: PracticeAction[];
 }
 
 const APP_ERROR_CODE_SET: ReadonlySet<string> = new Set(APP_ERROR_CODES);
@@ -353,4 +429,123 @@ export function deleteSetting(key: string): Promise<void> {
 
 export function listSettings(): Promise<Record<string, string>> {
   return invoke('list_settings');
+}
+
+// Audio commands (14)
+
+export function loadTrackAudio(
+  trackId: string,
+  waveformBuckets: number,
+): Promise<LoadedTrackAudio> {
+  return invoke('load_track_audio', { trackId, waveformBuckets });
+}
+
+export function unloadTrackAudio(): Promise<TransportSnapshot> {
+  return invoke('unload_track_audio');
+}
+
+export function syncActiveTrackMarkers(
+  trackId: string,
+): Promise<TransportSnapshot> {
+  return invoke('sync_active_track_markers', { trackId });
+}
+
+export function setPlaying(playing: boolean): Promise<TransportSnapshot> {
+  return invoke('set_playing', { playing });
+}
+
+export function seekMs(positionMs: number): Promise<TransportSnapshot> {
+  return invoke('seek_ms', { positionMs });
+}
+
+export function jumpToCheckpoint(
+  checkpointId: string,
+): Promise<TransportSnapshot> {
+  return invoke('jump_to_checkpoint', { checkpointId });
+}
+
+export function restartCheckpoint(): Promise<TransportSnapshot> {
+  return invoke('restart_checkpoint');
+}
+
+export function previousCheckpoint(): Promise<TransportSnapshot> {
+  return invoke('previous_checkpoint');
+}
+
+export function nextCheckpoint(): Promise<TransportSnapshot> {
+  return invoke('next_checkpoint');
+}
+
+export function getTransportSnapshot(): Promise<TransportSnapshot> {
+  return invoke('get_transport_snapshot');
+}
+
+export function setMixer(mixer: MixerSettings): Promise<void> {
+  return invoke('set_mixer', { mixer });
+}
+
+export function setClickSound(sound: ClickSound): Promise<void> {
+  return invoke('set_click_sound', { sound });
+}
+
+export function listAudioOutputDevices(): Promise<AudioOutputDeviceInfo[]> {
+  return invoke('list_audio_output_devices');
+}
+
+export function selectAudioOutputDevice(
+  deviceName?: string | null,
+): Promise<AudioStreamInfo> {
+  return invoke('select_audio_output_device', {
+    deviceName: deviceName ?? null,
+  });
+}
+
+// MIDI commands (9) & live event stream
+
+export function listMidiPorts(): Promise<string[]> {
+  return invoke('list_midi_ports');
+}
+
+export function getMidiStatus(): Promise<MidiStatusSnapshot> {
+  return invoke('get_midi_status');
+}
+
+export function selectMidiPort(
+  portName?: string | null,
+): Promise<MidiConnectionState> {
+  return invoke('select_midi_port', { portName: portName ?? null });
+}
+
+export function reconcileMidiPorts(): Promise<MidiConnectionState> {
+  return invoke('reconcile_midi_ports');
+}
+
+export function disconnectMidiPort(): Promise<MidiConnectionState> {
+  return invoke('disconnect_midi_port');
+}
+
+export function clearMidiMonitor(): Promise<void> {
+  return invoke('clear_midi_monitor');
+}
+
+export function syncMidiBindings(songId?: string | null): Promise<void> {
+  return invoke('sync_midi_bindings', { songId: songId ?? null });
+}
+
+export function setMidiChordWindow(windowMs: number): Promise<void> {
+  return invoke('set_midi_chord_window', { windowMs });
+}
+
+export function pollExpiredMidiActions(): Promise<PracticeAction[]> {
+  return invoke('poll_expired_midi_actions');
+}
+
+export const MIDI_INPUT_EVENT = 'midi://input' as const;
+
+export function listenMidiInput(
+  handler: (payload: MidiIngestResult) => void,
+): Promise<UnlistenFn> {
+  return listen<MidiIngestResult>(MIDI_INPUT_EVENT, (event) => {
+    handler(event.payload);
+  });
 }
