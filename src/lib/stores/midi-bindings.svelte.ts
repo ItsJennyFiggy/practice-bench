@@ -6,7 +6,17 @@ import type {
   PracticeAction,
 } from '../api';
 import {
+  armMidiAction,
+  cancelMidiArm,
+  captureMidiTrigger,
+  createMidiLearnState,
+  enterMidiMapMode,
+  exitMidiMapMode,
+  type MidiLearnState,
+} from '../midi-learn';
+import {
   formatMidiTrigger,
+  normalizeMidiTrigger,
   parseMidiTriggerSpec,
   serializeMidiTriggerSpec,
 } from '../midi-trigger';
@@ -48,6 +58,7 @@ type QueueLane = 'mutation' | 'sync';
 interface RunOptions {
   clearExistingError?: boolean;
   canReportError?: () => boolean;
+  opSeq?: number;
 }
 
 function resolveBindingForAction(
@@ -97,7 +108,7 @@ function resolveBindingForAction(
 
 /**
  * Reactive Svelte 5 store coordinating global/per-song MIDI bindings,
- * effective override resolution, and backend MIDI engine sync.
+ * effective override resolution, backend MIDI engine sync, and MIDI Map Mode learn state.
  */
 export class MidiBindingsStore {
   #api: MidiBindingsApi;
@@ -114,9 +125,12 @@ export class MidiBindingsStore {
 
   activeSongId = $state<string | null>(null);
   records = $state.raw<readonly MidiBindingRecord[]>([]);
+  learn = $state.raw<MidiLearnState>(createMidiLearnState());
   loading = $state(false);
   error = $state<AppError | null>(null);
 
+  mapModeActive = $derived(this.learn.active);
+  armedTarget = $derived(this.learn.armed);
   effectiveBindings = $derived.by<readonly EffectiveMidiBinding[]>(() =>
     PRACTICE_ACTIONS.map((action) =>
       resolveBindingForAction(this.records, this.activeSongId, action),
@@ -136,9 +150,12 @@ export class MidiBindingsStore {
     action: () => Promise<T>,
     options: RunOptions = {},
   ): Promise<T> {
-    const { clearExistingError = true, canReportError = () => true } = options;
-    const opSeq = ++this.#opSeq;
-    if (clearExistingError) {
+    const {
+      clearExistingError = true,
+      canReportError = () => true,
+      opSeq = ++this.#opSeq,
+    } = options;
+    if (clearExistingError && opSeq > this.#errorEpoch) {
       this.error = null;
     }
     try {
@@ -174,6 +191,11 @@ export class MidiBindingsStore {
       () => undefined,
     );
     return next;
+  }
+
+  #runMutation<T>(action: () => Promise<T>): Promise<T> {
+    const opSeq = ++this.#opSeq;
+    return this.#enqueue('mutation', () => this.#run(action, { opSeq }));
   }
 
   #rejectInvalid<T>(message: string): Promise<T> {
@@ -236,6 +258,12 @@ export class MidiBindingsStore {
             this.activeSongId = songId;
             this.records = nextRecords;
             this.#pendingSongId = undefined;
+            if (
+              this.learn.armed?.scope === 'song' &&
+              this.learn.armed.songId !== songId
+            ) {
+              this.learn = cancelMidiArm(this.learn);
+            }
             if (this.#errorEpoch === errorEpochAtStart) {
               this.error = null;
             }
@@ -250,6 +278,50 @@ export class MidiBindingsStore {
     );
   }
 
+  enterMapMode(): void {
+    this.learn = enterMidiMapMode(this.learn);
+  }
+
+  exitMapMode(): void {
+    this.learn = exitMidiMapMode(this.learn);
+  }
+
+  cancelArm(): void {
+    this.learn = cancelMidiArm(this.learn);
+  }
+
+  armGlobalAction(action: PracticeAction): boolean {
+    if (!this.learn.active) {
+      return false;
+    }
+    this.learn = armMidiAction(this.learn, {
+      scope: 'global',
+      songId: null,
+      action,
+    });
+    return true;
+  }
+
+  armSongAction(action: PracticeAction): boolean {
+    if (!this.learn.active) {
+      return false;
+    }
+    if (this.activeSongId === null) {
+      this.error = {
+        code: 'invalid_input',
+        message: 'Select a song before arming a song override',
+      };
+      this.#errorEpoch = ++this.#opSeq;
+      return false;
+    }
+    this.learn = armMidiAction(this.learn, {
+      scope: 'song',
+      songId: this.activeSongId,
+      action,
+    });
+    return true;
+  }
+
   saveGlobalBinding(
     action: PracticeAction,
     trigger: MidiTrigger,
@@ -258,25 +330,21 @@ export class MidiBindingsStore {
     if (triggerSpec === null) {
       return this.#rejectInvalid('Invalid MIDI trigger');
     }
-    return this.#enqueue('mutation', () =>
-      this.#run(async () => {
-        const saved = await this.#api.upsertGlobalMidiBinding(
-          action,
-          triggerSpec,
-        );
-        await this.#reloadAndSyncCurrent();
-        return saved;
-      }),
-    );
+    return this.#runMutation(async () => {
+      const saved = await this.#api.upsertGlobalMidiBinding(
+        action,
+        triggerSpec,
+      );
+      await this.#reloadAndSyncCurrent();
+      return saved;
+    });
   }
 
   removeGlobalBinding(action: PracticeAction): Promise<void> {
-    return this.#enqueue('mutation', () =>
-      this.#run(async () => {
-        await this.#api.deleteGlobalMidiBinding(action);
-        await this.#reloadAndSyncCurrent();
-      }),
-    );
+    return this.#runMutation(async () => {
+      await this.#api.deleteGlobalMidiBinding(action);
+      await this.#reloadAndSyncCurrent();
+    });
   }
 
   saveSongOverride(params: {
@@ -295,27 +363,50 @@ export class MidiBindingsStore {
         'Enabled song override requires a MIDI trigger',
       );
     }
-    return this.#enqueue('mutation', () =>
-      this.#run(async () => {
-        const saved = await this.#api.upsertSongMidiOverride({
-          songId: params.songId,
-          action: params.action,
-          triggerSpec,
-          disabled: params.disabled,
-        });
-        await this.#reloadAndSyncCurrent();
-        return saved;
-      }),
-    );
+    return this.#runMutation(async () => {
+      const saved = await this.#api.upsertSongMidiOverride({
+        songId: params.songId,
+        action: params.action,
+        triggerSpec,
+        disabled: params.disabled,
+      });
+      await this.#reloadAndSyncCurrent();
+      return saved;
+    });
   }
 
   resetSongOverride(songId: string, action: PracticeAction): Promise<void> {
-    return this.#enqueue('mutation', () =>
-      this.#run(async () => {
-        await this.#api.resetSongMidiOverride(songId, action);
-        await this.#reloadAndSyncCurrent();
-      }),
-    );
+    return this.#runMutation(async () => {
+      await this.#api.resetSongMidiOverride(songId, action);
+      await this.#reloadAndSyncCurrent();
+    });
+  }
+
+  captureTrigger(trigger: MidiTrigger): Promise<MidiBindingRecord | null> {
+    if (!this.learn.active || this.learn.armed === null) {
+      return Promise.resolve(null);
+    }
+    const normalized = normalizeMidiTrigger(trigger);
+    if (normalized === null) {
+      return this.#rejectInvalid('Invalid MIDI trigger');
+    }
+    const { nextState, committed } = captureMidiTrigger(this.learn, normalized);
+    this.learn = nextState;
+    if (committed === null) {
+      return Promise.resolve(null);
+    }
+    if (committed.scope === 'global') {
+      return this.saveGlobalBinding(
+        committed.action as PracticeAction,
+        committed.trigger,
+      );
+    }
+    return this.saveSongOverride({
+      songId: committed.songId,
+      action: committed.action as PracticeAction,
+      trigger: committed.trigger,
+      disabled: false,
+    });
   }
 }
 
