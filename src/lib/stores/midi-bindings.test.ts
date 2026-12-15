@@ -342,7 +342,7 @@ describe('MidiBindingsStore', () => {
     ).toMatchObject({ origin: 'disabled', label: null, globalLabel: 'E4' });
   });
 
-  it('commits an armed global binding and disarms when captureTrigger receives a valid trigger', async () => {
+  it('saves a global MIDI binding and stops listening for MIDI bindings when a valid MIDI trigger arrives', async () => {
     let stored: MidiBindingRecord[] = [];
     const store = createMidiBindingsStore(
       createFakeApi({
@@ -369,7 +369,7 @@ describe('MidiBindingsStore', () => {
     ).toMatchObject({ origin: 'global', label: 'C4' });
   });
 
-  it('commits an armed song override and disarms when captureTrigger receives a valid trigger', async () => {
+  it('saves a per-song MIDI binding and stops listening for MIDI bindings when a valid MIDI trigger arrives', async () => {
     let stored: MidiBindingRecord[] = [];
     const store = createMidiBindingsStore(
       createFakeApi({
@@ -406,7 +406,7 @@ describe('MidiBindingsStore', () => {
     ).toMatchObject({ origin: 'override', label: 'A4' });
   });
 
-  it('surfaces invalid_input without arming when armSongAction runs with no song selected', () => {
+  it('does not listen for song-level MIDI bindings and shows an error when no song is selected', () => {
     const store = createMidiBindingsStore(createFakeApi());
 
     store.enterMapMode();
@@ -416,7 +416,7 @@ describe('MidiBindingsStore', () => {
     expect(store.error?.code).toBe('invalid_input');
   });
 
-  it('keeps the armed target and surfaces invalid_input when captureTrigger receives an invalid trigger', async () => {
+  it('continues listening for a new MIDI binding for the same action and shows an error when an invalid MIDI trigger arrives', async () => {
     const initial = [makeRecord('g1', 'PlayPause', '{"Note":60}')];
     const store = createMidiBindingsStore(
       createFakeApi({
@@ -442,7 +442,7 @@ describe('MidiBindingsStore', () => {
     expect(store.error?.code).toBe('invalid_input');
   });
 
-  it('cancels a song-scoped arm when switching to a different song', async () => {
+  it('stops listening for a song-level MIDI binding when switching to another song', async () => {
     const store = createMidiBindingsStore(
       createFakeApi({
         listMidiBindings: async () => [],
@@ -460,7 +460,7 @@ describe('MidiBindingsStore', () => {
     expect(store.mapModeActive).toBe(true);
   });
 
-  it('ignores captureTrigger without calling the backend when no action is armed', async () => {
+  it('ignores incoming MIDI triggers without saving anything when no action is listening for a MIDI binding', async () => {
     const store = createMidiBindingsStore(createFakeApi());
 
     store.enterMapMode();
@@ -471,7 +471,7 @@ describe('MidiBindingsStore', () => {
     expect(store.error).toBeNull();
   });
 
-  it('keeps the new armed target when re-arming before an earlier capture finishes saving', async () => {
+  it('keeps listening for the newly selected action even if the previous MIDI binding is still saving', async () => {
     const saveGate = deferred<void>();
     let stored: MidiBindingRecord[] = [];
     const store = createMidiBindingsStore(
@@ -505,7 +505,7 @@ describe('MidiBindingsStore', () => {
     ).toMatchObject({ origin: 'global', label: 'C4' });
   });
 
-  it('keeps map mode active and records unchanged when saving a captured trigger fails', async () => {
+  it('stays in MIDI Map Mode and leaves existing MIDI bindings unchanged when saving a mapped trigger fails', async () => {
     const initial = [makeRecord('g1', 'PlayPause', '{"Note":60}')];
     let shouldFail = true;
     const store = createMidiBindingsStore(
@@ -538,7 +538,7 @@ describe('MidiBindingsStore', () => {
     expect(store.error).toBeNull();
   });
 
-  it('keeps a global arm when switching songs', async () => {
+  it('keeps listening for a global MIDI binding even when switching to another song', async () => {
     const store = createMidiBindingsStore(
       createFakeApi({
         listMidiBindings: async () => [],
