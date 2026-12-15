@@ -7,7 +7,15 @@ export type LibraryApi = Pick<
   | 'listTracks'
   | 'listCheckpoints'
   | 'listOfflineTracks'
+  | 'importTrackAsSong'
+  | 'addVersion'
+  | 'renameSong'
+  | 'renameTrack'
+  | 'setTrackDefaultBpm'
   | 'setActiveTrack'
+  | 'moveTrack'
+  | 'deleteTrack'
+  | 'deleteSong'
 >;
 
 interface SongDetails {
@@ -16,13 +24,15 @@ interface SongDetails {
 }
 
 /**
- * Reactive Svelte 5 store managing library read queries, song/version selection, and offline badges.
+ * Reactive Svelte 5 store managing library queries, selection, offline badges, and song/track mutations.
  */
 export class LibraryStore {
   #api: LibraryApi;
   #selectionToken = 0;
   #latestOpToken = 0;
   #pendingLoads = 0;
+  #songRenameQueue: Promise<void> = Promise.resolve();
+  #trackPatchQueue: Promise<void> = Promise.resolve();
 
   songs = $state.raw<readonly Song[]>([]);
   activeSongId = $state<string | null>(null);
@@ -123,40 +133,80 @@ export class LibraryStore {
     return { tracks, checkpoints };
   }
 
-  #replaceSong(updated: Song): void {
+  #patchSong(songId: string, patch: (current: Song) => Song): void {
+    if (!this.songs.some((song) => song.id === songId)) {
+      return;
+    }
     this.songs = this.songs.map((song) =>
-      song.id === updated.id ? updated : song,
+      song.id === songId ? patch(song) : song,
     );
+  }
+
+  #replaceTrack(updated: Track): void {
+    const matches = (track: Track) =>
+      track.id === updated.id && track.song_id === updated.song_id;
+    if (this.tracks.some(matches)) {
+      this.tracks = this.tracks.map((track) =>
+        matches(track) ? updated : track,
+      );
+    }
+    if (this.offlineTracks.some(matches)) {
+      this.offlineTracks = this.offlineTracks.map((track) =>
+        matches(track) ? updated : track,
+      );
+    }
+  }
+
+  #enqueueTrackPatch<T>(action: () => Promise<T>): Promise<T> {
+    const next = this.#trackPatchQueue.then(action);
+    this.#trackPatchQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  #enqueueSongRename<T>(action: () => Promise<T>): Promise<T> {
+    const next = this.#songRenameQueue.then(action);
+    this.#songRenameQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  async #syncLibraryState(
+    preferredSongId: string | null | undefined,
+  ): Promise<void> {
+    const token = ++this.#selectionToken;
+    const [songs, offlineTracks] = await Promise.all([
+      this.#api.listSongs(),
+      this.#api.listOfflineTracks(),
+    ]);
+    if (token !== this.#selectionToken) {
+      return;
+    }
+
+    const preferredId =
+      preferredSongId === undefined ? this.activeSongId : preferredSongId;
+    const nextSong =
+      songs.find((song) => song.id === preferredId) ?? songs[0] ?? null;
+
+    const details = await this.#fetchSongDetails(nextSong, token);
+    if (!details) {
+      return;
+    }
+
+    this.songs = songs;
+    this.offlineTracks = offlineTracks;
+    this.activeSongId = nextSong?.id ?? null;
+    this.tracks = details.tracks;
+    this.checkpoints = details.checkpoints;
   }
 
   async refresh(preferredSongId?: string | null): Promise<void> {
     await this.#withLoading(() =>
-      this.#run(async () => {
-        const token = ++this.#selectionToken;
-        const [songs, offlineTracks] = await Promise.all([
-          this.#api.listSongs(),
-          this.#api.listOfflineTracks(),
-        ]);
-        if (token !== this.#selectionToken) {
-          return;
-        }
-
-        const preferredId =
-          preferredSongId === undefined ? this.activeSongId : preferredSongId;
-        const nextSong =
-          songs.find((song) => song.id === preferredId) ?? songs[0] ?? null;
-
-        const details = await this.#fetchSongDetails(nextSong, token);
-        if (!details) {
-          return;
-        }
-
-        this.songs = songs;
-        this.offlineTracks = offlineTracks;
-        this.activeSongId = nextSong?.id ?? null;
-        this.tracks = details.tracks;
-        this.checkpoints = details.checkpoints;
-      }),
+      this.#run(() => this.#syncLibraryState(preferredSongId)),
     );
   }
 
@@ -205,7 +255,11 @@ export class LibraryStore {
         this.activeSongId,
         trackId,
       );
-      this.#replaceSong(updatedSong);
+      this.#patchSong(updatedSong.id, (song) => ({
+        ...song,
+        active_track_id: updatedSong.active_track_id,
+        updated_at: updatedSong.updated_at,
+      }));
 
       if (token !== this.#selectionToken) {
         return updatedSong;
@@ -218,6 +272,90 @@ export class LibraryStore {
 
       this.checkpoints = checkpoints;
       return updatedSong;
+    });
+  }
+
+  async importSong(
+    params: Parameters<LibraryApi['importTrackAsSong']>[0],
+  ): Promise<[Song, Track]> {
+    return this.#run(async () => {
+      const [song, track] = await this.#api.importTrackAsSong(params);
+      await this.#syncLibraryState(song.id);
+      return [song, track];
+    });
+  }
+
+  async addVersion(
+    params: Parameters<LibraryApi['addVersion']>[0],
+  ): Promise<Track> {
+    return this.#run(async () => {
+      const track = await this.#api.addVersion(params);
+      await this.#syncLibraryState(this.activeSongId);
+      return track;
+    });
+  }
+
+  renameSong(songId: string, newTitle: string): Promise<Song> {
+    return this.#enqueueSongRename(() =>
+      this.#run(async () => {
+        const updated = await this.#api.renameSong(songId, newTitle);
+        this.#patchSong(updated.id, (song) => ({
+          ...song,
+          title: updated.title,
+          updated_at: updated.updated_at,
+        }));
+        return updated;
+      }),
+    );
+  }
+
+  renameTrack(trackId: string, newLabel: string): Promise<Track> {
+    return this.#enqueueTrackPatch(() =>
+      this.#run(async () => {
+        const updated = await this.#api.renameTrack(trackId, newLabel);
+        this.#replaceTrack(updated);
+        return updated;
+      }),
+    );
+  }
+
+  setTrackDefaultBpm(
+    trackId: string,
+    defaultBpm: number | null,
+  ): Promise<Track> {
+    return this.#enqueueTrackPatch(() =>
+      this.#run(async () => {
+        const updated = await this.#api.setTrackDefaultBpm(trackId, defaultBpm);
+        this.#replaceTrack(updated);
+        return updated;
+      }),
+    );
+  }
+
+  async moveTrack(
+    params: Parameters<LibraryApi['moveTrack']>[0],
+  ): Promise<Track> {
+    return this.#run(async () => {
+      const moved = await this.#api.moveTrack(params);
+      await this.#syncLibraryState(this.activeSongId);
+      return moved;
+    });
+  }
+
+  async deleteTrack(trackId: string, confirmEmptySong = false): Promise<Song> {
+    return this.#run(async () => {
+      const song = await this.#api.deleteTrack(trackId, confirmEmptySong);
+      await this.#syncLibraryState(this.activeSongId);
+      return song;
+    });
+  }
+
+  async deleteSong(songId: string): Promise<void> {
+    return this.#run(async () => {
+      await this.#api.deleteSong(songId);
+      const nextPreferred =
+        this.activeSongId === songId ? null : this.activeSongId;
+      await this.#syncLibraryState(nextPreferred);
     });
   }
 }
