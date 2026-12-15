@@ -60,7 +60,15 @@ function createFakeApi(overrides: Partial<LibraryApi> = {}): LibraryApi {
     listTracks: vi.fn(async () => []),
     listCheckpoints: vi.fn(async () => []),
     listOfflineTracks: vi.fn(async () => []),
+    importTrackAsSong: unexpected('importTrackAsSong'),
+    addVersion: unexpected('addVersion'),
+    renameSong: unexpected('renameSong'),
+    renameTrack: unexpected('renameTrack'),
+    setTrackDefaultBpm: unexpected('setTrackDefaultBpm'),
     setActiveTrack: unexpected('setActiveTrack'),
+    moveTrack: unexpected('moveTrack'),
+    deleteTrack: unexpected('deleteTrack'),
+    deleteSong: unexpected('deleteSong'),
     ...overrides,
   };
 }
@@ -287,5 +295,323 @@ describe('LibraryStore', () => {
 
     store.clearError();
     expect(store.error).toBeNull();
+  });
+
+  it('imports a track as a new song and selects it immediately', async () => {
+    const existing = makeSong('s1', 't1');
+    const importedSong = makeSong('s2', 't2');
+    const importedTrack = makeTrack('t2', 's2');
+    let songs = [existing];
+
+    const store = createLibraryStore(
+      createFakeApi({
+        listSongs: async () => songs,
+        listTracks: async (id) =>
+          id === 's2' ? [importedTrack] : [makeTrack('t1', 's1')],
+        importTrackAsSong: async () => {
+          songs = [importedSong, existing];
+          return [importedSong, importedTrack];
+        },
+      }),
+    );
+
+    await store.refresh('s1');
+    await store.importSong({ path: '/audio/new.flac' });
+
+    expect(store.activeSongId).toBe('s2');
+    expect(store.activeTrack?.id).toBe('t2');
+  });
+
+  it('preserves seeded library state when importSong fails', async () => {
+    const song = makeSong('s1', 't1');
+    const store = createLibraryStore(
+      createSingleSongApi({
+        importTrackAsSong: async () => {
+          throw { code: 'io', message: 'file missing' };
+        },
+      }),
+    );
+
+    await store.refresh();
+    await expect(
+      store.importSong({ path: '/missing.wav' }),
+    ).rejects.toMatchObject({ code: 'io' });
+
+    expect(store.error?.code).toBe('io');
+    expect(store.songs).toEqual([song]);
+    expect(store.activeSongId).toBe('s1');
+  });
+
+  it('adds a version to the active song and reloads its tracks', async () => {
+    const tracks = [makeTrack('t1', 's1', 0)];
+    const store = createLibraryStore(
+      createSingleSongApi({
+        listTracks: async () => [...tracks],
+        addVersion: async () => {
+          const added = makeTrack('t2', 's1', 1);
+          tracks.push(added);
+          return added;
+        },
+      }),
+    );
+
+    await store.refresh();
+    await store.addVersion({ songId: 's1', path: '/audio/live.wav' });
+
+    expect(store.tracks.map((t) => t.id)).toEqual(['t1', 't2']);
+  });
+
+  it('renames a song in place without altering other songs', async () => {
+    const store = createLibraryStore(
+      createFakeApi({
+        listSongs: async () => [makeSong('s1', 't1'), makeSong('s2', 't2')],
+        listTracks: async (id) => [makeTrack(`t${id.slice(1)}`, id)],
+        renameSong: async (songId, newTitle) => ({
+          ...makeSong(songId, 't1'),
+          title: newTitle,
+        }),
+      }),
+    );
+
+    await store.refresh('s1');
+    await store.renameSong('s1', 'Autumn Leaves');
+
+    expect(store.activeSong?.title).toBe('Autumn Leaves');
+    expect(store.songs.find((s) => s.id === 's2')?.title).toBe('Song s2');
+  });
+
+  it('renames a track in place across both tracks and offlineTracks', async () => {
+    const t1 = makeTrack('t1', 's1');
+    const store = createLibraryStore(
+      createSingleSongApi({
+        listOfflineTracks: async () => [t1],
+        renameTrack: async (_id, label) => ({ ...t1, label }),
+      }),
+    );
+
+    await store.refresh();
+    await store.renameTrack('t1', 'Live Take');
+
+    expect(store.activeTrack?.label).toBe('Live Take');
+    expect(store.offlineTracks[0]?.label).toBe('Live Take');
+  });
+
+  it('serializes concurrent track edits, preserves BPM on failure, and recovers queue', async () => {
+    const renameGate = deferred<void>();
+    let track: Track = { ...makeTrack('t1', 's1'), default_bpm: 112 };
+    const callOrder: string[] = [];
+
+    const store = createLibraryStore(
+      createSingleSongApi({
+        listTracks: async () => [track],
+        renameTrack: async (_id, label) => {
+          callOrder.push('rename');
+          await renameGate.promise;
+          track = { ...track, label };
+          return track;
+        },
+        setTrackDefaultBpm: async (_id, bpm) => {
+          callOrder.push(`bpm:${bpm}`);
+          if (bpm !== null && bpm <= 0) {
+            throw { code: 'invalid_input', message: 'bpm must be positive' };
+          }
+          track = { ...track, default_bpm: bpm };
+          return track;
+        },
+      }),
+    );
+
+    await store.refresh();
+    const renaming = store.renameTrack('t1', 'Acoustic');
+    const badBpm = store.setTrackDefaultBpm('t1', -10);
+    const recoveredBpm = store.setTrackDefaultBpm('t1', 124);
+    await Promise.resolve();
+    expect(callOrder).toEqual(['rename']);
+
+    renameGate.resolve();
+    await renaming;
+    await expect(badBpm).rejects.toMatchObject({ code: 'invalid_input' });
+    await recoveredBpm;
+
+    expect(callOrder).toEqual(['rename', 'bpm:-10', 'bpm:124']);
+    expect(store.activeTrack?.label).toBe('Acoustic');
+    expect(store.activeTrack?.default_bpm).toBe(124);
+    expect(store.error).toBeNull();
+  });
+
+  it('preserves both title and active_track_id when renameSong and selectTrack overlap', async () => {
+    const renameGate = deferred<void>();
+    const store = createLibraryStore(
+      createSingleSongApi({
+        listTracks: async () => [
+          makeTrack('t1', 's1', 0),
+          makeTrack('t2', 's1', 1),
+        ],
+        renameSong: async (songId, title) => {
+          await renameGate.promise;
+          return { ...makeSong(songId, 't1'), title, updated_at: 200 };
+        },
+        setActiveTrack: async (songId, trackId) => ({
+          ...makeSong(songId, trackId),
+          updated_at: 210,
+        }),
+      }),
+    );
+
+    await store.refresh();
+    const renaming = store.renameSong('s1', 'Blue in Green');
+    await store.selectTrack('t2');
+    renameGate.resolve();
+    await renaming;
+
+    expect(store.activeSong?.title).toBe('Blue in Green');
+    expect(store.activeSong?.active_track_id).toBe('t2');
+    expect(store.activeTrack?.id).toBe('t2');
+  });
+
+  it('ignores a stale track patch whose song_id changed after moveTrack', async () => {
+    const renameGate = deferred<void>();
+    const moved = makeTrack('t1', 's2', 1);
+    let movedDone = false;
+    const store = createLibraryStore(
+      createFakeApi({
+        listSongs: async () =>
+          movedDone
+            ? [makeSong('s1', null), makeSong('s2', 't2')]
+            : [makeSong('s1', 't1'), makeSong('s2', 't2')],
+        listTracks: async (id) =>
+          id === 's1'
+            ? movedDone
+              ? []
+              : [makeTrack('t1', 's1')]
+            : movedDone
+              ? [makeTrack('t2', 's2'), moved]
+              : [makeTrack('t2', 's2')],
+        renameTrack: async (_id, label) => {
+          await renameGate.promise;
+          return { ...makeTrack('t1', 's1'), label };
+        },
+        moveTrack: async () => {
+          movedDone = true;
+          return moved;
+        },
+      }),
+    );
+
+    await store.refresh('s2');
+    const staleRename = store.renameTrack('t1', 'Old Name');
+    await store.moveTrack({
+      trackId: 't1',
+      targetSongId: 's2',
+      confirmEmptySource: true,
+    });
+    renameGate.resolve();
+    await staleRename;
+
+    expect(store.tracks.find((t) => t.id === 't1')?.song_id).toBe('s2');
+    expect(store.tracks.find((t) => t.id === 't1')?.label).toBe('Track t1');
+  });
+
+  it('preserves library state and surfaces last_track_guard when deleting a final track', async () => {
+    const song = makeSong('s1', 't1');
+    const track = makeTrack('t1', 's1');
+    const store = createLibraryStore(
+      createSingleSongApi({
+        deleteTrack: async () => {
+          throw {
+            code: 'last_track_guard',
+            message: 'cannot remove final track t1 without confirmation',
+          };
+        },
+      }),
+    );
+
+    await store.refresh();
+    await expect(store.deleteTrack('t1')).rejects.toMatchObject({
+      code: 'last_track_guard',
+    });
+
+    expect(store.error?.code).toBe('last_track_guard');
+    expect(store.songs).toEqual([song]);
+    expect(store.tracks).toEqual([track]);
+  });
+
+  it('promotes the remaining version when deleteTrack removes the active version', async () => {
+    let tracks = [makeTrack('t1', 's1', 0), makeTrack('t2', 's1', 1)];
+    let activeTrackId = 't1';
+    const store = createLibraryStore(
+      createSingleSongApi({
+        listSongs: async () => [makeSong('s1', activeTrackId)],
+        listTracks: async () => [...tracks],
+        listCheckpoints: async (id) => [makeCheckpoint(`cp-${id}`, id, 2000)],
+        deleteTrack: async () => {
+          tracks = [tracks[1]];
+          activeTrackId = 't2';
+          return makeSong('s1', 't2');
+        },
+      }),
+    );
+
+    await store.refresh();
+    await store.deleteTrack('t1');
+
+    expect(store.loading).toBe(false);
+    expect(store.activeTrack?.id).toBe('t2');
+    expect(store.checkpoints.map((c) => c.id)).toEqual(['cp-t2']);
+  });
+
+  it('clears active track and checkpoints when moveTrack empties the active song', async () => {
+    let emptied = false;
+    const moved = makeTrack('t1', 's2', 1);
+    const store = createLibraryStore(
+      createFakeApi({
+        listSongs: async () =>
+          emptied
+            ? [makeSong('s1', null), makeSong('s2', 't2')]
+            : [makeSong('s1', 't1'), makeSong('s2', 't2')],
+        listTracks: async (id) =>
+          id === 's1'
+            ? emptied
+              ? []
+              : [makeTrack('t1', 's1')]
+            : [makeTrack('t2', 's2')],
+        moveTrack: async () => {
+          emptied = true;
+          return moved;
+        },
+      }),
+    );
+
+    await store.refresh('s1');
+    await store.moveTrack({
+      trackId: 't1',
+      targetSongId: 's2',
+      confirmEmptySource: true,
+    });
+
+    expect(store.loading).toBe(false);
+    expect(store.activeSongId).toBe('s1');
+    expect(store.tracks).toEqual([]);
+    expect(store.activeTrack).toBeNull();
+    expect(store.checkpoints).toEqual([]);
+  });
+
+  it('selects the next remaining song after deleting the active song', async () => {
+    let songs = [makeSong('s1', 't1'), makeSong('s2', 't2')];
+    const store = createLibraryStore(
+      createFakeApi({
+        listSongs: async () => songs,
+        listTracks: async (id) => [makeTrack(`t-${id}`, id)],
+        deleteSong: async (songId) => {
+          songs = songs.filter((song) => song.id !== songId);
+        },
+      }),
+    );
+
+    await store.refresh('s1');
+    await store.deleteSong('s1');
+
+    expect(store.activeSongId).toBe('s2');
+    expect(store.activeTrack?.id).toBe('t-s2');
   });
 });
