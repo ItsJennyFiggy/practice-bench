@@ -52,7 +52,7 @@ describe('MidiStore', () => {
     expect(store.monitorEntries).toEqual(['NoteOn C4', 'CC64 127']);
   });
 
-  it('discards stale refreshPorts responses and keeps loadingPorts accurate', async () => {
+  it('ignores an out-of-order port list and clears loading only when the newest refresh settles', async () => {
     const first = deferred<string[]>();
     let call = 0;
     const store = createMidiStore(
@@ -77,7 +77,7 @@ describe('MidiStore', () => {
     expect(store.ports).toEqual(['IAC Driver']);
   });
 
-  it('serializes selectPort and disconnectPort updates and preserves prior state on failure', async () => {
+  it('applies overlapping port selection and disconnect calls in order and keeps prior state when selection fails', async () => {
     const selectGate = deferred<void>();
     const calls: string[] = [];
     const store = createMidiStore(
@@ -140,7 +140,7 @@ describe('MidiStore', () => {
     expect(store.error?.code).toBe('invalid_input');
   });
 
-  it('discards stale refreshStatus responses when a newer port selection commits first', async () => {
+  it('ignores an older status snapshot that resolves after a newer port selection', async () => {
     const staleStatus = deferred<{
       status: 'Disconnected';
       preferred_port: string | null;
@@ -170,7 +170,7 @@ describe('MidiStore', () => {
     expect(store.monitorEntries).toEqual([]);
   });
 
-  it('updates chord window via setChordWindow and preserves prior value on failure', async () => {
+  it('keeps the previous chord window when changing it fails', async () => {
     const setWindow = vi
       .fn<MidiStoreApi['setMidiChordWindow']>()
       .mockResolvedValueOnce(undefined)
@@ -228,7 +228,7 @@ describe('MidiStore', () => {
     expect(store.listening).toBe(false);
   });
 
-  it('clears live monitor entries via clearMonitor and preserves them on failure', async () => {
+  it('clears live monitor entries and keeps existing entries when clearing fails', async () => {
     const clearMock = vi
       .fn<MidiStoreApi['clearMidiMonitor']>()
       .mockRejectedValueOnce({ code: 'midi_connect', message: 'busy' })
