@@ -116,7 +116,7 @@ describe('AudioSettingsStore', () => {
     expect(store.error?.code).toBe('internal');
   });
 
-  it('applies overlapping click sound changes in call order and still accepts later changes after a failure', async () => {
+  it('applies overlapping click sound switches in call order and still accepts a new one after a failure', async () => {
     const firstGate = deferred<void>();
     const calls: string[] = [];
     const setClickMock = vi.fn<AudioSettingsApi['setClickSound']>(

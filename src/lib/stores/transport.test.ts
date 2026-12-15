@@ -149,7 +149,7 @@ describe('TransportStore', () => {
     expect(store.durationMs).toBe(60000);
   });
 
-  it('does not overwrite the seeked position when an older position poll resolves late', async () => {
+  it('does not overwrite the seeked position when an older position update arrives late', async () => {
     const poll = deferred<TransportSnapshot>();
     const store = createTransportStore(
       createFakeApi({

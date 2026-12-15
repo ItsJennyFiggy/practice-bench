@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import ipcErrorCodes from '../../shared/ipc-error-codes.json';
 import { APP_ERROR_CODES, isAppError, toAppError } from './api';
 
-describe('backend error recognition and normalization', () => {
+describe('backend error recognition and fallback', () => {
   it('matches every code in the shared Rust IPC error-code contract', () => {
     expect(new Set(ipcErrorCodes).size).toBe(ipcErrorCodes.length);
     expect([...APP_ERROR_CODES].sort()).toEqual([...ipcErrorCodes].sort());
