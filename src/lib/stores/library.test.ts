@@ -69,6 +69,13 @@ function createFakeApi(overrides: Partial<LibraryApi> = {}): LibraryApi {
     moveTrack: unexpected('moveTrack'),
     deleteTrack: unexpected('deleteTrack'),
     deleteSong: unexpected('deleteSong'),
+    addCheckpoint: unexpected('addCheckpoint'),
+    updateCheckpoint: unexpected('updateCheckpoint'),
+    deleteCheckpoint: unexpected('deleteCheckpoint'),
+    relinkTrack: unexpected('relinkTrack'),
+    discoverSiblingRelinks: unexpected('discoverSiblingRelinks'),
+    exportLibraryToFile: unexpected('exportLibraryToFile'),
+    importLibraryFromFile: unexpected('importLibraryFromFile'),
     ...overrides,
   };
 }
@@ -613,5 +620,274 @@ describe('LibraryStore', () => {
 
     expect(store.activeSongId).toBe('s2');
     expect(store.activeTrack?.id).toBe('t-s2');
+  });
+
+  it('reloads active track checkpoints in backend order after addCheckpoint', async () => {
+    const checkpoints = [makeCheckpoint('c2', 't1', 30000)];
+    const store = createLibraryStore(
+      createSingleSongApi({
+        listCheckpoints: async () => [...checkpoints],
+        addCheckpoint: async () => {
+          const added = makeCheckpoint('c1', 't1', 10000);
+          checkpoints.unshift(added);
+          return added;
+        },
+      }),
+    );
+
+    await store.refresh();
+    await store.addCheckpoint({
+      trackId: 't1',
+      name: 'Intro',
+      timestampMs: 10000,
+      countInBeats: 4,
+      cueDuringPlayback: false,
+    });
+
+    expect(store.checkpoints.map((cp) => cp.id)).toEqual(['c1', 'c2']);
+  });
+
+  it('reloads checkpoints after updateCheckpoint succeeds', async () => {
+    let current = [makeCheckpoint('c1', 't1', 4000)];
+    const store = createLibraryStore(
+      createSingleSongApi({
+        listCheckpoints: async () => [...current],
+        updateCheckpoint: async ({ checkpointId, name, timestampMs }) => {
+          const updated = makeCheckpoint(checkpointId, 't1', timestampMs);
+          updated.name = name;
+          current = [updated];
+          return updated;
+        },
+      }),
+    );
+
+    await store.refresh();
+    await store.updateCheckpoint({
+      checkpointId: 'c1',
+      name: 'Verse',
+      timestampMs: 8000,
+      countInBeats: 4,
+      cueDuringPlayback: true,
+    });
+
+    expect(store.checkpoints[0]?.name).toBe('Verse');
+    expect(store.checkpoints[0]?.timestamp_ms).toBe(8000);
+  });
+
+  it('preserves seeded checkpoints when updateCheckpoint fails', async () => {
+    const store = createLibraryStore(
+      createSingleSongApi({
+        updateCheckpoint: async () => {
+          throw { code: 'invalid_input', message: 'blank name' };
+        },
+      }),
+    );
+
+    await store.refresh();
+    await expect(
+      store.updateCheckpoint({
+        checkpointId: 'c1',
+        name: ' ',
+        timestampMs: 4000,
+        countInBeats: 4,
+        cueDuringPlayback: false,
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_input' });
+
+    expect(store.checkpoints.map((c) => c.name)).toEqual(['CP c1']);
+    expect(store.error?.code).toBe('invalid_input');
+  });
+
+  it('serializes concurrent checkpoint mutations and recovers queue after failure', async () => {
+    const firstGate = deferred<void>();
+    const calls: string[] = [];
+    let current = [makeCheckpoint('c1', 't1', 4000)];
+
+    const store = createLibraryStore(
+      createSingleSongApi({
+        listCheckpoints: async () => [...current],
+        addCheckpoint: async ({ name }) => {
+          calls.push(`add:${name}`);
+          if (name === 'Bad') {
+            throw { code: 'invalid_input', message: 'duplicate name' };
+          }
+          await firstGate.promise;
+          const added = makeCheckpoint('c2', 't1', 8000);
+          added.name = name;
+          current = [...current, added];
+          return added;
+        },
+        deleteCheckpoint: async (id) => {
+          calls.push(`delete:${id}`);
+          current = current.filter((cp) => cp.id !== id);
+        },
+      }),
+    );
+
+    await store.refresh();
+    const first = store.addCheckpoint({
+      trackId: 't1',
+      name: 'Bridge',
+      timestampMs: 8000,
+      countInBeats: 4,
+      cueDuringPlayback: false,
+    });
+    const failed = store.addCheckpoint({
+      trackId: 't1',
+      name: 'Bad',
+      timestampMs: 9000,
+      countInBeats: 4,
+      cueDuringPlayback: false,
+    });
+    const recovered = store.deleteCheckpoint('c1');
+    await Promise.resolve();
+    expect(calls).toEqual(['add:Bridge']);
+
+    firstGate.resolve();
+    await first;
+    await expect(failed).rejects.toMatchObject({ code: 'invalid_input' });
+    await recovered;
+
+    expect(calls).toEqual(['add:Bridge', 'add:Bad', 'delete:c1']);
+    expect(store.checkpoints.map((cp) => cp.name)).toEqual(['Bridge']);
+    expect(store.error).toBeNull();
+  });
+
+  it('reloads remaining checkpoints after deleteCheckpoint', async () => {
+    let current = [
+      makeCheckpoint('c1', 't1', 4000),
+      makeCheckpoint('c2', 't1', 9000),
+    ];
+    const store = createLibraryStore(
+      createSingleSongApi({
+        listCheckpoints: async () => [...current],
+        deleteCheckpoint: async (id) => {
+          current = current.filter((cp) => cp.id !== id);
+        },
+      }),
+    );
+
+    await store.refresh();
+    await store.deleteCheckpoint('c1');
+
+    expect(store.checkpoints.map((cp) => cp.id)).toEqual(['c2']);
+  });
+
+  it('discards stale checkpoint reload when active song changes before addCheckpoint finishes', async () => {
+    const addGate = deferred<void>();
+    const cp2 = makeCheckpoint('cp-s2', 't2', 5000);
+    const store = createLibraryStore(
+      createFakeApi({
+        listSongs: async () => [makeSong('s1', 't1'), makeSong('s2', 't2')],
+        listTracks: async (id) =>
+          id === 's1' ? [makeTrack('t1', 's1')] : [makeTrack('t2', 's2')],
+        listCheckpoints: async (id) => (id === 't2' ? [cp2] : []),
+        addCheckpoint: async () => {
+          await addGate.promise;
+          return makeCheckpoint('cp-s1', 't1', 1000);
+        },
+      }),
+    );
+
+    await store.refresh('s1');
+    const adding = store.addCheckpoint({
+      trackId: 't1',
+      name: 'Verse',
+      timestampMs: 1000,
+      countInBeats: 4,
+      cueDuringPlayback: false,
+    });
+    await store.selectSong('s2');
+    addGate.resolve();
+    await adding;
+
+    expect(store.activeSongId).toBe('s2');
+    expect(store.checkpoints).toEqual([cp2]);
+  });
+
+  it('updates track path and clears offline status after relinkTrack succeeds', async () => {
+    let offline = [makeTrack('t1', 's1')];
+    const store = createLibraryStore(
+      createSingleSongApi({
+        listOfflineTracks: async () => [...offline],
+        relinkTrack: async ({ newPath }) => {
+          offline = [];
+          return { ...makeTrack('t1', 's1'), file_path: newPath };
+        },
+      }),
+    );
+
+    await store.refresh();
+    expect(store.isActiveTrackOffline).toBe(true);
+
+    await store.relinkTrack({ trackId: 't1', newPath: '/moved/t1.wav' });
+
+    expect(store.isActiveTrackOffline).toBe(false);
+    expect(store.activeTrack?.file_path).toBe('/moved/t1.wav');
+  });
+
+  it('preserves seeded offline state and surfaces fingerprint_mismatch when relinkTrack rejects', async () => {
+    const t1 = makeTrack('t1', 's1');
+    const store = createLibraryStore(
+      createSingleSongApi({
+        listOfflineTracks: async () => [t1],
+        relinkTrack: async () => {
+          throw {
+            code: 'fingerprint_mismatch',
+            message: 'fingerprint mismatch',
+          };
+        },
+      }),
+    );
+
+    await store.refresh();
+    await expect(
+      store.relinkTrack({ trackId: 't1', newPath: '/wrong.wav' }),
+    ).rejects.toMatchObject({ code: 'fingerprint_mismatch' });
+
+    expect(store.error?.code).toBe('fingerprint_mismatch');
+    expect(store.isActiveTrackOffline).toBe(true);
+    expect(store.activeTrack?.file_path).toBe('/audio/t1.wav');
+  });
+
+  it('merges imported library and returns summary after importLibrary succeeds', async () => {
+    let songs = [makeSong('s1', 't1')];
+    const store = createLibraryStore(
+      createFakeApi({
+        listSongs: async () => songs,
+        listTracks: async (id) => [makeTrack(`t-${id}`, id)],
+        importLibraryFromFile: async () => {
+          songs = [makeSong('s1', 't1'), makeSong('s2', 't2')];
+          return { songs_imported: 1, songs_skipped: 0 };
+        },
+      }),
+    );
+
+    await store.refresh('s1');
+    const summary = await store.importLibrary('/tmp/backup.json');
+
+    expect(summary).toEqual({ songs_imported: 1, songs_skipped: 0 });
+    expect(store.songs.map((s) => s.id)).toEqual(['s1', 's2']);
+    expect(store.activeSongId).toBe('s1');
+  });
+
+  it('preserves seeded library state and surfaces invalid_export when importLibrary fails', async () => {
+    const song = makeSong('s1', 't1');
+    const store = createLibraryStore(
+      createSingleSongApi({
+        importLibraryFromFile: async () => {
+          throw { code: 'invalid_export', message: 'unsupported format' };
+        },
+      }),
+    );
+
+    await store.refresh();
+    await expect(store.importLibrary('/tmp/bad.json')).rejects.toMatchObject({
+      code: 'invalid_export',
+    });
+
+    expect(store.error?.code).toBe('invalid_export');
+    expect(store.songs).toEqual([song]);
+    expect(store.activeSongId).toBe('s1');
   });
 });

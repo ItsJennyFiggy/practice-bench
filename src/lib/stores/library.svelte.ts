@@ -1,5 +1,12 @@
 import * as api from '../api';
-import type { AppError, Checkpoint, Song, Track } from '../api';
+import type {
+  AppError,
+  Checkpoint,
+  LibraryImportSummary,
+  SiblingRelinkCandidate,
+  Song,
+  Track,
+} from '../api';
 
 export type LibraryApi = Pick<
   typeof api,
@@ -16,6 +23,13 @@ export type LibraryApi = Pick<
   | 'moveTrack'
   | 'deleteTrack'
   | 'deleteSong'
+  | 'addCheckpoint'
+  | 'updateCheckpoint'
+  | 'deleteCheckpoint'
+  | 'relinkTrack'
+  | 'discoverSiblingRelinks'
+  | 'exportLibraryToFile'
+  | 'importLibraryFromFile'
 >;
 
 interface SongDetails {
@@ -23,16 +37,21 @@ interface SongDetails {
   checkpoints: Checkpoint[];
 }
 
+type QueueLane = 'songRename' | 'trackPatch' | 'checkpoint';
+
 /**
- * Reactive Svelte 5 store managing library queries, selection, offline badges, and song/track mutations.
+ * Reactive Svelte 5 store managing library queries, selection, offline relinking, mutations, and backups.
  */
 export class LibraryStore {
   #api: LibraryApi;
   #selectionToken = 0;
   #latestOpToken = 0;
   #pendingLoads = 0;
-  #songRenameQueue: Promise<void> = Promise.resolve();
-  #trackPatchQueue: Promise<void> = Promise.resolve();
+  #queues: Record<QueueLane, Promise<void>> = {
+    songRename: Promise.resolve(),
+    trackPatch: Promise.resolve(),
+    checkpoint: Promise.resolve(),
+  };
 
   songs = $state.raw<readonly Song[]>([]);
   activeSongId = $state<string | null>(null);
@@ -157,22 +176,31 @@ export class LibraryStore {
     }
   }
 
-  #enqueueTrackPatch<T>(action: () => Promise<T>): Promise<T> {
-    const next = this.#trackPatchQueue.then(action);
-    this.#trackPatchQueue = next.then(
+  #enqueue<T>(lane: QueueLane, action: () => Promise<T>): Promise<T> {
+    const next = this.#queues[lane].then(action);
+    this.#queues[lane] = next.then(
       () => undefined,
       () => undefined,
     );
     return next;
   }
 
-  #enqueueSongRename<T>(action: () => Promise<T>): Promise<T> {
-    const next = this.#songRenameQueue.then(action);
-    this.#songRenameQueue = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    return next;
+  async #reloadActiveCheckpoints(
+    trackId: string | null,
+    token: number,
+  ): Promise<void> {
+    if (
+      !trackId ||
+      token !== this.#selectionToken ||
+      trackId !== this.activeTrack?.id
+    ) {
+      return;
+    }
+    const checkpoints = await this.#api.listCheckpoints(trackId);
+    if (token !== this.#selectionToken || trackId !== this.activeTrack?.id) {
+      return;
+    }
+    this.checkpoints = checkpoints;
   }
 
   async #syncLibraryState(
@@ -296,7 +324,7 @@ export class LibraryStore {
   }
 
   renameSong(songId: string, newTitle: string): Promise<Song> {
-    return this.#enqueueSongRename(() =>
+    return this.#enqueue('songRename', () =>
       this.#run(async () => {
         const updated = await this.#api.renameSong(songId, newTitle);
         this.#patchSong(updated.id, (song) => ({
@@ -310,7 +338,7 @@ export class LibraryStore {
   }
 
   renameTrack(trackId: string, newLabel: string): Promise<Track> {
-    return this.#enqueueTrackPatch(() =>
+    return this.#enqueue('trackPatch', () =>
       this.#run(async () => {
         const updated = await this.#api.renameTrack(trackId, newLabel);
         this.#replaceTrack(updated);
@@ -323,7 +351,7 @@ export class LibraryStore {
     trackId: string,
     defaultBpm: number | null,
   ): Promise<Track> {
-    return this.#enqueueTrackPatch(() =>
+    return this.#enqueue('trackPatch', () =>
       this.#run(async () => {
         const updated = await this.#api.setTrackDefaultBpm(trackId, defaultBpm);
         this.#replaceTrack(updated);
@@ -356,6 +384,81 @@ export class LibraryStore {
       const nextPreferred =
         this.activeSongId === songId ? null : this.activeSongId;
       await this.#syncLibraryState(nextPreferred);
+    });
+  }
+
+  addCheckpoint(
+    params: Parameters<LibraryApi['addCheckpoint']>[0],
+  ): Promise<Checkpoint> {
+    return this.#enqueue('checkpoint', () =>
+      this.#run(async () => {
+        const token = this.#selectionToken;
+        const created = await this.#api.addCheckpoint(params);
+        await this.#reloadActiveCheckpoints(params.trackId, token);
+        return created;
+      }),
+    );
+  }
+
+  updateCheckpoint(
+    params: Parameters<LibraryApi['updateCheckpoint']>[0],
+  ): Promise<Checkpoint> {
+    return this.#enqueue('checkpoint', () =>
+      this.#run(async () => {
+        const token = this.#selectionToken;
+        const updated = await this.#api.updateCheckpoint(params);
+        await this.#reloadActiveCheckpoints(updated.track_id, token);
+        return updated;
+      }),
+    );
+  }
+
+  deleteCheckpoint(checkpointId: string): Promise<void> {
+    return this.#enqueue('checkpoint', () =>
+      this.#run(async () => {
+        const token = this.#selectionToken;
+        const trackId = this.activeTrack?.id ?? null;
+        await this.#api.deleteCheckpoint(checkpointId);
+        await this.#reloadActiveCheckpoints(trackId, token);
+      }),
+    );
+  }
+
+  relinkTrack(
+    params: Parameters<LibraryApi['relinkTrack']>[0],
+  ): Promise<Track> {
+    return this.#enqueue('trackPatch', () =>
+      this.#run(async () => {
+        const updated = await this.#api.relinkTrack(params);
+        this.#replaceTrack(updated);
+        const token = this.#selectionToken;
+        const offlineTracks = await this.#api.listOfflineTracks();
+        if (token === this.#selectionToken) {
+          this.offlineTracks = offlineTracks;
+        }
+        return updated;
+      }),
+    );
+  }
+
+  discoverSiblingRelinks(
+    folder: string,
+    excludeTrackId?: string | null,
+  ): Promise<SiblingRelinkCandidate[]> {
+    return this.#run(() =>
+      this.#api.discoverSiblingRelinks(folder, excludeTrackId),
+    );
+  }
+
+  exportLibrary(path: string): Promise<void> {
+    return this.#run(() => this.#api.exportLibraryToFile(path));
+  }
+
+  importLibrary(path: string): Promise<LibraryImportSummary> {
+    return this.#run(async () => {
+      const summary = await this.#api.importLibraryFromFile(path);
+      await this.#syncLibraryState(this.activeSongId);
+      return summary;
     });
   }
 }
