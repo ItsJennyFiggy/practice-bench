@@ -31,7 +31,7 @@ describe('MIDI trigger codec and formatter', () => {
     expect(serialized).toBe('{"Chord":[60,64,67]}');
   });
 
-  it('rejects malformed JSON, multi-variant objects, and out-of-range MIDI bytes', () => {
+  it('rejects malformed JSON, multi-key objects, and out-of-range MIDI bytes', () => {
     expect(parseMidiTriggerSpec(null)).toBeNull();
     expect(parseMidiTriggerSpec('   ')).toBeNull();
     expect(parseMidiTriggerSpec('{not valid json')).toBeNull();
