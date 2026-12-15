@@ -641,4 +641,33 @@ describe('App studio shell behavior', () => {
       });
     });
   });
+
+  it('seeks playback when clicking the waveform stage for a loaded version', async () => {
+    const stores = createFakeStores();
+    mounted = mount(App, {
+      target,
+      props: {
+        libraryStore: stores.libraryStore,
+        transportStore: stores.transportStore,
+        audioSettingsStore: stores.audioSettingsStore,
+      },
+    });
+
+    await vi.waitFor(() => {
+      flushSync();
+      expect(target.querySelector('.waveform-stage')).not.toBeNull();
+    });
+
+    target.querySelector<HTMLElement>('.waveform-stage')!.dispatchEvent(
+      new MouseEvent('pointerdown', {
+        bubbles: true,
+        button: 0,
+        clientX: 300,
+      }),
+    );
+
+    await vi.waitFor(() => {
+      expect(stores.transportApi.seekMs).toHaveBeenCalledWith(60_000);
+    });
+  });
 });

@@ -16,8 +16,8 @@
   import SongsRail from './lib/components/SongsRail.svelte';
   import StageHeader from './lib/components/StageHeader.svelte';
   import TransportDock from './lib/components/TransportDock.svelte';
+  import WaveformTimeline from './lib/components/WaveformTimeline.svelte';
   import { planAudioDrop, type DropTarget } from './lib/drop-routing';
-  import { formatTimecode } from './lib/format';
   import {
     createAudioSettingsStore,
     type AudioSettingsStore,
@@ -640,8 +640,8 @@
           onSetTrackBpm={handleSetTrackBpm}
         />
 
-        <div class="stage-surface">
-          {#if library.isActiveTrackOffline && library.activeTrack}
+        {#if library.isActiveTrackOffline && library.activeTrack}
+          <div class="stage-surface">
             <div class="stage-card offline-card">
               <h2 class="stage-card-title">Audio file offline</h2>
               <p class="stage-card-path">{library.activeTrack.file_path}</p>
@@ -653,32 +653,39 @@
                 Relink audio file…
               </button>
             </div>
-          {:else if transport.loading}
+          </div>
+        {:else if transport.loading}
+          <div class="stage-surface">
             <div class="stage-card">
               <p class="stage-status">Decoding audio…</p>
             </div>
-          {:else if transport.hasTrack}
-            <div class="stage-card loaded-card">
-              <span class="stage-metric tabular-nums">
-                Duration {formatTimecode(transport.durationMs)}
-              </span>
-              {#if transport.waveform}
-                <span class="stage-metric tabular-nums">
-                  {transport.waveform.sample_rate} Hz · {transport.waveform
-                    .channels}
-                  ch
-                </span>
-              {/if}
-              <span class="stage-metric tabular-nums">
-                {library.checkpoints.length} checkpoints
-              </span>
-            </div>
-          {:else}
+          </div>
+        {:else if transport.hasTrack}
+          <WaveformTimeline
+            waveform={transport.waveform}
+            durationMs={transport.durationMs}
+            positionMs={transport.positionMs}
+            isPlaying={transport.isPlaying}
+            activeCountIn={transport.activeCountIn}
+            checkpoints={library.checkpoints}
+            trackDefaultBpm={library.activeTrack?.default_bpm ?? null}
+            onSeek={async (positionMs) => {
+              await transport.seekMs(positionMs);
+            }}
+            onJumpToCheckpoint={async (checkpointId) => {
+              await transport.jumpToCheckpoint(checkpointId);
+            }}
+            onSyncSnapshot={async () => {
+              await transport.syncSnapshot();
+            }}
+          />
+        {:else}
+          <div class="stage-surface">
             <div class="stage-card">
               <p class="stage-status">Select a version to load audio</p>
             </div>
-          {/if}
-        </div>
+          </div>
+        {/if}
       {:else}
         <div class="empty-stage">
           <EmptyState
@@ -826,11 +833,6 @@
     background-color: var(--color-surface-panel);
   }
 
-  .loaded-card {
-    flex-direction: row;
-    gap: var(--space-lg);
-  }
-
   .stage-card-title {
     margin: 0;
     font-size: var(--text-headline-lg-size);
@@ -841,8 +843,7 @@
   }
 
   .stage-card-path,
-  .stage-status,
-  .stage-metric {
+  .stage-status {
     margin: 0;
     font-size: var(--text-body-sm-size);
     line-height: var(--text-body-sm-line);
