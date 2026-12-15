@@ -1,0 +1,183 @@
+import * as api from '../api';
+import type {
+  AppError,
+  LoadedTrackAudio,
+  ScheduledClick,
+  TransportSnapshot,
+  WaveformOverview,
+} from '../api';
+
+export const DEFAULT_WAVEFORM_BUCKETS = 1024;
+
+export type TransportApi = Pick<
+  typeof api,
+  | 'loadTrackAudio'
+  | 'unloadTrackAudio'
+  | 'syncActiveTrackMarkers'
+  | 'setPlaying'
+  | 'seekMs'
+  | 'jumpToCheckpoint'
+  | 'restartCheckpoint'
+  | 'previousCheckpoint'
+  | 'nextCheckpoint'
+  | 'getTransportSnapshot'
+>;
+
+/**
+ * Reactive Svelte 5 store coordinating decoded audio transport, waveform overview, and count-in pre-roll.
+ */
+export class TransportStore {
+  #api: TransportApi;
+  #transportToken = 0;
+  #pollToken = 0;
+  #latestOpToken = 0;
+  #pendingLoads = 0;
+
+  trackId = $state<string | null>(null);
+  isPlaying = $state(false);
+  positionMs = $state(0);
+  durationMs = $state(0);
+  activeCountIn = $state.raw<readonly ScheduledClick[]>([]);
+  waveform = $state.raw<WaveformOverview | null>(null);
+  loading = $state(false);
+  error = $state<AppError | null>(null);
+
+  hasTrack = $derived(this.trackId !== null);
+  isInPreRoll = $derived(this.positionMs < 0);
+
+  constructor(client: TransportApi = api) {
+    this.#api = client;
+  }
+
+  clearError(): void {
+    this.error = null;
+  }
+
+  #applySnapshot(snapshot: TransportSnapshot): void {
+    if (snapshot.track_id === null || snapshot.track_id !== this.trackId) {
+      this.waveform = null;
+    }
+    this.trackId = snapshot.track_id;
+    this.isPlaying = snapshot.is_playing;
+    this.positionMs = snapshot.position_ms;
+    this.durationMs = snapshot.duration_ms;
+    this.activeCountIn = snapshot.active_count_in;
+  }
+
+  async #run<T>(action: () => Promise<T>): Promise<T> {
+    const opToken = ++this.#latestOpToken;
+    this.error = null;
+    try {
+      return await action();
+    } catch (err) {
+      const appError = api.toAppError(err);
+      if (opToken === this.#latestOpToken) {
+        this.error = appError;
+      }
+      throw appError;
+    }
+  }
+
+  async #withLoading<T>(action: () => Promise<T>): Promise<T> {
+    this.#pendingLoads += 1;
+    this.loading = true;
+    try {
+      return await action();
+    } finally {
+      this.#pendingLoads -= 1;
+      if (this.#pendingLoads === 0) {
+        this.loading = false;
+      }
+    }
+  }
+
+  async #runTransport(
+    action: () => Promise<TransportSnapshot>,
+  ): Promise<TransportSnapshot> {
+    return this.#run(async () => {
+      const token = ++this.#transportToken;
+      const snapshot = await action();
+      if (token === this.#transportToken) {
+        this.#applySnapshot(snapshot);
+      }
+      return snapshot;
+    });
+  }
+
+  async loadTrack(
+    trackId: string,
+    waveformBuckets = DEFAULT_WAVEFORM_BUCKETS,
+  ): Promise<LoadedTrackAudio> {
+    return this.#withLoading(() =>
+      this.#run(async () => {
+        const token = ++this.#transportToken;
+        const loaded = await this.#api.loadTrackAudio(trackId, waveformBuckets);
+        if (token === this.#transportToken) {
+          this.#applySnapshot(loaded.snapshot);
+          this.waveform = loaded.waveform;
+        }
+        return loaded;
+      }),
+    );
+  }
+
+  async unloadTrack(): Promise<TransportSnapshot> {
+    return this.#withLoading(() =>
+      this.#runTransport(() => this.#api.unloadTrackAudio()),
+    );
+  }
+
+  syncMarkers(trackId: string): Promise<TransportSnapshot> {
+    return this.#runTransport(() => this.#api.syncActiveTrackMarkers(trackId));
+  }
+
+  setPlaying(playing: boolean): Promise<TransportSnapshot> {
+    return this.#runTransport(() => this.#api.setPlaying(playing));
+  }
+
+  togglePlayPause(): Promise<TransportSnapshot> {
+    return this.setPlaying(!this.isPlaying);
+  }
+
+  seekMs(positionMs: number): Promise<TransportSnapshot> {
+    return this.#runTransport(() => this.#api.seekMs(positionMs));
+  }
+
+  jumpToCheckpoint(checkpointId: string): Promise<TransportSnapshot> {
+    return this.#runTransport(() => this.#api.jumpToCheckpoint(checkpointId));
+  }
+
+  restartCheckpoint(): Promise<TransportSnapshot> {
+    return this.#runTransport(() => this.#api.restartCheckpoint());
+  }
+
+  previousCheckpoint(): Promise<TransportSnapshot> {
+    return this.#runTransport(() => this.#api.previousCheckpoint());
+  }
+
+  nextCheckpoint(): Promise<TransportSnapshot> {
+    return this.#runTransport(() => this.#api.nextCheckpoint());
+  }
+
+  async syncSnapshot(): Promise<TransportSnapshot | null> {
+    const transportToken = this.#transportToken;
+    const pollToken = ++this.#pollToken;
+    try {
+      const snapshot = await this.#api.getTransportSnapshot();
+      if (
+        transportToken !== this.#transportToken ||
+        pollToken !== this.#pollToken
+      ) {
+        return null;
+      }
+      this.#applySnapshot(snapshot);
+      return snapshot;
+    } catch (err) {
+      throw api.toAppError(err);
+    }
+  }
+}
+
+export function createTransportStore(client?: TransportApi): TransportStore {
+  return new TransportStore(client);
+}
