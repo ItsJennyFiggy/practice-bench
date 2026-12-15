@@ -8,6 +8,7 @@ use tauri::Manager;
 /// Launches the PracticeBench Tauri application.
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let state = commands::AppState::open_in_dir(&data_dir)?;

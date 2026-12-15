@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { open } from '@tauri-apps/plugin-dialog';
 
 export type { UnlistenFn };
 
@@ -541,6 +542,37 @@ export function pollExpiredMidiActions(): Promise<PracticeAction[]> {
 }
 
 export const MIDI_INPUT_EVENT = 'midi://input' as const;
+
+export const SUPPORTED_AUDIO_DIALOG_EXTENSIONS = [
+  'flac',
+  'mp3',
+  'wav',
+  'ogg',
+] as const;
+
+/**
+ * Opens the native file picker filtered to supported PracticeBench audio formats.
+ */
+export async function pickAudioFiles(
+  options: { multiple?: boolean; title?: string } = {},
+): Promise<string[]> {
+  const multiple = options.multiple ?? true;
+  const selected: string | string[] | null = await open({
+    title:
+      options.title ?? (multiple ? 'Select audio files' : 'Select audio file'),
+    multiple,
+    filters: [
+      {
+        name: 'Audio Files',
+        extensions: [...SUPPORTED_AUDIO_DIALOG_EXTENSIONS],
+      },
+    ],
+  });
+  if (selected === null) {
+    return [];
+  }
+  return Array.isArray(selected) ? selected : [selected];
+}
 
 export function listenMidiInput(
   handler: (payload: MidiIngestResult) => void,
