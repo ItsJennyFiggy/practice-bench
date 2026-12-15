@@ -1,0 +1,294 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { MidiIngestResult, PracticeAction } from '../api';
+import { createMidiStore, type MidiStoreApi } from './midi.svelte';
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function unexpected<K extends keyof MidiStoreApi>(name: K): MidiStoreApi[K] {
+  return vi.fn(async () => {
+    throw new Error(`Unexpected ${name} call`);
+  }) as unknown as MidiStoreApi[K];
+}
+
+function createFakeApi(overrides: Partial<MidiStoreApi> = {}): MidiStoreApi {
+  return {
+    listMidiPorts: unexpected('listMidiPorts'),
+    getMidiStatus: unexpected('getMidiStatus'),
+    selectMidiPort: unexpected('selectMidiPort'),
+    reconcileMidiPorts: unexpected('reconcileMidiPorts'),
+    disconnectMidiPort: unexpected('disconnectMidiPort'),
+    clearMidiMonitor: unexpected('clearMidiMonitor'),
+    setMidiChordWindow: unexpected('setMidiChordWindow'),
+    pollExpiredMidiActions: unexpected('pollExpiredMidiActions'),
+    listenMidiInput: unexpected('listenMidiInput'),
+    ...overrides,
+  };
+}
+
+describe('MidiStore', () => {
+  it('loads connection status, preferred port, and monitor entries via refreshStatus', async () => {
+    const store = createMidiStore(
+      createFakeApi({
+        getMidiStatus: async () => ({
+          status: { Connected: { port_name: 'Nord Stage' } },
+          preferred_port: 'Nord Stage',
+          monitor_entries: ['NoteOn C4', 'CC64 127'],
+        }),
+      }),
+    );
+
+    await store.refreshStatus();
+
+    expect(store.connectedPort).toBe('Nord Stage');
+    expect(store.preferredPort).toBe('Nord Stage');
+    expect(store.monitorEntries).toEqual(['NoteOn C4', 'CC64 127']);
+  });
+
+  it('discards stale refreshPorts responses and keeps loadingPorts accurate', async () => {
+    const first = deferred<string[]>();
+    let call = 0;
+    const store = createMidiStore(
+      createFakeApi({
+        listMidiPorts: () => {
+          call += 1;
+          return call === 1 ? first.promise : Promise.resolve(['IAC Driver']);
+        },
+      }),
+    );
+
+    const initial = store.refreshPorts();
+    await store.refreshPorts();
+
+    expect(store.loadingPorts).toBe(true);
+    expect(store.ports).toEqual(['IAC Driver']);
+
+    first.resolve(['Stale Controller']);
+    await initial;
+
+    expect(store.loadingPorts).toBe(false);
+    expect(store.ports).toEqual(['IAC Driver']);
+  });
+
+  it('serializes selectPort and disconnectPort updates and preserves prior state on failure', async () => {
+    const selectGate = deferred<void>();
+    const calls: string[] = [];
+    const store = createMidiStore(
+      createFakeApi({
+        selectMidiPort: async (port) => {
+          calls.push(`select:${port ?? 'null'}`);
+          if (calls.length === 1) {
+            await selectGate.promise;
+          }
+          if (port === 'KeyLab 61') {
+            return { Connected: { port_name: 'KeyLab 61' } };
+          }
+          throw { code: 'midi_port_not_found', message: 'port missing' };
+        },
+        disconnectMidiPort: async () => {
+          calls.push('disconnect');
+          return 'Disconnected';
+        },
+      }),
+    );
+
+    const first = store.selectPort('KeyLab 61');
+    const disconnect = store.disconnectPort();
+    await Promise.resolve();
+    expect(calls).toEqual(['select:KeyLab 61']);
+
+    selectGate.resolve();
+    await Promise.all([first, disconnect]);
+    expect(calls).toEqual(['select:KeyLab 61', 'disconnect']);
+    expect(store.status).toBe('Disconnected');
+    expect(store.connectedPort).toBeNull();
+
+    await store.selectPort('KeyLab 61');
+    await expect(store.selectPort('Broken')).rejects.toMatchObject({
+      code: 'midi_port_not_found',
+    });
+    expect(store.connectedPort).toBe('KeyLab 61');
+    expect(store.preferredPort).toBe('KeyLab 61');
+    expect(store.error?.code).toBe('midi_port_not_found');
+  });
+
+  it('updates connection status on reconcilePorts without clearing an existing write error', async () => {
+    const store = createMidiStore(
+      createFakeApi({
+        setMidiChordWindow: async () => {
+          throw { code: 'invalid_input', message: 'bad window' };
+        },
+        reconcileMidiPorts: async () => ({
+          Connected: { port_name: 'USB Pedal' },
+        }),
+      }),
+    );
+
+    await expect(store.setChordWindow(0)).rejects.toMatchObject({
+      code: 'invalid_input',
+    });
+    await store.reconcilePorts();
+
+    expect(store.connectedPort).toBe('USB Pedal');
+    expect(store.error?.code).toBe('invalid_input');
+  });
+
+  it('discards stale refreshStatus responses when a newer port selection commits first', async () => {
+    const staleStatus = deferred<{
+      status: 'Disconnected';
+      preferred_port: string | null;
+      monitor_entries: string[];
+    }>();
+    const store = createMidiStore(
+      createFakeApi({
+        getMidiStatus: () => staleStatus.promise,
+        selectMidiPort: async (port) => ({
+          Connected: { port_name: port ?? 'USB Keyboard' },
+        }),
+      }),
+    );
+
+    const refreshing = store.refreshStatus();
+    await store.selectPort('USB Keyboard');
+
+    staleStatus.resolve({
+      status: 'Disconnected',
+      preferred_port: null,
+      monitor_entries: ['Stale Note'],
+    });
+    await refreshing;
+
+    expect(store.connectedPort).toBe('USB Keyboard');
+    expect(store.preferredPort).toBe('USB Keyboard');
+    expect(store.monitorEntries).toEqual([]);
+  });
+
+  it('updates chord window via setChordWindow and preserves prior value on failure', async () => {
+    const setWindow = vi
+      .fn<MidiStoreApi['setMidiChordWindow']>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce({
+        code: 'invalid_input',
+        message: 'out of range',
+      });
+    const store = createMidiStore(
+      createFakeApi({ setMidiChordWindow: setWindow }),
+    );
+
+    await store.setChordWindow(120);
+    expect(store.chordWindowMs).toBe(120);
+
+    await expect(store.setChordWindow(5000)).rejects.toMatchObject({
+      code: 'invalid_input',
+    });
+    expect(store.chordWindowMs).toBe(120);
+  });
+
+  it('appends live MIDI monitor entries capped at 50 and dispatches triggered actions', async () => {
+    let emit!: (result: MidiIngestResult) => void;
+    const unlisten = vi.fn();
+    const onInput = vi.fn();
+    const onActions = vi.fn();
+    const store = createMidiStore(
+      createFakeApi({
+        listenMidiInput: async (handler) => {
+          emit = handler;
+          return unlisten;
+        },
+      }),
+    );
+
+    await store.startListening({ onInput, onActions });
+    expect(store.listening).toBe(true);
+
+    for (let i = 1; i <= 52; i += 1) {
+      emit({
+        event: null,
+        monitor_entry: `Entry ${i}`,
+        triggered_actions: i === 52 ? ['PlayPause', 'LoopToggle'] : [],
+      });
+    }
+
+    expect(store.monitorEntries).toHaveLength(50);
+    expect(store.monitorEntries[0]).toBe('Entry 3');
+    expect(store.monitorEntries[49]).toBe('Entry 52');
+    expect(onInput).toHaveBeenCalledTimes(52);
+    expect(onActions).toHaveBeenCalledTimes(1);
+    expect(onActions).toHaveBeenCalledWith(['PlayPause', 'LoopToggle']);
+
+    store.stopListening();
+    expect(unlisten).toHaveBeenCalledTimes(1);
+    expect(store.listening).toBe(false);
+  });
+
+  it('clears live monitor entries via clearMonitor and preserves them on failure', async () => {
+    const clearMock = vi
+      .fn<MidiStoreApi['clearMidiMonitor']>()
+      .mockRejectedValueOnce({ code: 'midi_connect', message: 'busy' })
+      .mockResolvedValueOnce(undefined);
+    const store = createMidiStore(
+      createFakeApi({
+        getMidiStatus: async () => ({
+          status: 'Disconnected',
+          preferred_port: null,
+          monitor_entries: ['NoteOn C4'],
+        }),
+        clearMidiMonitor: clearMock,
+      }),
+    );
+
+    await store.refreshStatus();
+    await expect(store.clearMonitor()).rejects.toMatchObject({
+      code: 'midi_connect',
+    });
+    expect(store.monitorEntries).toEqual(['NoteOn C4']);
+
+    await store.clearMonitor();
+    expect(store.monitorEntries).toEqual([]);
+  });
+
+  it('detaches a late-resolving listener when stopListening is called before listenMidiInput finishes', async () => {
+    const gate = deferred<() => void>();
+    const lateUnlisten = vi.fn();
+    const store = createMidiStore(
+      createFakeApi({ listenMidiInput: () => gate.promise }),
+    );
+
+    const attaching = store.startListening();
+    store.stopListening();
+    gate.resolve(lateUnlisten);
+    await attaching;
+
+    expect(lateUnlisten).toHaveBeenCalledTimes(1);
+    expect(store.listening).toBe(false);
+  });
+
+  it('forwards expired chord actions from pollExpiredActions without clearing an existing write error', async () => {
+    const actions: PracticeAction[] = ['PrevCheckpoint'];
+    const onActions = vi.fn();
+    const store = createMidiStore(
+      createFakeApi({
+        setMidiChordWindow: async () => {
+          throw { code: 'invalid_input', message: 'bad window' };
+        },
+        pollExpiredMidiActions: async () => actions,
+      }),
+    );
+
+    await expect(store.setChordWindow(0)).rejects.toMatchObject({
+      code: 'invalid_input',
+    });
+    const polled = await store.pollExpiredActions(onActions);
+
+    expect(polled).toEqual(['PrevCheckpoint']);
+    expect(onActions).toHaveBeenCalledWith(['PrevCheckpoint']);
+    expect(store.error?.code).toBe('invalid_input');
+  });
+});
