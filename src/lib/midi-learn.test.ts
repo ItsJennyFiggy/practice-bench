@@ -8,8 +8,8 @@ import {
   exitMidiMapMode,
 } from './midi-learn';
 
-describe('midi-learn state machine', () => {
-  it('arms an action in MIDI Map Mode and clears armed target on capture', () => {
+describe('MIDI Map Mode arming', () => {
+  it('commits the armed action to the next captured trigger and disarms', () => {
     const active = enterMidiMapMode(createMidiLearnState());
     const armed = armMidiAction(active, {
       scope: 'song',

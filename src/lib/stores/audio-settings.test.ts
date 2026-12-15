@@ -36,7 +36,7 @@ function createFakeApi(
 }
 
 describe('AudioSettingsStore', () => {
-  it('serializes concurrent updateMixer patches without losing earlier fields', async () => {
+  it('applies overlapping mixer patches in call order without losing earlier fields', async () => {
     const firstGate = deferred<void>();
     const payloads: MixerSettings[] = [];
     const store = createAudioSettingsStore(
@@ -67,7 +67,7 @@ describe('AudioSettingsStore', () => {
     expect(store.mixer).toEqual(payloads[1]);
   });
 
-  it('preserves seeded mixer state on failure and recovers queue for subsequent edits', async () => {
+  it('keeps previous mixer settings when an update fails and still accepts later edits', async () => {
     const seeded: MixerSettings = {
       track_volume: 0.6,
       cue_volume: 0.5,
@@ -96,7 +96,7 @@ describe('AudioSettingsStore', () => {
     expect(store.error).toBeNull();
   });
 
-  it('updates click sound via setClickSound and preserves prior sound on failure', async () => {
+  it('keeps the current click sound when switching click sound fails', async () => {
     const setClickMock = vi
       .fn<AudioSettingsApi['setClickSound']>()
       .mockResolvedValueOnce(undefined)
@@ -116,7 +116,7 @@ describe('AudioSettingsStore', () => {
     expect(store.error?.code).toBe('internal');
   });
 
-  it('serializes concurrent click sound updates and keeps queue healthy after failure', async () => {
+  it('applies overlapping click sound switches in call order and still accepts a new one after a failure', async () => {
     const firstGate = deferred<void>();
     const calls: string[] = [];
     const setClickMock = vi.fn<AudioSettingsApi['setClickSound']>(
@@ -167,7 +167,7 @@ describe('AudioSettingsStore', () => {
     expect(store.defaultOutputDevice?.name).toBe('Built-in Output');
   });
 
-  it('discards stale refreshOutputDevices responses and keeps loadingDevices accurate', async () => {
+  it('ignores an out-of-order device list and clears loading only when the newest refresh settles', async () => {
     const first = deferred<AudioOutputDeviceInfo[]>();
     let call = 0;
     const store = createAudioSettingsStore(
@@ -194,7 +194,7 @@ describe('AudioSettingsStore', () => {
     expect(store.outputDevices.map((d) => d.name)).toEqual(['Newest Device']);
   });
 
-  it('serializes selectOutputDevice calls and preserves seeded activeOutput and preferredDevice on failure', async () => {
+  it('applies overlapping output device switches in order and keeps the current device when one fails', async () => {
     const firstGate = deferred<void>();
     const calls: (string | null | undefined)[] = [];
     const store = createAudioSettingsStore(
@@ -383,7 +383,7 @@ describe('AudioSettingsStore', () => {
     expect(store.error?.code).toBe('audio_output');
   });
 
-  it('preserves seeded devices and newer error when a stale refresh rejects', async () => {
+  it('keeps listed devices and newer error when an out-of-order refresh fails', async () => {
     const seeded: AudioOutputDeviceInfo[] = [
       { name: 'Built-in Output', is_default: true },
     ];

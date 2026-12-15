@@ -189,7 +189,7 @@ describe('LibraryStore', () => {
     expect(store.checkpoints.map((c) => c.id)).toEqual(['c-t-s1']);
   });
 
-  it('discards stale track and checkpoint responses when switching songs rapidly', async () => {
+  it('ignores out-of-order track and checkpoint responses when switching songs rapidly', async () => {
     let blockA = false;
     const trackA = deferred<Track[]>();
     const cpA = makeCheckpoint('cA', 'tA', 1000);
@@ -218,7 +218,7 @@ describe('LibraryStore', () => {
     expect(store.checkpoints).toEqual([cpB]);
   });
 
-  it('prevents a stale rejected load from clobbering newer error state or loading', async () => {
+  it('ignores an out-of-order load failure without overwriting newer error or loading state', async () => {
     let blockA = false;
     const trackA = deferred<Track[]>();
     const store = createLibraryStore(
@@ -262,7 +262,7 @@ describe('LibraryStore', () => {
     expect(store.checkpoints.map((cp) => cp.id)).toEqual(['cp-t2']);
   });
 
-  it('preserves persisted active_track_id while discarding stale checkpoints when selectSong races selectTrack', async () => {
+  it('keeps the switched track id while ignoring out-of-order checkpoints when song and track switches race', async () => {
     const cp2 = deferred<Checkpoint[]>();
     const store = createLibraryStore(
       createFakeApi({
@@ -292,7 +292,16 @@ describe('LibraryStore', () => {
     expect(store.songs.find((s) => s.id === 's1')?.active_track_id).toBe('t2');
   });
 
-  it('surfaces invalid_input when selectTrack runs with no active song and clears via clearError', async () => {
+  it('rejects switching versions with invalid_input when no song is selected', async () => {
+    const store = createLibraryStore(createFakeApi());
+
+    await expect(store.selectTrack('t1')).rejects.toMatchObject({
+      code: 'invalid_input',
+    });
+    expect(store.error?.code).toBe('invalid_input');
+  });
+
+  it('dismisses an active library error when clearError is called', async () => {
     const store = createLibraryStore(createFakeApi());
 
     await expect(store.selectTrack('t1')).rejects.toMatchObject({
@@ -403,7 +412,7 @@ describe('LibraryStore', () => {
     expect(store.offlineTracks[0]?.label).toBe('Live Take');
   });
 
-  it('serializes concurrent track edits, preserves BPM on failure, and recovers queue', async () => {
+  it('applies overlapping track edits in call order, keeping BPM on failure and accepting later edits', async () => {
     const renameGate = deferred<void>();
     let track: Track = { ...makeTrack('t1', 's1'), default_bpm: 112 };
     const callOrder: string[] = [];
@@ -476,7 +485,7 @@ describe('LibraryStore', () => {
     expect(store.activeTrack?.id).toBe('t2');
   });
 
-  it('ignores a stale track patch whose song_id changed after moveTrack', async () => {
+  it('ignores an out-of-order track update after the track moved to another song', async () => {
     const renameGate = deferred<void>();
     const moved = makeTrack('t1', 's2', 1);
     let movedDone = false;
@@ -698,7 +707,7 @@ describe('LibraryStore', () => {
     expect(store.error?.code).toBe('invalid_input');
   });
 
-  it('serializes concurrent checkpoint mutations and recovers queue after failure', async () => {
+  it('applies overlapping checkpoint edits in call order and still accepts later edits after one fails', async () => {
     const firstGate = deferred<void>();
     const calls: string[] = [];
     let current = [makeCheckpoint('c1', 't1', 4000)];
@@ -773,7 +782,7 @@ describe('LibraryStore', () => {
     expect(store.checkpoints.map((cp) => cp.id)).toEqual(['c2']);
   });
 
-  it('discards stale checkpoint reload when active song changes before addCheckpoint finishes', async () => {
+  it('ignores a checkpoint reload from the previous song after switching songs', async () => {
     const addGate = deferred<void>();
     const cp2 = makeCheckpoint('cp-s2', 't2', 5000);
     const store = createLibraryStore(

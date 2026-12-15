@@ -97,7 +97,7 @@ describe('TransportStore', () => {
     expect(store.waveform).toBeNull();
   });
 
-  it('discards stale loadTrackAudio response and keeps loading accurate until all loads settle', async () => {
+  it('ignores an out-of-order track load and clears loading only when the newest load settles', async () => {
     const first = deferred<LoadedTrackAudio>();
     const store = createTransportStore(
       createFakeApi({
@@ -149,7 +149,7 @@ describe('TransportStore', () => {
     expect(store.durationMs).toBe(60000);
   });
 
-  it('ignores a stale syncSnapshot poll that started before seekMs', async () => {
+  it('does not overwrite the seeked position when an older position update arrives late', async () => {
     const poll = deferred<TransportSnapshot>();
     const store = createTransportStore(
       createFakeApi({
@@ -190,12 +190,27 @@ describe('TransportStore', () => {
     expect(store.error?.code).toBe('invalid_input');
   });
 
-  it('toggles playback and reflects negative pre-roll position on jumpToCheckpoint', async () => {
-    const countIn = [{ timestamp_ms: -1000, accent: true }];
+  it('toggles between playing and paused', async () => {
     const store = createTransportStore(
       createFakeApi({
         loadTrackAudio: async (id) => makeLoaded(id),
         setPlaying: async (playing) => makeSnapshot({ is_playing: playing }),
+      }),
+    );
+
+    await store.loadTrack('t1');
+    await store.togglePlayPause();
+    expect(store.isPlaying).toBe(true);
+
+    await store.togglePlayPause();
+    expect(store.isPlaying).toBe(false);
+  });
+
+  it('shows negative pre-roll position and count-in when jumping to a checkpoint with count-in', async () => {
+    const countIn = [{ timestamp_ms: -1000, accent: true }];
+    const store = createTransportStore(
+      createFakeApi({
+        loadTrackAudio: async (id) => makeLoaded(id),
         jumpToCheckpoint: async () =>
           makeSnapshot({
             is_playing: true,
@@ -206,16 +221,13 @@ describe('TransportStore', () => {
     );
 
     await store.loadTrack('t1');
-    await store.togglePlayPause();
-    expect(store.isPlaying).toBe(true);
-
     await store.jumpToCheckpoint('cp1');
     expect(store.positionMs).toBe(-2000);
     expect(store.isInPreRoll).toBe(true);
     expect(store.activeCountIn).toEqual(countIn);
   });
 
-  it('prevents a stale rejected transport call from clobbering a newer command error', async () => {
+  it('ignores an out-of-order transport failure without overwriting a newer command error', async () => {
     const staleSeek = deferred<TransportSnapshot>();
     const store = createTransportStore(
       createFakeApi({
