@@ -342,7 +342,7 @@ describe('MidiBindingsStore', () => {
     ).toMatchObject({ origin: 'disabled', label: null, globalLabel: 'E4' });
   });
 
-  it('saves a global MIDI binding and stops listening for MIDI bindings when a valid MIDI trigger arrives', async () => {
+  it('when a valid MIDI trigger arrives, saves a global MIDI binding and stops listening for MIDI bindings', async () => {
     let stored: MidiBindingRecord[] = [];
     const store = createMidiBindingsStore(
       createFakeApi({
@@ -369,7 +369,7 @@ describe('MidiBindingsStore', () => {
     ).toMatchObject({ origin: 'global', label: 'C4' });
   });
 
-  it('saves a per-song MIDI binding and stops listening for MIDI bindings when a valid MIDI trigger arrives', async () => {
+  it('when a valid MIDI trigger arrives, saves a per-song MIDI binding and stops listening for MIDI bindings', async () => {
     let stored: MidiBindingRecord[] = [];
     const store = createMidiBindingsStore(
       createFakeApi({
@@ -406,7 +406,7 @@ describe('MidiBindingsStore', () => {
     ).toMatchObject({ origin: 'override', label: 'A4' });
   });
 
-  it('does not listen for song-level MIDI bindings and shows an error when no song is selected', () => {
+  it('when no song is selected, does not listen for song-level MIDI bindings and shows an error', () => {
     const store = createMidiBindingsStore(createFakeApi());
 
     store.enterMapMode();
@@ -416,7 +416,7 @@ describe('MidiBindingsStore', () => {
     expect(store.error?.code).toBe('invalid_input');
   });
 
-  it('continues listening for a new MIDI binding for the same action and shows an error when an invalid MIDI trigger arrives', async () => {
+  it('when an invalid MIDI trigger arrives, continues listening for a new MIDI binding for the same action and shows an error', async () => {
     const initial = [makeRecord('g1', 'PlayPause', '{"Note":60}')];
     const store = createMidiBindingsStore(
       createFakeApi({
@@ -505,7 +505,7 @@ describe('MidiBindingsStore', () => {
     ).toMatchObject({ origin: 'global', label: 'C4' });
   });
 
-  it('stays in MIDI Map Mode and leaves existing MIDI bindings unchanged when saving a mapped trigger fails', async () => {
+  it('when saving a mapped trigger fails, stays in MIDI Map Mode and leaves existing MIDI bindings unchanged', async () => {
     const initial = [makeRecord('g1', 'PlayPause', '{"Note":60}')];
     let shouldFail = true;
     const store = createMidiBindingsStore(

@@ -25,7 +25,7 @@
 - Compound `"and"` names are acceptable only when the second clause is a direct consequence of the first in the same flow, or when listing inputs of one table-driven invariant; otherwise split the test.
 - Never add tautological tests for constants, getters, thin IPC wrappers, CSS substring greps, mock mirrors, or third-party library internals.
 - Treat a PR needing far more than ~10–12 distinct behavioral tests as a signal to split the PR by concern, not to collapse tests.
-- Name tests after the observable behavior rather than the internal mechanism—ideally `<outcome> when <trigger>` (e.g., `"keeps the previous song selected when switching fails"` over `"rolls back the selection queue"`).
+- Name tests after the observable behavior rather than the internal mechanism—use `<outcome> when <trigger>` for a single outcome (e.g., `"keeps the previous song selected when switching fails"` over `"rolls back the selection queue"`), and lead with `when <trigger>, <outcome 1> and <outcome 2>` whenever a causal `"and"` joins two outcomes so the trigger unambiguously scopes both clauses.
 - Keep test titles self-contained in plain, user-level feature language so someone skimming only the test list knows what is protected without reading code.
 - In test titles, avoid method names, store field names, internal error codes (unless the exact wire code is under test), and ambiguous shorthand (such as `override`, `disarms`, or `stops listening` without saying what it listens for); being a few words longer for clarity is preferred.
 - Use contrast phrasing (`even if` / `even when`) to spotlight the specific hazard or race condition guarded against (e.g., `"keeps listening for the newly selected action even if the previous MIDI binding is still saving"`).
