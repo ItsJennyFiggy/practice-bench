@@ -37,6 +37,7 @@ export class AudioSettingsStore {
   #opSeq = 0;
   #errorEpoch = 0;
   #devicesToken = 0;
+  #selectionSeq = 0;
   #pendingDeviceLoads = 0;
   #queues: Record<QueueLane, Promise<void>> = {
     mixer: Promise.resolve(),
@@ -47,6 +48,7 @@ export class AudioSettingsStore {
   mixer = $state.raw<Readonly<MixerSettings>>({ ...DEFAULT_MIXER_SETTINGS });
   clickSound = $state<ClickSound>('Woodblock');
   outputDevices = $state.raw<readonly AudioOutputDeviceInfo[]>([]);
+  preferredDevice = $state<string | null>(null);
   activeOutput = $state.raw<AudioStreamInfo | null>(null);
   loadingDevices = $state(false);
   error = $state<AppError | null>(null);
@@ -140,16 +142,49 @@ export class AudioSettingsStore {
     );
   }
 
-  refreshOutputDevices(): Promise<readonly AudioOutputDeviceInfo[]> {
+  #needsDefaultOutputReconcile(): boolean {
+    const osDefault = this.defaultOutputDevice;
+    return (
+      this.preferredDevice === null &&
+      this.activeOutput !== null &&
+      osDefault !== null &&
+      osDefault.name !== this.activeOutput.device_name
+    );
+  }
+
+  async #reconcileDefaultOutput(devicesToken: number): Promise<void> {
+    const selectionSeq = this.#selectionSeq;
+    await this.#enqueue('outputSelect', async () => {
+      if (
+        devicesToken !== this.#devicesToken ||
+        selectionSeq !== this.#selectionSeq ||
+        !this.#needsDefaultOutputReconcile()
+      ) {
+        return;
+      }
+      await this.#run(
+        async () => {
+          const stream = await this.#api.selectAudioOutputDevice(null);
+          this.activeOutput = stream;
+        },
+        {
+          clearExistingError: false,
+          canReportError: () => devicesToken === this.#devicesToken,
+        },
+      );
+    });
+  }
+
+  async refreshOutputDevices(): Promise<readonly AudioOutputDeviceInfo[]> {
     const token = ++this.#devicesToken;
-    return this.#withLoadingDevices(() =>
+    const devices = await this.#withLoadingDevices(() =>
       this.#run(
         async () => {
-          const devices = await this.#api.listAudioOutputDevices();
+          const nextDevices = await this.#api.listAudioOutputDevices();
           if (token === this.#devicesToken) {
-            this.outputDevices = devices;
+            this.outputDevices = nextDevices;
           }
-          return devices;
+          return nextDevices;
         },
         {
           clearExistingError: false,
@@ -157,12 +192,19 @@ export class AudioSettingsStore {
         },
       ),
     );
+    if (token === this.#devicesToken && this.#needsDefaultOutputReconcile()) {
+      await this.#reconcileDefaultOutput(token);
+    }
+    return devices;
   }
 
   selectOutputDevice(deviceName?: string | null): Promise<AudioStreamInfo> {
+    const target = deviceName ?? null;
+    this.#selectionSeq += 1;
     return this.#enqueue('outputSelect', () =>
       this.#run(async () => {
-        const stream = await this.#api.selectAudioOutputDevice(deviceName);
+        const stream = await this.#api.selectAudioOutputDevice(target);
+        this.preferredDevice = target;
         this.activeOutput = stream;
         return stream;
       }),
