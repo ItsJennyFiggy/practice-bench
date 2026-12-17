@@ -493,7 +493,7 @@ describe('LibraryStore', () => {
       createFakeApi({
         listSongs: async () =>
           movedDone
-            ? [makeSong('s1', null), makeSong('s2', 't2')]
+            ? [makeSong('s2', 't2')]
             : [makeSong('s1', 't1'), makeSong('s2', 't2')],
         listTracks: async (id) =>
           id === 's1'
@@ -552,6 +552,36 @@ describe('LibraryStore', () => {
     expect(store.tracks).toEqual([track]);
   });
 
+  it('selects the next song when removing a song’s final version deletes the song', async () => {
+    let deleted = false;
+    const store = createLibraryStore(
+      createFakeApi({
+        listSongs: async () =>
+          deleted
+            ? [makeSong('s2', 't2')]
+            : [makeSong('s1', 't1'), makeSong('s2', 't2')],
+        listTracks: async (id) =>
+          id === 's1'
+            ? deleted
+              ? []
+              : [makeTrack('t1', 's1')]
+            : [makeTrack('t2', 's2')],
+        deleteTrack: async (_id, confirmEmptySong) => {
+          deleted = Boolean(confirmEmptySong);
+          return null;
+        },
+      }),
+    );
+
+    await store.refresh('s1');
+    const updatedSong = await store.deleteTrack('t1', true);
+
+    expect(updatedSong).toBeNull();
+    expect(store.loading).toBe(false);
+    expect(store.activeSongId).toBe('s2');
+    expect(store.activeTrack?.id).toBe('t2');
+  });
+
   it('promotes the remaining version when deleteTrack removes the active version', async () => {
     let tracks = [makeTrack('t1', 's1', 0), makeTrack('t2', 's1', 1)];
     let activeTrackId = 't1';
@@ -576,23 +606,25 @@ describe('LibraryStore', () => {
     expect(store.checkpoints.map((c) => c.id)).toEqual(['cp-t2']);
   });
 
-  it('clears active track and checkpoints when moveTrack empties the active song', async () => {
-    let emptied = false;
+  it('switches to the remaining song when moving a song’s final version deletes the emptied song', async () => {
+    let movedDone = false;
     const moved = makeTrack('t1', 's2', 1);
     const store = createLibraryStore(
       createFakeApi({
         listSongs: async () =>
-          emptied
-            ? [makeSong('s1', null), makeSong('s2', 't2')]
+          movedDone
+            ? [makeSong('s2', 't2')]
             : [makeSong('s1', 't1'), makeSong('s2', 't2')],
         listTracks: async (id) =>
           id === 's1'
-            ? emptied
+            ? movedDone
               ? []
               : [makeTrack('t1', 's1')]
-            : [makeTrack('t2', 's2')],
+            : movedDone
+              ? [makeTrack('t2', 's2', 0), moved]
+              : [makeTrack('t2', 's2', 0)],
         moveTrack: async () => {
-          emptied = true;
+          movedDone = true;
           return moved;
         },
       }),
@@ -606,10 +638,9 @@ describe('LibraryStore', () => {
     });
 
     expect(store.loading).toBe(false);
-    expect(store.activeSongId).toBe('s1');
-    expect(store.tracks).toEqual([]);
-    expect(store.activeTrack).toBeNull();
-    expect(store.checkpoints).toEqual([]);
+    expect(store.activeSongId).toBe('s2');
+    expect(store.songs.map((song) => song.id)).toEqual(['s2']);
+    expect(store.tracks.map((track) => track.id)).toEqual(['t2', 't1']);
   });
 
   it('selects the next remaining song after deleting the active song', async () => {

@@ -24,6 +24,7 @@
 - Never stuff unrelated edge cases or mid-test global stubs into a compound test to keep test counts low.
 - Compound `"and"` names are acceptable only when the second clause is a direct consequence of the first in the same flow, or when listing inputs of one table-driven invariant; otherwise split the test.
 - Never add tautological tests for constants, getters, thin IPC wrappers, CSS substring greps, mock mirrors, or third-party library internals.
+- Stub only external IPC or process boundaries (`src/lib/api.ts`) in frontend tests rather than building stateful fake backends whose domain rules can diverge from Rust and SQLite.
 - Treat a PR needing far more than ~10–12 distinct behavioral tests as a signal to split the PR by concern, not to collapse tests.
 - Name tests after the observable behavior rather than the internal mechanism—use `<outcome> when <trigger>` for a single outcome (e.g., `"keeps the previous song selected when switching fails"` over `"rolls back the selection queue"`), and lead with `when <trigger>, <outcome 1> and <outcome 2>` whenever a causal `"and"` joins two outcomes so the trigger unambiguously scopes both clauses.
 - Keep test titles self-contained in plain, user-level feature language so someone skimming only the test list knows what is protected without reading code.
@@ -36,6 +37,9 @@
 ## Design System & UI Quality
 
 - Style strictly from `DESIGN.md` and `src/styles/tokens.css`.
+- Port layout geometry, hierarchy, spacing, and visual styling directly from `design/exports/*/code.html` and `screen.png`, translating only raw palette/radius values to `src/styles/tokens.css` and explicit `design/DESIGN_DELTAS.md` overrides (never build rough approximations).
+- Verify completed UI screens against `design/exports/*/screen.png` using real `1280×800` browser screenshots before final review.
+- Use Pointer Events (`pointerdown` / `pointermove` / `elementsFromPoint` / `pointerup`) for internal UI dragging; never use HTML5 `draggable` inside Tauri, where macOS WKWebView OS file-drop handling intercepts HTML5 drag events.
 - Never use `backdrop-filter`, pure `#000000` button ink, or `focus:ring-0`.
 - Enforce `:focus-visible` outlines (`2px solid`), `11px` minimum font size, sentence-case UI labels, and `"tnum" 1, "zero" 1` on numeric readouts.
 - Never ship dead/unwired shortcut hints or unguarded `localStorage` calls.

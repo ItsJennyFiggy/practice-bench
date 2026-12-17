@@ -107,7 +107,7 @@ pub fn delete_track(
     state: State<'_, AppState>,
     track_id: String,
     confirm_empty_song: bool,
-) -> Result<Song, AppError> {
+) -> Result<Option<Song>, AppError> {
     state.with_library(|store| store.delete_track(&track_id, confirm_empty_song))
 }
 

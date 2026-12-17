@@ -226,17 +226,29 @@ fn move_track_guards_final_track_until_confirmed() {
         .move_track(&solo.id, &target.id, true)
         .expect("confirmed move");
     assert_eq!(moved.song_id, target.id);
+    assert!(matches!(
+        env.store.get_song(&source.id),
+        Err(LibraryError::NotFound { entity: "song", .. })
+    ));
+    let remaining_ids: Vec<String> = env
+        .store
+        .list_songs()
+        .expect("list songs")
+        .into_iter()
+        .map(|song| song.id)
+        .collect();
+    assert_eq!(remaining_ids, vec![target.id.clone()]);
     assert_eq!(
         env.store
-            .get_song(&source.id)
-            .expect("empty source")
-            .active_track_id,
-        None
+            .list_tracks(&target.id)
+            .expect("target tracks")
+            .len(),
+        2
     );
 }
 
 #[test]
-fn move_track_restores_empty_target_active_track() {
+fn move_track_restores_unset_target_active_track() {
     let mut env = TestEnv::new();
     let a = env.audio("src.wav", b"src");
     let b = env.audio("dst.wav", b"dst");
@@ -244,16 +256,18 @@ fn move_track_restores_empty_target_active_track() {
         .store
         .import_track_as_song(&a, Some("Source"), None, None)
         .expect("source");
-    let (target, dst_track) = env
+    let (target, _dst_track) = env
         .store
         .import_track_as_song(&b, Some("Target"), None, None)
         .expect("target");
 
-    let emptied = env
-        .store
-        .delete_track(&dst_track.id, true)
-        .expect("empty target");
-    assert_eq!(emptied.active_track_id, None);
+    env.store
+        .connection()
+        .execute(
+            "UPDATE songs SET active_track_id = NULL WHERE id = ?1",
+            [&target.id],
+        )
+        .expect("clear target active track");
 
     env.store
         .move_track(&src_track.id, &target.id, true)

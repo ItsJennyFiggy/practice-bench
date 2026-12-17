@@ -283,7 +283,7 @@ export function moveTrack(params: {
 export function deleteTrack(
   trackId: string,
   confirmEmptySong = false,
-): Promise<Song> {
+): Promise<Song | null> {
   return invoke('delete_track', { trackId, confirmEmptySong });
 }
 

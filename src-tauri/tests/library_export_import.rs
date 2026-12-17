@@ -345,11 +345,21 @@ fn import_rejects_malformed_json() {
 fn export_omits_songs_without_tracks() {
     let mut env = TestEnv::new();
     let audio = env.audio("solo.wav", b"solo");
-    let (_, track) = env
+    let (song, track) = env
         .store
         .import_track_as_song(&audio, Some("Emptied"), None, None)
         .expect("import");
-    env.store.delete_track(&track.id, true).expect("delete");
+    env.store
+        .connection()
+        .execute(
+            "UPDATE songs SET active_track_id = NULL WHERE id = ?1",
+            [&song.id],
+        )
+        .expect("clear active track");
+    env.store
+        .connection()
+        .execute("DELETE FROM tracks WHERE id = ?1", [&track.id])
+        .expect("remove track row directly");
     let export_path = env.dir.path().join("library.json");
 
     env.store
