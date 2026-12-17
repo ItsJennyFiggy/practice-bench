@@ -61,3 +61,15 @@ export function isImeConfirmKey(
 ): boolean {
   return event.isComposing || event.keyCode === 229;
 }
+
+/**
+ * Extracts a short uppercase codec label (e.g., `FLAC`, `MP3`) from an audio file path.
+ */
+export function formatCodecLabel(filePath: string): string {
+  const leaf = filePath.split(/[/\\]/).pop() ?? '';
+  const dot = leaf.lastIndexOf('.');
+  if (dot <= 0 || dot === leaf.length - 1) {
+    return 'AUDIO';
+  }
+  return leaf.slice(dot + 1).toUpperCase();
+}

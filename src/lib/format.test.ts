@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { formatTimecode, isImeConfirmKey, parseTimecodeMs } from './format';
+import {
+  formatCodecLabel,
+  formatTimecode,
+  isImeConfirmKey,
+  parseTimecodeMs,
+} from './format';
 
 describe('timecode formatting and IME input helpers', () => {
   it('formats positive playback and negative pre-roll durations as tenths-of-a-second timecodes', () => {
@@ -28,5 +33,16 @@ describe('timecode formatting and IME input helpers', () => {
     expect(isImeConfirmKey({ isComposing: true, keyCode: 13 })).toBe(true);
     expect(isImeConfirmKey({ isComposing: false, keyCode: 229 })).toBe(true);
     expect(isImeConfirmKey({ isComposing: false, keyCode: 13 })).toBe(false);
+  });
+
+  it('extracts uppercase codec tags from trailing file extensions and falls back to AUDIO otherwise', () => {
+    expect(formatCodecLabel('/Users/music/Alicia.flac')).toBe('FLAC');
+    expect(formatCodecLabel('C:\\Audio\\take1.mp3')).toBe('MP3');
+    expect(formatCodecLabel('archive.tar.gz')).toBe('GZ');
+    expect(formatCodecLabel('')).toBe('AUDIO');
+    expect(formatCodecLabel('untitled')).toBe('AUDIO');
+    expect(formatCodecLabel('.flac')).toBe('AUDIO');
+    expect(formatCodecLabel('track.')).toBe('AUDIO');
+    expect(formatCodecLabel('/dir.v1/track')).toBe('AUDIO');
   });
 });
