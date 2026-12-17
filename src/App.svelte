@@ -1,16 +1,111 @@
 <script lang="ts">
+  import { onMount, untrack } from 'svelte';
+  import * as api from './lib/api';
+  import type {
+    Checkpoint,
+    ClickSound,
+    MixerSettings,
+    SiblingRelinkCandidate,
+    Song,
+    Track,
+  } from './lib/api';
+  import CheckpointsPanel, {
+    type CheckpointPatch,
+  } from './lib/components/CheckpointsPanel.svelte';
+  import EmptyState from './lib/components/EmptyState.svelte';
+  import SongsRail from './lib/components/SongsRail.svelte';
+  import StageHeader from './lib/components/StageHeader.svelte';
+  import TransportDock from './lib/components/TransportDock.svelte';
+  import WaveformTimeline from './lib/components/WaveformTimeline.svelte';
+  import { planAudioDrop, type DropTarget } from './lib/drop-routing';
+  import { formatTimecode } from './lib/format';
+  import {
+    createPreviewFixture,
+    resolvePreviewMode,
+    type PreviewFixture,
+  } from './lib/preview-fixtures';
+  import { createAudioSettingsStore } from './lib/stores/audio-settings.svelte';
+  import { createLibraryStore } from './lib/stores/library.svelte';
+  import { createTransportStore } from './lib/stores/transport.svelte';
   import {
     applyTheme,
     persistTheme,
     readStoredTheme,
     type ThemeMode,
   } from './lib/theme';
+  import {
+    advanceInterpolatedPosition,
+    middleTruncatePath,
+  } from './lib/waveform-math';
+
+  type PendingConfirmation =
+    | {
+        kind: 'delete-last-track';
+        track: Track;
+        songTitle: string;
+      }
+    | {
+        kind: 'move-last-track';
+        track: Track;
+        sourceSongTitle: string;
+        targetSongId: string;
+        targetSongTitle: string;
+      }
+    | {
+        kind: 'relink-mismatch';
+        track: Track;
+        newFilePath: string;
+        expectedFingerprint: string;
+        actualFingerprint: string;
+      };
 
   const isMac =
-    typeof navigator !== 'undefined' && /mac/i.test(navigator.userAgent);
+    typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
+  const previewMode =
+    import.meta.env.DEV && typeof window !== 'undefined'
+      ? resolvePreviewMode(window.location.search)
+      : null;
+  const previewFixture: PreviewFixture | null = previewMode
+    ? createPreviewFixture(previewMode)
+    : null;
+
+  const library = createLibraryStore(api);
+  const transport = createTransportStore(api);
+  const audioSettings = createAudioSettingsStore(api);
 
   let sidebarOpen = $state(true);
   let theme = $state<ThemeMode>(readStoredTheme());
+  let tracksBySongId = $state<Record<string, Track[]>>(
+    previewFixture ? previewFixture.tracksBySongId : {},
+  );
+  let offlineTrackIds = $state<Set<string>>(
+    previewFixture ? new Set(previewFixture.offlineTrackIds) : new Set(),
+  );
+  let selectedCheckpointId = $state<string | null>(
+    previewFixture ? previewFixture.activeCheckpointId : null,
+  );
+  let hoverTimeMs = $state<number | null>(null);
+  let displayPositionMs = $state<number>(previewFixture?.positionMs ?? 0);
+  let isExternalDragOverStage = $state(false);
+  let externalDropSongId = $state<string | null>(null);
+  let siblingRelinks = $state<{
+    folder: string;
+    matches: SiblingRelinkCandidate[];
+  } | null>(null);
+  let actionErrorMessage = $state<string | null>(null);
+  let confirmation = $state<PendingConfirmation | null>(null);
+  let confirmDialogEl = $state<HTMLDialogElement | null>(null);
+  let dialogReturnTarget: HTMLElement | null = null;
+  let previewState = $state<PreviewFixture | null>(previewFixture);
+  let tracksSyncSeq = 0;
+  let offlineSyncSeq = 0;
+  let trackSelectSeq = 0;
+  let audioLoadSeq = 0;
+  let transportActionSeq = 0;
+  let lastLoadedAudioKey: string | null = null;
+  let rafId: number | null = null;
+  let lastFrameAt = 0;
+  let lastPollAt = 0;
 
   $effect(() => {
     applyTheme(document.documentElement, theme);
@@ -20,248 +115,1735 @@
     theme = theme === 'dark' ? 'light' : 'dark';
     persistTheme(theme);
   }
+
+  let songs = $derived<Song[]>(
+    previewState ? [...previewState.songs] : [...library.songs],
+  );
+  let activeSong = $derived<Song | null>(
+    previewState
+      ? (previewState.songs.find((s) => s.id === previewState?.activeSongId) ??
+          null)
+      : library.activeSong,
+  );
+  let activeTracks = $derived<Track[]>(
+    previewState && activeSong
+      ? [...(previewState.tracksBySongId[activeSong.id] ?? [])]
+      : [...library.tracks],
+  );
+  let activeTrack = $derived<Track | null>(
+    previewState && activeSong
+      ? ((previewState.tracksBySongId[activeSong.id] ?? []).find(
+          (t) => t.id === previewState?.activeTrackId,
+        ) ?? null)
+      : library.activeTrack,
+  );
+  let checkpoints = $derived<Checkpoint[]>(
+    previewState ? [...previewState.checkpoints] : [...library.checkpoints],
+  );
+  let waveform = $derived(
+    previewState ? previewState.waveform : transport.waveform,
+  );
+  let isPlaying = $derived(
+    previewState ? previewState.isPlaying : transport.isPlaying,
+  );
+  let durationMs = $derived(
+    previewState
+      ? previewState.durationMs
+      : transport.durationMs > 0
+        ? transport.durationMs
+        : (transport.waveform?.duration_ms ?? 0),
+  );
+  let isActiveTrackOffline = $derived(
+    activeTrack !== null && offlineTrackIds.has(activeTrack.id),
+  );
+  let onlineSiblingTrack = $derived<Track | null>(
+    activeTrack
+      ? (activeTracks.find(
+          (candidate) =>
+            candidate.id !== activeTrack.id &&
+            !offlineTrackIds.has(candidate.id),
+        ) ?? null)
+      : null,
+  );
+  let mixer = $derived<MixerSettings>(
+    previewState ? previewState.mixer : audioSettings.mixer,
+  );
+  let clickSound = $derived<ClickSound>(
+    previewState ? previewState.clickSound : audioSettings.clickSound,
+  );
+  let outputDevices = $derived(
+    previewState
+      ? [...previewState.outputDevices]
+      : [...audioSettings.outputDevices],
+  );
+  let preferredDevice = $derived(
+    previewState ? previewState.preferredDevice : audioSettings.preferredDevice,
+  );
+  let activeOutput = $derived(
+    previewState ? previewState.activeOutput : audioSettings.activeOutput,
+  );
+  let activeErrorMessage = $derived(
+    previewState
+      ? null
+      : (actionErrorMessage ??
+          library.error?.message ??
+          transport.error?.message ??
+          audioSettings.error?.message ??
+          null),
+  );
+
+  function clearAllErrors(): void {
+    actionErrorMessage = null;
+    library.clearError();
+    transport.clearError();
+    audioSettings.clearError();
+  }
+
+  function recordUnexpectedError(error: unknown): void {
+    if (!library.error && !transport.error && !audioSettings.error) {
+      actionErrorMessage = api.toAppError(error).message;
+    }
+  }
+
+  async function syncAllSongTracks(): Promise<void> {
+    if (previewState) {
+      return;
+    }
+    const seq = ++tracksSyncSeq;
+    const currentSongs = library.songs;
+    const existing = tracksBySongId;
+    const nextMap: Record<string, Track[]> = {};
+    if (library.activeSongId) {
+      nextMap[library.activeSongId] = [...library.tracks];
+    }
+    await Promise.all(
+      currentSongs.map(async (song) => {
+        if (song.id === library.activeSongId) {
+          return;
+        }
+        try {
+          const tracks = await api.listTracks(song.id);
+          nextMap[song.id] = tracks;
+        } catch {
+          if (existing[song.id]) {
+            nextMap[song.id] = existing[song.id];
+          }
+        }
+      }),
+    );
+    if (seq === tracksSyncSeq) {
+      tracksBySongId = nextMap;
+    }
+  }
+
+  async function refreshOfflineStatus(): Promise<void> {
+    if (previewState) {
+      return;
+    }
+    const seq = ++offlineSyncSeq;
+    try {
+      const missingTracks = await api.listOfflineTracks();
+      if (seq === offlineSyncSeq) {
+        offlineTrackIds = new Set(missingTracks.map((track) => track.id));
+      }
+    } catch {
+      // Ignore outside Tauri runtime.
+    }
+  }
+
+  async function syncActiveTrackAudio(track: Track | null): Promise<void> {
+    if (previewState) {
+      return;
+    }
+    const seq = ++audioLoadSeq;
+    if (!track) {
+      await transport.unloadTrack().catch(() => {});
+      if (seq === audioLoadSeq) {
+        displayPositionMs = 0;
+        selectedCheckpointId = null;
+      }
+      return;
+    }
+
+    if (offlineTrackIds.has(track.id)) {
+      await transport.unloadTrack().catch(() => {});
+      if (seq === audioLoadSeq) {
+        displayPositionMs = 0;
+      }
+      return;
+    }
+
+    try {
+      const loaded = await transport.loadTrack(track.id);
+      if (seq === audioLoadSeq) {
+        displayPositionMs = loaded.snapshot.position_ms;
+        actionErrorMessage = null;
+        if (offlineTrackIds.has(track.id)) {
+          const next = new Set(offlineTrackIds);
+          next.delete(track.id);
+          offlineTrackIds = next;
+        }
+      }
+    } catch (error) {
+      if (seq === audioLoadSeq) {
+        const appErr = api.toAppError(error);
+        if (appErr.code === 'io' || appErr.code === 'not_found') {
+          transport.clearError();
+          const next = new Set(offlineTrackIds);
+          next.add(track.id);
+          offlineTrackIds = next;
+          await transport.unloadTrack().catch(() => {});
+        } else {
+          await transport.unloadTrack().catch(() => {});
+          actionErrorMessage = appErr.message;
+        }
+      }
+    }
+  }
+
+  async function refreshWorkspace(
+    preferredSongId?: string | null,
+  ): Promise<void> {
+    await refreshOfflineStatus();
+    await library.refresh(preferredSongId);
+    await syncAllSongTracks();
+  }
+
+  $effect(() => {
+    if (previewState) {
+      return;
+    }
+    const songId = library.activeSongId;
+    const currentTracks = library.tracks;
+    if (songId) {
+      const existing = untrack(() => tracksBySongId);
+      tracksBySongId = {
+        ...existing,
+        [songId]: [...currentTracks],
+      };
+    }
+  });
+
+  $effect(() => {
+    if (previewState) {
+      return;
+    }
+    const matchingTrack = activeTrack;
+    const offline = isActiveTrackOffline;
+    const nextKey = matchingTrack
+      ? `${matchingTrack.id}:${matchingTrack.file_path}:${offline}`
+      : null;
+    if (nextKey === lastLoadedAudioKey) {
+      return;
+    }
+    lastLoadedAudioKey = nextKey;
+    untrack(() => {
+      void syncActiveTrackAudio(matchingTrack);
+    });
+  });
+
+  $effect(() => {
+    if (previewState) {
+      return;
+    }
+    const currentSelected = untrack(() => selectedCheckpointId);
+    if (
+      checkpoints.length > 0 &&
+      !checkpoints.some((cp) => cp.id === currentSelected)
+    ) {
+      selectedCheckpointId = checkpoints[0].id;
+    } else if (checkpoints.length === 0 && currentSelected !== null) {
+      selectedCheckpointId = null;
+    }
+  });
+
+  $effect(() => {
+    if (previewState || !activeTrack || isActiveTrackOffline) {
+      return;
+    }
+    const snapshotPosition = transport.positionMs;
+    if (!isPlaying) {
+      displayPositionMs = snapshotPosition;
+    }
+  });
+
+  $effect(() => {
+    if (previewState || !isPlaying || isActiveTrackOffline) {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      return;
+    }
+    lastFrameAt = performance.now();
+    lastPollAt = lastFrameAt;
+    let cancelled = false;
+
+    const step = (now: number) => {
+      if (cancelled) {
+        return;
+      }
+      const deltaMs = now - lastFrameAt;
+      lastFrameAt = now;
+      displayPositionMs = advanceInterpolatedPosition(
+        displayPositionMs,
+        deltaMs,
+        isPlaying,
+        durationMs,
+      );
+      if (now - lastPollAt >= 200) {
+        lastPollAt = now;
+        const pollSeq = transportActionSeq;
+        void transport
+          .syncSnapshot()
+          .then((snapshot) => {
+            if (!cancelled && snapshot && pollSeq === transportActionSeq) {
+              displayPositionMs = snapshot.position_ms;
+            }
+          })
+          .catch(() => {});
+      }
+      rafId = requestAnimationFrame(step);
+    };
+    rafId = requestAnimationFrame(step);
+    return () => {
+      cancelled = true;
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    };
+  });
+
+  $effect(() => {
+    if (!confirmation || !confirmDialogEl) {
+      return;
+    }
+    if (!confirmDialogEl.open) {
+      if (typeof confirmDialogEl.showModal === 'function') {
+        confirmDialogEl.showModal();
+      } else {
+        confirmDialogEl.setAttribute('open', '');
+      }
+    }
+  });
+
+  onMount(() => {
+    if (previewState) {
+      return;
+    }
+    let disposed = false;
+    let unlistenDrop: api.UnlistenFn | null = null;
+
+    void Promise.allSettled([
+      refreshWorkspace(),
+      audioSettings.refreshOutputDevices(),
+    ]);
+
+    void (async () => {
+      try {
+        const { getCurrentWebview } = await import('@tauri-apps/api/webview');
+        const unlisten = await getCurrentWebview().onDragDropEvent((event) => {
+          const payload = event.payload;
+          if (payload.type === 'over') {
+            const elements = document.elementsFromPoint(
+              payload.position.x,
+              payload.position.y,
+            );
+            const songTarget = elements
+              .map((el) => el.closest<HTMLElement>('[data-drop-song-id]'))
+              .find((el) => el !== null);
+            externalDropSongId = songTarget?.dataset.dropSongId ?? null;
+            isExternalDragOverStage = externalDropSongId === null;
+          } else if (payload.type === 'leave') {
+            externalDropSongId = null;
+            isExternalDragOverStage = false;
+          } else if (payload.type === 'drop') {
+            const elements = document.elementsFromPoint(
+              payload.position.x,
+              payload.position.y,
+            );
+            const songEl = elements
+              .map((el) => el.closest<HTMLElement>('[data-drop-song-id]'))
+              .find((el) => el !== null);
+            const target: DropTarget = songEl?.dataset.dropSongId
+              ? { kind: 'song', songId: songEl.dataset.dropSongId }
+              : activeSong
+                ? { kind: 'song', songId: activeSong.id }
+                : { kind: 'library' };
+            externalDropSongId = null;
+            isExternalDragOverStage = false;
+            void handleFileDrop(payload.paths, target).catch(() => {});
+          }
+        });
+        if (disposed) {
+          unlisten();
+        } else {
+          unlistenDrop = unlisten;
+        }
+      } catch {
+        // Ignore in plain browser / unit test environments.
+      }
+    })();
+
+    const handleGlobalKeydown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || confirmation) {
+        return;
+      }
+      const el = event.target instanceof Element ? event.target : null;
+      const tag = el?.tagName.toLowerCase();
+      if (
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        (el instanceof HTMLElement && el.isContentEditable) ||
+        el?.closest(
+          'button, a[href], [role="button"], [role="menuitem"], [role="tab"], [role="switch"], [role="slider"]',
+        )
+      ) {
+        return;
+      }
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        event.key.toLowerCase() === 'o'
+      ) {
+        event.preventDefault();
+        void handleImportAudioDialog().catch(() => {});
+        return;
+      }
+      if (
+        !activeTrack ||
+        isActiveTrackOffline ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      if (event.code === 'Space') {
+        event.preventDefault();
+        void handleTogglePlayPause().catch(() => {});
+      } else if (checkpoints.length > 0 && event.key.toLowerCase() === 'r') {
+        event.preventDefault();
+        void handleTransportNav('restart').catch(() => {});
+      } else if (checkpoints.length > 0 && event.key === '[') {
+        event.preventDefault();
+        void handleTransportNav('prev').catch(() => {});
+      } else if (checkpoints.length > 0 && event.key === ']') {
+        event.preventDefault();
+        void handleTransportNav('next').catch(() => {});
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalKeydown);
+    return () => {
+      disposed = true;
+      unlistenDrop?.();
+      window.removeEventListener('keydown', handleGlobalKeydown);
+    };
+  });
+
+  async function handleFileDrop(
+    paths: string[],
+    target: DropTarget,
+  ): Promise<void> {
+    const plan = planAudioDrop(paths, target);
+    if (plan.kind === 'none') {
+      return;
+    }
+    clearAllErrors();
+    try {
+      if (plan.kind === 'import-songs') {
+        for (const path of plan.paths) {
+          await library.importSong({ path });
+        }
+      } else if (plan.kind === 'add-versions') {
+        for (const path of plan.paths) {
+          await library.addVersion({ songId: plan.songId, path });
+        }
+      }
+    } catch (error) {
+      recordUnexpectedError(error);
+    } finally {
+      await syncAllSongTracks();
+      await refreshOfflineStatus();
+    }
+  }
+
+  async function handleImportAudioDialog(songId?: string): Promise<void> {
+    if (previewState) {
+      return;
+    }
+    try {
+      const paths = await api.pickAudioFiles({
+        multiple: true,
+        title: songId ? 'Add audio versions' : 'Import audio files',
+      });
+      if (paths.length === 0) {
+        return;
+      }
+      const target: DropTarget = songId
+        ? { kind: 'song', songId }
+        : { kind: 'library' };
+      await handleFileDrop(paths, target);
+    } catch (error) {
+      recordUnexpectedError(error);
+    }
+  }
+
+  function findTrackById(trackId: string): Track | null {
+    for (const songTracks of Object.values(tracksBySongId)) {
+      const found = songTracks.find((t) => t.id === trackId);
+      if (found) {
+        return found;
+      }
+    }
+    return null;
+  }
+
+  async function handleSelectTrack(trackId: string): Promise<void> {
+    if (previewState) {
+      previewState = { ...previewState, activeTrackId: trackId };
+      return;
+    }
+    const seq = ++trackSelectSeq;
+    const track = findTrackById(trackId);
+    if (!track) {
+      return;
+    }
+    clearAllErrors();
+    try {
+      if (track.song_id === library.activeSongId) {
+        await library.selectTrack(track.id);
+      } else {
+        await api.setActiveTrack(track.song_id, track.id);
+        if (seq !== trackSelectSeq) {
+          return;
+        }
+        await library.refresh(track.song_id);
+      }
+      if (seq === trackSelectSeq) {
+        await syncAllSongTracks();
+      }
+    } catch (error) {
+      if (seq === trackSelectSeq) {
+        recordUnexpectedError(error);
+      }
+    }
+  }
+
+  async function handleSelectSong(songId: string): Promise<void> {
+    if (previewState) {
+      const song = previewState.songs.find((s) => s.id === songId);
+      const tracks = previewState.tracksBySongId[songId] ?? [];
+      previewState = {
+        ...previewState,
+        activeSongId: songId,
+        activeTrackId: song?.active_track_id ?? tracks[0]?.id ?? null,
+      };
+      return;
+    }
+    const seq = ++trackSelectSeq;
+    clearAllErrors();
+    try {
+      await library.selectSong(songId);
+      if (seq === trackSelectSeq) {
+        await syncAllSongTracks();
+      }
+    } catch (error) {
+      if (seq === trackSelectSeq) {
+        recordUnexpectedError(error);
+      }
+    }
+  }
+
+  function openConfirmation(next: PendingConfirmation): void {
+    dialogReturnTarget =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    confirmation = next;
+  }
+
+  async function handleMoveTrack(
+    trackId: string,
+    targetSongId: string,
+  ): Promise<void> {
+    if (previewState) {
+      return;
+    }
+    clearAllErrors();
+    const track = findTrackById(trackId);
+    const sourceSong = songs.find((s) => s.id === track?.song_id) ?? null;
+    const targetSong = songs.find((s) => s.id === targetSongId) ?? null;
+    try {
+      await library.moveTrack({
+        trackId,
+        targetSongId,
+        confirmEmptySource: false,
+      });
+      await syncAllSongTracks();
+    } catch (error) {
+      const appErr = api.toAppError(error);
+      if (appErr.code === 'last_track_guard' && track) {
+        library.clearError();
+        openConfirmation({
+          kind: 'move-last-track',
+          track,
+          sourceSongTitle: sourceSong?.title ?? 'this song',
+          targetSongId,
+          targetSongTitle: targetSong?.title ?? 'the target song',
+        });
+      } else {
+        recordUnexpectedError(error);
+      }
+    }
+  }
+
+  async function handleDeleteTrack(trackId: string): Promise<void> {
+    if (previewState) {
+      return;
+    }
+    clearAllErrors();
+    const track = findTrackById(trackId);
+    const song = songs.find((s) => s.id === track?.song_id) ?? null;
+    try {
+      await library.deleteTrack(trackId, false);
+      await syncAllSongTracks();
+    } catch (error) {
+      const appErr = api.toAppError(error);
+      if (appErr.code === 'last_track_guard' && track) {
+        library.clearError();
+        openConfirmation({
+          kind: 'delete-last-track',
+          track,
+          songTitle: song?.title ?? 'this song',
+        });
+      } else {
+        recordUnexpectedError(error);
+      }
+    }
+  }
+
+  async function handleDeleteSong(songId: string): Promise<void> {
+    if (previewState) {
+      return;
+    }
+    clearAllErrors();
+    try {
+      await library.deleteSong(songId);
+      await syncAllSongTracks();
+    } catch (error) {
+      recordUnexpectedError(error);
+    }
+  }
+
+  async function handleChangeTrackBpm(
+    trackId: string,
+    bpm: number | null,
+  ): Promise<void> {
+    if (previewState) {
+      return;
+    }
+    clearAllErrors();
+    try {
+      await library.setTrackDefaultBpm(trackId, bpm);
+      await syncAllSongTracks();
+    } catch (error) {
+      recordUnexpectedError(error);
+    }
+  }
+
+  async function handleSelectCheckpoint(cp: Checkpoint): Promise<void> {
+    selectedCheckpointId = cp.id;
+    if (previewState) {
+      previewState = {
+        ...previewState,
+        activeCheckpointId: cp.id,
+        positionMs: cp.timestamp_ms,
+      };
+      return;
+    }
+    const seq = ++transportActionSeq;
+    try {
+      const snap = await transport.jumpToCheckpoint(cp.id);
+      if (snap && seq === transportActionSeq) {
+        displayPositionMs = snap.position_ms;
+      }
+    } catch (error) {
+      recordUnexpectedError(error);
+    }
+  }
+
+  async function handleTransportNav(
+    kind: 'prev' | 'restart' | 'next',
+  ): Promise<void> {
+    if (!activeTrack || isActiveTrackOffline || checkpoints.length === 0) {
+      return;
+    }
+    if (previewState) {
+      const sorted = [...previewState.checkpoints].sort(
+        (a, b) => a.timestamp_ms - b.timestamp_ms,
+      );
+      const currentIdx = Math.max(
+        0,
+        sorted.findIndex((cp) => cp.id === selectedCheckpointId),
+      );
+      const targetIdx =
+        kind === 'prev'
+          ? Math.max(0, currentIdx - 1)
+          : kind === 'next'
+            ? Math.min(sorted.length - 1, currentIdx + 1)
+            : currentIdx;
+      const target = sorted[targetIdx];
+      if (target) {
+        selectedCheckpointId = target.id;
+        previewState = {
+          ...previewState,
+          activeCheckpointId: target.id,
+          positionMs: target.timestamp_ms,
+        };
+      }
+      return;
+    }
+    const seq = ++transportActionSeq;
+    try {
+      const snap =
+        kind === 'prev'
+          ? await transport.previousCheckpoint()
+          : kind === 'next'
+            ? await transport.nextCheckpoint()
+            : await transport.restartCheckpoint();
+      if (snap && seq === transportActionSeq) {
+        displayPositionMs = snap.position_ms;
+      }
+    } catch (error) {
+      recordUnexpectedError(error);
+    }
+  }
+
+  async function handleAddCheckpoint(): Promise<void> {
+    if (!activeTrack || previewState) {
+      return;
+    }
+    clearAllErrors();
+    try {
+      const count = checkpoints.length + 1;
+      const created = await library.addCheckpoint({
+        trackId: activeTrack.id,
+        name: `Checkpoint ${count}`,
+        timestampMs: Math.max(0, Math.round(displayPositionMs)),
+        bpmOverride: null,
+        countInBeats: 4,
+        cueDuringPlayback: false,
+      });
+      selectedCheckpointId = created.id;
+      await transport.syncMarkers(activeTrack.id);
+    } catch (error) {
+      recordUnexpectedError(error);
+    }
+  }
+
+  async function handleUpdateCheckpoint(
+    checkpointId: string,
+    patch: CheckpointPatch,
+  ): Promise<void> {
+    if (previewState) {
+      return;
+    }
+    clearAllErrors();
+    try {
+      const updated = await library.updateCheckpoint({
+        checkpointId,
+        name: patch.name,
+        timestampMs: patch.timestampMs,
+        bpmOverride: patch.bpmOverride,
+        countInBeats: patch.countInBeats,
+        cueDuringPlayback: patch.cueDuringPlayback,
+      });
+      await transport.syncMarkers(updated.track_id);
+    } catch (error) {
+      recordUnexpectedError(error);
+    }
+  }
+
+  async function handleDeleteCheckpoint(checkpointId: string): Promise<void> {
+    if (previewState) {
+      return;
+    }
+    clearAllErrors();
+    const trackId = activeTrack?.id ?? null;
+    try {
+      await library.deleteCheckpoint(checkpointId);
+      if (trackId) {
+        await transport.syncMarkers(trackId);
+      }
+    } catch (error) {
+      recordUnexpectedError(error);
+    }
+  }
+
+  async function handleTogglePlayPause(): Promise<void> {
+    if (!activeTrack || isActiveTrackOffline) {
+      return;
+    }
+    if (previewState) {
+      previewState = { ...previewState, isPlaying: !previewState.isPlaying };
+      return;
+    }
+    const seq = ++transportActionSeq;
+    try {
+      const snap = await transport.togglePlayPause();
+      if (snap && seq === transportActionSeq) {
+        displayPositionMs = snap.position_ms;
+      }
+    } catch (error) {
+      recordUnexpectedError(error);
+    }
+  }
+
+  async function handleSeek(targetMs: number): Promise<void> {
+    if (previewState) {
+      previewState = { ...previewState, positionMs: targetMs };
+      displayPositionMs = targetMs;
+      return;
+    }
+    const seq = ++transportActionSeq;
+    try {
+      const snap = await transport.seekMs(targetMs);
+      if (snap && seq === transportActionSeq) {
+        displayPositionMs = snap.position_ms;
+      }
+    } catch (error) {
+      recordUnexpectedError(error);
+    }
+  }
+
+  async function handleRetryOffline(): Promise<void> {
+    if (previewState || !activeTrack) {
+      return;
+    }
+    clearAllErrors();
+    await refreshOfflineStatus();
+  }
+
+  async function handleRelocateActiveTrack(): Promise<void> {
+    if (previewState || !activeTrack) {
+      return;
+    }
+    clearAllErrors();
+    let pickedPath = '';
+    try {
+      const paths = await api.pickAudioFiles({
+        multiple: false,
+        title: `Relocate "${activeTrack.label}"`,
+      });
+      const chosen = paths[0];
+      if (!chosen) {
+        return;
+      }
+      pickedPath = chosen;
+      await finishRelink(activeTrack, chosen, false);
+    } catch (error) {
+      const appErr = api.toAppError(error);
+      if (appErr.code === 'fingerprint_mismatch' && pickedPath) {
+        library.clearError();
+        const expected = activeTrack.fingerprint;
+        openConfirmation({
+          kind: 'relink-mismatch',
+          track: activeTrack,
+          newFilePath: pickedPath,
+          expectedFingerprint: expected.slice(0, 12),
+          actualFingerprint: appErr.message,
+        });
+      } else {
+        recordUnexpectedError(error);
+      }
+    }
+  }
+
+  async function finishRelink(
+    track: Track,
+    newPath: string,
+    allowFingerprintMismatch: boolean,
+  ): Promise<void> {
+    await library.relinkTrack({
+      trackId: track.id,
+      newPath,
+      allowFingerprintMismatch,
+    });
+    await Promise.all([syncAllSongTracks(), refreshOfflineStatus()]);
+    const sep = Math.max(newPath.lastIndexOf('/'), newPath.lastIndexOf('\\'));
+    if (sep > 0) {
+      const folder = newPath.slice(0, sep);
+      try {
+        const matches = await api.discoverSiblingRelinks(folder, track.id);
+        if (matches.length > 0) {
+          siblingRelinks = { folder, matches };
+        }
+      } catch {
+        // Optional sibling scan errors must not hide a completed relink.
+      }
+    }
+  }
+
+  async function handleConfirmDialogSubmit(): Promise<void> {
+    const pending = confirmation;
+    closeConfirmationDialog();
+    if (!pending) {
+      return;
+    }
+    clearAllErrors();
+    try {
+      if (pending.kind === 'delete-last-track') {
+        await library.deleteTrack(pending.track.id, true);
+        await syncAllSongTracks();
+      } else if (pending.kind === 'move-last-track') {
+        await library.moveTrack({
+          trackId: pending.track.id,
+          targetSongId: pending.targetSongId,
+          confirmEmptySource: true,
+        });
+        await syncAllSongTracks();
+      } else if (pending.kind === 'relink-mismatch') {
+        await finishRelink(pending.track, pending.newFilePath, true);
+      }
+    } catch (error) {
+      recordUnexpectedError(error);
+    }
+  }
+
+  function closeConfirmationDialog(): void {
+    confirmation = null;
+    if (confirmDialogEl) {
+      confirmDialogEl.returnValue = '';
+      if (confirmDialogEl.open) {
+        if (typeof confirmDialogEl.close === 'function') {
+          confirmDialogEl.close();
+        } else {
+          confirmDialogEl.removeAttribute('open');
+        }
+      }
+    }
+    if (dialogReturnTarget?.isConnected) {
+      dialogReturnTarget.focus();
+    } else {
+      const fallback = document.querySelector<HTMLElement>(
+        '#songs-rail button, .center-stage button',
+      );
+      fallback?.focus();
+    }
+    dialogReturnTarget = null;
+  }
 </script>
 
-<div class="studio-shell">
-  <header class="transport-dock" data-tauri-drag-region>
-    <div class="dock-left" data-tauri-drag-region>
-      <div
-        class="rail-chrome"
-        class:rail-open={sidebarOpen}
-        class:is-mac={isMac}
-        data-tauri-drag-region
-      >
-        <button
-          type="button"
-          class="btn-ghost"
-          aria-label="Toggle songs rail"
-          aria-expanded={sidebarOpen}
-          aria-controls={sidebarOpen ? 'songs-rail' : undefined}
-          onclick={() => (sidebarOpen = !sidebarOpen)}
-        >
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            aria-hidden="true"
-          >
-            <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
-            <line x1="6" y1="2.5" x2="6" y2="13.5" />
-          </svg>
-        </button>
-      </div>
-      <span class="tabular-nums timecode-hero">
-        <span class="sr-only">Playback position: </span>00:00.0
-      </span>
-    </div>
+<div class="app-shell">
+  <TransportDock
+    hasTrack={activeTrack !== null && !isActiveTrackOffline}
+    {isPlaying}
+    positionMs={previewState ? previewState.positionMs : displayPositionMs}
+    hasCheckpoints={checkpoints.length > 0}
+    {sidebarOpen}
+    {theme}
+    {mixer}
+    {clickSound}
+    {outputDevices}
+    {preferredDevice}
+    {activeOutput}
+    initialVolumeOpen={previewState?.initialVolumeOpen ?? false}
+    onToggleSidebar={() => {
+      sidebarOpen = !sidebarOpen;
+    }}
+    onTogglePlayPause={() => void handleTogglePlayPause().catch(() => {})}
+    onPreviousCheckpoint={() => void handleTransportNav('prev').catch(() => {})}
+    onRestartCheckpoint={() =>
+      void handleTransportNav('restart').catch(() => {})}
+    onNextCheckpoint={() => void handleTransportNav('next').catch(() => {})}
+    onUpdateMixer={async (patch) => {
+      if (previewState) {
+        previewState = {
+          ...previewState,
+          mixer: { ...previewState.mixer, ...patch },
+        };
+        return;
+      }
+      await audioSettings.updateMixer(patch);
+    }}
+    onSelectClickSound={async (sound) => {
+      if (previewState) {
+        previewState = { ...previewState, clickSound: sound };
+        return;
+      }
+      await audioSettings.setClickSound(sound);
+    }}
+    onSelectOutputDevice={async (deviceName) => {
+      if (previewState) {
+        previewState = { ...previewState, preferredDevice: deviceName };
+        return;
+      }
+      await audioSettings.selectOutputDevice(deviceName);
+    }}
+    onRefreshOutputDevices={async () => {
+      if (!previewState) {
+        await audioSettings.refreshOutputDevices();
+      }
+    }}
+    onToggleTheme={toggleTheme}
+  />
 
-    <div class="dock-right">
-      <button
-        type="button"
-        class="btn-secondary"
-        aria-label={theme === 'dark'
-          ? 'Switch to light paper theme'
-          : 'Switch to dark studio theme'}
-        onclick={toggleTheme}
-      >
-        {theme === 'dark' ? 'Light paper' : 'Dark studio'}
-      </button>
-    </div>
-  </header>
-
-  <div class="workspace-body">
+  <div
+    class="workspace-grid"
+    class:is-rail-collapsed={!sidebarOpen}
+    class:is-empty={songs.length === 0}
+  >
     {#if sidebarOpen}
-      <aside id="songs-rail" class="left-rail" aria-labelledby="songs-heading">
-        <h2 id="songs-heading" class="rail-header">SONGS</h2>
-        <p class="rail-empty">No songs yet</p>
-      </aside>
+      <div id="songs-rail" class="rail-pane">
+        <SongsRail
+          {songs}
+          {tracksBySongId}
+          activeSongId={activeSong?.id ?? null}
+          activeTrackId={activeTrack?.id ?? null}
+          {offlineTrackIds}
+          {externalDropSongId}
+          onSelectSong={(id) => void handleSelectSong(id).catch(() => {})}
+          onSelectTrack={(id) => void handleSelectTrack(id).catch(() => {})}
+          onRenameSong={async (id, title) => {
+            if (previewState) {
+              previewState = {
+                ...previewState,
+                songs: previewState.songs.map((song) =>
+                  song.id === id ? { ...song, title } : song,
+                ),
+              };
+              return;
+            }
+            clearAllErrors();
+            try {
+              await library.renameSong(id, title);
+              await syncAllSongTracks();
+            } catch (error) {
+              recordUnexpectedError(error);
+            }
+          }}
+          onRenameTrack={async (id, label) => {
+            if (previewState) {
+              const nextMap = { ...previewState.tracksBySongId };
+              for (const [songId, list] of Object.entries(nextMap)) {
+                nextMap[songId] = list.map((track) =>
+                  track.id === id ? { ...track, label } : track,
+                );
+              }
+              previewState = { ...previewState, tracksBySongId: nextMap };
+              return;
+            }
+            clearAllErrors();
+            try {
+              await library.renameTrack(id, label);
+              await syncAllSongTracks();
+            } catch (error) {
+              recordUnexpectedError(error);
+            }
+          }}
+          onAddVersion={(id) =>
+            void handleImportAudioDialog(id).catch(() => {})}
+          onMoveTrack={handleMoveTrack}
+          onDeleteTrack={handleDeleteTrack}
+          onDeleteSong={handleDeleteSong}
+          onRevealInFinder={(path) => {
+            void path;
+          }}
+          onImportAudio={() => void handleImportAudioDialog().catch(() => {})}
+        />
+      </div>
     {/if}
 
     <main class="center-stage">
-      <div class="empty-well">
-        <h1 class="empty-title">Drop audio files to start</h1>
-        <p class="empty-subtitle">FLAC, MP3, or WAV</p>
-      </div>
+      {#if activeErrorMessage}
+        <div role="status" class="error-strip">
+          <span>{activeErrorMessage}</span>
+          <button
+            type="button"
+            class="relink-dismiss-btn"
+            onclick={clearAllErrors}
+          >
+            Dismiss
+          </button>
+        </div>
+      {/if}
+
+      {#if songs.length === 0 || !activeSong}
+        <EmptyState
+          isDragOver={isExternalDragOverStage}
+          onImportAudio={() => void handleImportAudioDialog().catch(() => {})}
+        />
+      {:else}
+        <StageHeader
+          song={activeSong}
+          tracks={activeTracks}
+          {activeTrack}
+          {offlineTrackIds}
+          onSelectTrack={(id) => void handleSelectTrack(id).catch(() => {})}
+          onRenameTrack={async (id, label) => {
+            if (previewState) {
+              const nextMap = { ...previewState.tracksBySongId };
+              for (const [songId, list] of Object.entries(nextMap)) {
+                nextMap[songId] = list.map((track) =>
+                  track.id === id ? { ...track, label } : track,
+                );
+              }
+              previewState = { ...previewState, tracksBySongId: nextMap };
+              return;
+            }
+            clearAllErrors();
+            try {
+              await library.renameTrack(id, label);
+              await syncAllSongTracks();
+            } catch (error) {
+              recordUnexpectedError(error);
+            }
+          }}
+          onAddVersion={(id) =>
+            void handleImportAudioDialog(id).catch(() => {})}
+          onDeleteTrack={handleDeleteTrack}
+          onRevealInFinder={(path) => {
+            void path;
+          }}
+          onChangeTrackBpm={handleChangeTrackBpm}
+        />
+
+        {#if isActiveTrackOffline && activeTrack}
+          <div role="alert" class="offline-banner">
+            <div class="offline-banner-info">
+              <svg
+                class="offline-banner-icon"
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M8 2L14.5 13.5H1.5L8 2Z"
+                  stroke="currentColor"
+                  stroke-width="1.45"
+                  stroke-linejoin="round"
+                />
+                <path
+                  d="M8 6.2V9.5"
+                  stroke="currentColor"
+                  stroke-width="1.45"
+                  stroke-linecap="round"
+                />
+                <circle cx="8" cy="11.6" r="0.8" fill="currentColor" />
+              </svg>
+              <p class="offline-banner-text" title={activeTrack.file_path}>
+                <span class="offline-banner-label">Audio file offline:</span>
+                <span class="offline-banner-path tabular-nums">
+                  {middleTruncatePath(activeTrack.file_path, 52)}
+                </span>
+              </p>
+            </div>
+
+            <div class="offline-banner-actions">
+              {#if onlineSiblingTrack}
+                <button
+                  type="button"
+                  class="offline-switch-link"
+                  title="Switch to {onlineSiblingTrack.label}"
+                  onclick={() => void handleSelectTrack(onlineSiblingTrack.id)}
+                >
+                  Switch to {onlineSiblingTrack.label}
+                </button>
+              {/if}
+              <button
+                type="button"
+                class="offline-retry-btn"
+                onclick={() => void handleRetryOffline()}
+              >
+                Retry
+              </button>
+              <button
+                type="button"
+                class="offline-relocate-btn"
+                onclick={() => void handleRelocateActiveTrack()}
+              >
+                Relocate file…
+              </button>
+            </div>
+          </div>
+        {/if}
+
+        {#if siblingRelinks}
+          <div role="status" class="relink-toast">
+            <span>
+              Found {siblingRelinks.matches.length} other missing
+              {siblingRelinks.matches.length === 1 ? 'file' : 'files'} in this folder.
+            </span>
+            <div class="relink-toast-actions">
+              <button
+                type="button"
+                class="relink-all-btn"
+                onclick={async () => {
+                  const batch = siblingRelinks;
+                  if (!batch) {
+                    return;
+                  }
+                  clearAllErrors();
+                  const remaining: SiblingRelinkCandidate[] = [];
+                  try {
+                    for (const match of batch.matches) {
+                      try {
+                        await library.relinkTrack({
+                          trackId: match.track_id,
+                          newPath: match.matched_path,
+                          allowFingerprintMismatch: false,
+                        });
+                      } catch (error) {
+                        remaining.push(match);
+                        recordUnexpectedError(error);
+                      }
+                    }
+                    siblingRelinks =
+                      remaining.length > 0
+                        ? { folder: batch.folder, matches: remaining }
+                        : null;
+                  } finally {
+                    await Promise.all([
+                      syncAllSongTracks(),
+                      refreshOfflineStatus(),
+                    ]);
+                  }
+                }}
+              >
+                Relink all
+              </button>
+              <button
+                type="button"
+                class="relink-dismiss-btn"
+                onclick={() => {
+                  siblingRelinks = null;
+                }}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        {/if}
+
+        <WaveformTimeline
+          trackId={activeTrack?.id ?? null}
+          {waveform}
+          positionMs={previewState
+            ? previewState.positionMs
+            : displayPositionMs}
+          {durationMs}
+          {checkpoints}
+          activeCheckpointId={selectedCheckpointId}
+          trackDefaultBpm={activeTrack?.default_bpm ?? null}
+          {isPlaying}
+          isOffline={isActiveTrackOffline}
+          {theme}
+          onSeek={(ms) => void handleSeek(ms)}
+          onSelectCheckpoint={(cp) => void handleSelectCheckpoint(cp)}
+          onHoverTimeChange={(ms) => {
+            hoverTimeMs = ms;
+          }}
+        />
+      {/if}
     </main>
+
+    {#if songs.length > 0}
+      <div class="inspector-pane">
+        <CheckpointsPanel
+          {checkpoints}
+          activeCheckpointId={selectedCheckpointId}
+          hasActiveTrack={activeTrack !== null}
+          {durationMs}
+          trackDefaultBpm={activeTrack?.default_bpm ?? null}
+          onSelectCheckpoint={(cp) => void handleSelectCheckpoint(cp)}
+          onAddCheckpoint={handleAddCheckpoint}
+          onUpdateCheckpoint={handleUpdateCheckpoint}
+          onDeleteCheckpoint={handleDeleteCheckpoint}
+        />
+      </div>
+    {/if}
   </div>
 
-  <footer class="action-bar">
-    <span>Ready</span>
+  <footer class="bottom-bar">
+    <div class="bottom-left">
+      {#if isActiveTrackOffline}
+        <span class="offline-status">
+          <span class="offline-status-dot" aria-hidden="true"></span>
+          <span>File unreachable — checkpoints preserved</span>
+        </span>
+      {:else}
+        <span id="bottom-cursor-readout" class="cursor-readout tabular-nums">
+          {#if activeTrack}
+            Cursor {formatTimecode(
+              hoverTimeMs ??
+                (previewState ? previewState.positionMs : displayPositionMs),
+            )}
+          {:else}
+            Ready
+          {/if}
+        </span>
+      {/if}
+    </div>
+
+    <div class="bottom-right">
+      <div class="keycap-hints">
+        <span class="keycap-hint tabular-nums">
+          <kbd class="keycap">{isMac ? '⌘O' : 'Ctrl+O'}</kbd>
+          <span>Import</span>
+        </span>
+        {#if activeTrack && !isActiveTrackOffline}
+          <span class="keycap-hint tabular-nums">
+            <kbd class="keycap">Space</kbd>
+            <span>Play</span>
+          </span>
+          <span class="keycap-hint tabular-nums">
+            <kbd class="keycap">R</kbd>
+            <span>Restart</span>
+          </span>
+          <span class="keycap-hint tabular-nums">
+            <kbd class="keycap">[ / ]</kbd>
+            <span>Checkpoints</span>
+          </span>
+        {/if}
+      </div>
+
+      <div class="bottom-output">
+        <span
+          class="bottom-output-dot"
+          class:is-connected={activeOutput !== null}
+          aria-hidden="true"
+        ></span>
+        <span class="bottom-output-name tabular-nums">
+          {activeOutput?.device_name ?? preferredDevice ?? 'System default'}
+        </span>
+      </div>
+    </div>
   </footer>
+
+  <dialog
+    bind:this={confirmDialogEl}
+    class="confirm-dialog"
+    aria-labelledby="confirm-dialog-title"
+    onclose={() => {
+      confirmation = null;
+    }}
+    oncancel={(event) => {
+      event.preventDefault();
+      closeConfirmationDialog();
+    }}
+  >
+    {#if confirmation}
+      <h1 id="confirm-dialog-title" class="dialog-title">
+        {#if confirmation.kind === 'delete-last-track'}
+          Remove "{confirmation.track.label}" and delete "{confirmation.songTitle}"?
+        {:else if confirmation.kind === 'move-last-track'}
+          Move "{confirmation.track.label}" to "{confirmation.targetSongTitle}"?
+        {:else}
+          Relink with a different audio file?
+        {/if}
+      </h1>
+      <p class="dialog-body">
+        {#if confirmation.kind === 'delete-last-track'}
+          This is the only version in "{confirmation.songTitle}". Removing it
+          will delete the empty song from your library without touching the
+          audio file on disk.
+        {:else if confirmation.kind === 'move-last-track'}
+          This is the only version in "{confirmation.sourceSongTitle}". Moving
+          it will delete the empty song "{confirmation.sourceSongTitle}".
+        {:else}
+          The selected file's audio fingerprint ({confirmation.expectedFingerprint}…)
+          differs ({confirmation.actualFingerprint}). Relinking keeps existing
+          checkpoints aligned to timestamps.
+        {/if}
+      </p>
+      <div class="dialog-actions">
+        <!-- svelte-ignore a11y_autofocus -->
+        <button
+          type="button"
+          class="dialog-cancel-btn"
+          autofocus
+          onclick={closeConfirmationDialog}
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="dialog-confirm-btn"
+          onclick={() => void handleConfirmDialogSubmit()}
+        >
+          {#if confirmation.kind === 'delete-last-track'}
+            Remove and delete song
+          {:else if confirmation.kind === 'move-last-track'}
+            Move and delete empty song
+          {:else}
+            Relink anyway
+          {/if}
+        </button>
+      </div>
+    {/if}
+  </dialog>
 </div>
 
 <style>
-  .studio-shell {
-    display: flex;
-    flex-direction: column;
+  .app-shell {
     height: 100%;
     width: 100%;
+    display: flex;
+    flex-direction: column;
     overflow: hidden;
+    background: var(--color-surface-canvas);
+    color: var(--color-ink-primary);
   }
 
-  .transport-dock {
-    height: 52px;
-    flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding-right: var(--space-md);
-    background-color: var(--color-surface-elevated);
-    border-bottom: 1px solid var(--color-border-subtle);
-    box-shadow: var(--shadow-elevated);
-    user-select: none;
-    -webkit-user-select: none;
-  }
-
-  .dock-left,
-  .dock-right {
-    display: flex;
-    align-items: center;
-    gap: var(--space-md);
-  }
-
-  .rail-chrome {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    height: 100%;
-    padding: 0 var(--space-md);
-  }
-
-  .rail-chrome.is-mac {
-    padding-left: 80px;
-  }
-
-  .rail-chrome.rail-open {
-    width: 248px;
-    flex-shrink: 0;
-    border-right: 1px solid var(--color-border-subtle);
-  }
-
-  .timecode-hero {
-    font-size: var(--text-timecode-hero-size);
-    font-weight: 600;
-    line-height: var(--text-timecode-hero-line);
-    letter-spacing: var(--text-timecode-hero-tracking);
-    color: var(--color-ink-subtle);
-  }
-
-  .workspace-body {
+  .workspace-grid {
     flex: 1;
     min-height: 0;
-    display: flex;
+    display: grid;
+    grid-template-columns: 248px minmax(0, 1fr) 280px;
+    grid-template-rows: minmax(0, 1fr);
   }
 
-  .left-rail {
-    width: 248px;
-    flex-shrink: 0;
-    padding: var(--space-md);
-    background-color: var(--color-surface-panel);
-    border-right: 1px solid var(--color-border-subtle);
+  .workspace-grid.is-empty {
+    grid-template-columns: 248px minmax(0, 1fr);
   }
 
-  .rail-header {
-    margin: 0;
-    font-size: var(--text-label-sm-size);
-    font-weight: 600;
-    line-height: var(--text-label-sm-line);
-    letter-spacing: var(--text-label-sm-tracking);
-    color: var(--color-ink-subtle);
+  .workspace-grid.is-rail-collapsed {
+    grid-template-columns: minmax(0, 1fr) 280px;
   }
 
-  .rail-empty {
-    margin: var(--space-md) 0 0;
-    color: var(--color-ink-muted);
+  .workspace-grid.is-rail-collapsed.is-empty {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rail-pane,
+  .inspector-pane {
+    min-height: 0;
+    height: 100%;
   }
 
   .center-stage {
-    flex: 1;
-    min-width: 520px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: var(--space-xl);
-  }
-
-  .empty-well {
+    min-width: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
-    align-items: center;
-    gap: var(--space-xs);
-    padding: var(--space-xxl);
-    border: 1px dashed var(--color-border-control);
-    border-radius: var(--radius-lg);
-    background-color: var(--color-surface-panel);
+    background: var(--color-surface-canvas);
   }
 
-  .empty-title {
+  .offline-banner {
+    height: 40px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 var(--space-md);
+    gap: var(--space-sm);
+    background: color-mix(
+      in srgb,
+      var(--color-accent-error) 14%,
+      var(--color-surface-canvas)
+    );
+    border-bottom: 1px solid
+      color-mix(in srgb, var(--color-accent-error) 45%, transparent);
+  }
+
+  .offline-banner-info {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    min-width: 0;
+  }
+
+  .offline-banner-icon {
+    color: var(--color-accent-error);
+    flex: none;
+  }
+
+  .offline-banner-text {
     margin: 0;
-    font-size: var(--text-headline-lg-size);
+    font-size: var(--text-body-sm-size);
+    color: var(--color-ink-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .offline-banner-label {
     font-weight: 600;
-    line-height: var(--text-headline-lg-line);
-    letter-spacing: var(--text-headline-lg-tracking);
     color: var(--color-ink-primary);
   }
 
-  .empty-subtitle {
-    margin: 0;
-    font-size: var(--text-body-sm-size);
-    line-height: var(--text-body-sm-line);
-    letter-spacing: var(--text-body-sm-tracking);
-    color: var(--color-ink-muted);
+  .offline-banner-path {
+    margin-left: var(--space-xs);
+    font-size: var(--text-keycap-size);
+    color: var(--color-ink-primary);
   }
 
-  .action-bar {
-    height: 28px;
-    flex-shrink: 0;
+  .offline-banner-actions {
     display: flex;
     align-items: center;
-    padding: 0 var(--space-md);
-    font-size: var(--text-body-sm-size);
-    line-height: var(--text-body-sm-line);
-    color: var(--color-ink-muted);
-    background-color: var(--color-surface-panel);
-    border-top: 1px solid var(--color-border-subtle);
+    gap: var(--space-sm);
+    flex: none;
   }
 
-  .btn-ghost,
-  .btn-secondary {
+  .offline-switch-link {
+    border: 0;
+    background: transparent;
+    padding: 0;
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--text-label-sm-size);
+    color: var(--color-ink-muted);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+
+  .offline-switch-link:hover {
+    color: var(--color-ink-primary);
+  }
+
+  .offline-retry-btn {
+    height: 26px;
+    padding: 0 var(--space-sm);
+    border-radius: var(--radius-md);
+    border: 1px solid var(--color-border-control);
+    background: var(--color-surface-panel);
+    color: var(--color-ink-primary);
+    font-size: var(--text-label-sm-size);
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--color-border-control);
     cursor: pointer;
-    transition: background-color var(--motion-state-change);
   }
 
-  .btn-ghost {
-    height: 28px;
-    min-width: 28px;
-    padding: 0 var(--space-xs);
-    background-color: var(--color-surface-panel);
-    color: var(--color-ink-muted);
-    font-size: var(--text-label-md-size);
-    font-weight: 500;
-    line-height: var(--text-label-md-line);
-    letter-spacing: var(--text-label-md-tracking);
+  .offline-retry-btn:hover {
+    background: var(--color-surface-hover);
   }
 
-  .btn-secondary {
-    height: 32px;
+  .offline-relocate-btn {
+    height: 26px;
     padding: 0 var(--space-sm);
-    background-color: var(--color-surface-elevated);
-    color: var(--color-ink-primary);
-    font-size: var(--text-label-lg-size);
-    font-weight: 500;
-    line-height: var(--text-label-lg-line);
+    border: 0;
+    border-radius: var(--radius-md);
+    background: var(--color-accent-error);
+    color: var(--color-accent-on-error);
+    font-size: var(--text-label-sm-size);
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
   }
 
-  .btn-ghost:hover,
-  .btn-secondary:hover {
-    background-color: var(--color-surface-hover);
+  .relink-toast,
+  .error-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px var(--space-md);
+    font-size: var(--text-body-sm-size);
+    border-bottom: 1px solid var(--color-border-subtle);
+    background: var(--color-surface-elevated);
+  }
+
+  .error-strip {
+    color: var(--color-accent-error);
+  }
+
+  .relink-toast-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+  }
+
+  .relink-all-btn,
+  .relink-dismiss-btn {
+    height: 24px;
+    padding: 0 var(--space-sm);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border-control);
+    background: var(--color-surface-panel);
+    color: var(--color-ink-primary);
+    font-size: var(--text-label-sm-size);
+    cursor: pointer;
+  }
+
+  .bottom-bar {
+    height: 28px;
+    flex: none;
+    background: var(--color-surface-panel);
+    border-top: 1px solid var(--color-border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-md);
+    padding: 0 var(--space-md);
+  }
+
+  .bottom-left {
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .cursor-readout {
+    display: block;
+    font-size: var(--text-keycap-size);
+    color: var(--color-ink-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .offline-status {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-xs);
+    max-width: 100%;
+    font-size: var(--text-keycap-size);
+    color: var(--color-ink-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .offline-status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: var(--radius-full);
+    background: var(--color-accent-error);
+  }
+
+  .bottom-right {
+    display: flex;
+    align-items: center;
+    gap: var(--space-lg);
+  }
+
+  .keycap-hints {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+  }
+
+  .keycap-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: var(--text-keycap-size);
+    color: var(--color-ink-subtle);
+  }
+
+  .keycap {
+    padding: 1px 4px;
+    border-radius: var(--radius-sm);
+    background: var(--color-surface-elevated);
+    border: 1px solid var(--color-border-subtle);
+    color: var(--color-ink-primary);
+    font-family: var(--font-mono);
+    font-size: var(--text-keycap-size);
+  }
+
+  .bottom-output {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    max-width: 240px;
+    min-width: 0;
+    padding-left: var(--space-sm);
+    border-left: 1px solid var(--color-border-subtle);
+  }
+
+  .bottom-output-dot {
+    width: 7px;
+    height: 7px;
+    flex: none;
+    border-radius: var(--radius-full);
+    background: var(--color-ink-subtle);
+  }
+
+  .bottom-output-dot.is-connected {
+    background: var(--color-accent-step-ramp);
+  }
+
+  .bottom-output-name {
+    font-size: var(--text-keycap-size);
+    color: var(--color-ink-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .confirm-dialog[open] {
+    max-width: 420px;
+    max-height: calc(100dvh - 32px);
+    width: calc(100% - 32px);
+    overflow-y: auto;
+    padding: var(--space-lg);
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--color-border-strong);
+    background: var(--color-surface-elevated);
+    color: var(--color-ink-primary);
+    box-shadow: var(--shadow-popover);
+    overscroll-behavior: contain;
+  }
+
+  .confirm-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.55);
+  }
+
+  :global(:root[data-theme='light']) .confirm-dialog::backdrop {
+    background: rgba(22, 24, 28, 0.35);
+  }
+
+  .dialog-title {
+    margin: 0 0 var(--space-sm);
+    font-size: var(--text-headline-md-size);
+    font-weight: 600;
+    color: var(--color-ink-primary);
+    overflow-wrap: anywhere;
+  }
+
+  .dialog-body {
+    margin: 0 0 var(--space-lg);
+    font-size: var(--text-body-sm-size);
+    line-height: var(--text-body-md-line);
+    color: var(--color-ink-muted);
+    overflow-wrap: anywhere;
+  }
+
+  .dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-sm);
+  }
+
+  .dialog-cancel-btn,
+  .dialog-confirm-btn {
+    height: 30px;
+    padding: 0 var(--space-md);
+    border-radius: var(--radius-md);
+    font-size: var(--text-label-md-size);
+    cursor: pointer;
+  }
+
+  .dialog-cancel-btn {
+    border: 1px solid var(--color-border-control);
+    background: var(--color-surface-panel);
+    color: var(--color-ink-primary);
+  }
+
+  .dialog-confirm-btn {
+    border: 0;
+    background: var(--color-accent-error);
+    color: var(--color-accent-on-error);
+    font-weight: 600;
   }
 </style>
