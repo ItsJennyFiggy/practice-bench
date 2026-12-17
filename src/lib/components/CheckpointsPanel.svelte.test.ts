@@ -1,0 +1,567 @@
+import { flushSync, mount, tick, unmount, type ComponentProps } from 'svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Checkpoint } from '../api';
+import CheckpointsPanel from './CheckpointsPanel.svelte';
+
+function makeCheckpoint(
+  id: string,
+  name: string,
+  timestampMs: number,
+  overrides: Partial<Checkpoint> = {},
+): Checkpoint {
+  return {
+    id,
+    track_id: 't1',
+    name,
+    timestamp_ms: timestampMs,
+    bpm_override: null,
+    count_in_beats: 0,
+    cue_during_playback: false,
+    sort_order: 0,
+    ...overrides,
+  };
+}
+
+describe('CheckpointsPanel', () => {
+  let target: HTMLElement;
+  let mounted: ReturnType<typeof mount> | null = null;
+
+  const baseCheckpoints: Checkpoint[] = [
+    makeCheckpoint('cp1', 'Intro', 0, { sort_order: 0 }),
+    makeCheckpoint('cp2', 'Theme A', 34_200, {
+      bpm_override: 112,
+      count_in_beats: 4,
+      cue_during_playback: true,
+      sort_order: 1,
+    }),
+    makeCheckpoint('cp3', 'Bridge', 108_500, { sort_order: 2 }),
+  ];
+
+  function mountPanel(
+    props: Partial<ComponentProps<typeof CheckpointsPanel>> = {},
+  ) {
+    const callbacks = {
+      onSelectCheckpoint: vi.fn(),
+      onAddCheckpoint: vi.fn(),
+      onUpdateCheckpoint: vi.fn(),
+      onDeleteCheckpoint: vi.fn(),
+    };
+    mounted = mount(CheckpointsPanel, {
+      target,
+      props: {
+        checkpoints: baseCheckpoints,
+        activeCheckpointId: 'cp2',
+        hasActiveTrack: true,
+        durationMs: 200_000,
+        trackDefaultBpm: 112,
+        ...callbacks,
+        ...props,
+      },
+    });
+    flushSync();
+    return callbacks;
+  }
+
+  beforeEach(() => {
+    target = document.createElement('div');
+    document.body.appendChild(target);
+  });
+
+  afterEach(() => {
+    if (mounted) {
+      unmount(mounted);
+      mounted = null;
+    }
+    target.remove();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('highlights only the active checkpoint row with an open inline editor', () => {
+    mountPanel();
+
+    const activeItems = target.querySelectorAll('.checkpoint-item.is-active');
+    expect(activeItems).toHaveLength(1);
+    expect(activeItems[0]?.textContent).toContain('Theme A');
+    expect(target.querySelectorAll('.checkpoint-editor')).toHaveLength(1);
+    expect(
+      (
+        target.querySelector(
+          'input[aria-label="Checkpoint name"]',
+        ) as HTMLInputElement
+      ).value,
+    ).toBe('Theme A');
+  });
+
+  it('disables adding checkpoints when no active track is loaded', () => {
+    mountPanel({
+      checkpoints: [],
+      activeCheckpointId: null,
+      hasActiveTrack: false,
+    });
+
+    const addBtn = target.querySelector<HTMLButtonElement>(
+      '#add-checkpoint-btn',
+    );
+    expect(addBtn?.disabled).toBe(true);
+  });
+
+  it('displays empty checkpoint guidance when the loaded track has no checkpoints', () => {
+    mountPanel({
+      checkpoints: [],
+      activeCheckpointId: null,
+      hasActiveTrack: true,
+    });
+
+    expect(target.textContent).toContain('No checkpoints yet');
+  });
+
+  it('requests checkpoint creation when clicking the Add button', () => {
+    const { onAddCheckpoint } = mountPanel();
+
+    target.querySelector<HTMLButtonElement>('#add-checkpoint-btn')?.click();
+    expect(onAddCheckpoint).toHaveBeenCalledTimes(1);
+  });
+
+  it('when clicking another checkpoint, selects it and moves the open editor to that checkpoint', () => {
+    const callbacks = {
+      onSelectCheckpoint: vi.fn(),
+      onAddCheckpoint: vi.fn(),
+      onUpdateCheckpoint: vi.fn(),
+      onDeleteCheckpoint: vi.fn(),
+    };
+    mounted = mount(CheckpointsPanel, {
+      target,
+      props: {
+        checkpoints: baseCheckpoints,
+        activeCheckpointId: 'cp2',
+        hasActiveTrack: true,
+        durationMs: 200_000,
+        trackDefaultBpm: 112,
+        ...callbacks,
+      },
+    });
+    flushSync();
+
+    const rows = target.querySelectorAll<HTMLButtonElement>(
+      '.checkpoint-row-btn',
+    );
+    rows[0]?.click();
+    flushSync();
+
+    expect(callbacks.onSelectCheckpoint).toHaveBeenCalledWith(
+      baseCheckpoints[0],
+    );
+    expect(target.querySelectorAll('.checkpoint-editor')).toHaveLength(1);
+    expect(
+      (
+        target.querySelector(
+          'input[aria-label="Checkpoint name"]',
+        ) as HTMLInputElement
+      ).value,
+    ).toBe('Intro');
+  });
+
+  it('toggles the open editor collapsed without re-selecting when clicking the active checkpoint row', () => {
+    const { onSelectCheckpoint } = mountPanel();
+    const rows = target.querySelectorAll<HTMLButtonElement>(
+      '.checkpoint-row-btn',
+    );
+
+    rows[1]?.click();
+    flushSync();
+    expect(target.querySelectorAll('.checkpoint-editor')).toHaveLength(0);
+    expect(onSelectCheckpoint).not.toHaveBeenCalled();
+
+    rows[1]?.click();
+    flushSync();
+    expect(target.querySelectorAll('.checkpoint-editor')).toHaveLength(1);
+    expect(onSelectCheckpoint).not.toHaveBeenCalled();
+  });
+
+  it('opens the active checkpoint editor once checkpoints finish loading asynchronously', () => {
+    const reactiveProps = $state({
+      checkpoints: [] as Checkpoint[],
+      activeCheckpointId: 'cp2' as string | null,
+      hasActiveTrack: true,
+      durationMs: 200_000,
+      trackDefaultBpm: 112,
+      onSelectCheckpoint: vi.fn(),
+      onAddCheckpoint: vi.fn(),
+      onUpdateCheckpoint: vi.fn(),
+      onDeleteCheckpoint: vi.fn(),
+    });
+    mounted = mount(CheckpointsPanel, { target, props: reactiveProps });
+    flushSync();
+    expect(target.querySelectorAll('.checkpoint-editor')).toHaveLength(0);
+
+    reactiveProps.checkpoints = baseCheckpoints;
+    flushSync();
+
+    expect(target.querySelectorAll('.checkpoint-editor')).toHaveLength(1);
+    expect(
+      (
+        target.querySelector(
+          'input[aria-label="Checkpoint name"]',
+        ) as HTMLInputElement
+      ).value,
+    ).toBe('Theme A');
+  });
+
+  it('saves a focused checkpoint name once when confirmed with Enter without duplicating on blur', () => {
+    const { onUpdateCheckpoint } = mountPanel();
+
+    const input = target.querySelector<HTMLInputElement>(
+      'input[aria-label="Checkpoint name"]',
+    ) as HTMLInputElement;
+    input.focus();
+    input.value = 'Theme A (Chorus)';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    );
+    flushSync();
+
+    expect(onUpdateCheckpoint).toHaveBeenCalledTimes(1);
+    expect(onUpdateCheckpoint).toHaveBeenCalledWith('cp2', {
+      name: 'Theme A (Chorus)',
+      timestampMs: 34_200,
+      bpmOverride: 112,
+      countInBeats: 4,
+      cueDuringPlayback: true,
+    });
+  });
+
+  it('saves an edited checkpoint name when focus leaves the input', () => {
+    const { onUpdateCheckpoint } = mountPanel();
+
+    const input = target.querySelector<HTMLInputElement>(
+      'input[aria-label="Checkpoint name"]',
+    ) as HTMLInputElement;
+    input.focus();
+    input.value = 'Chorus Lead';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.blur();
+    flushSync();
+
+    expect(onUpdateCheckpoint).toHaveBeenCalledWith('cp2', {
+      name: 'Chorus Lead',
+      timestampMs: 34_200,
+      bpmOverride: 112,
+      countInBeats: 4,
+      cueDuringPlayback: true,
+    });
+  });
+
+  it('keeps editing the checkpoint name when Enter is pressed during IME composition', () => {
+    const { onUpdateCheckpoint } = mountPanel();
+
+    const input = target.querySelector<HTMLInputElement>(
+      'input[aria-label="Checkpoint name"]',
+    ) as HTMLInputElement;
+    input.value = 'Composing';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        isComposing: true,
+        bubbles: true,
+      }),
+    );
+    flushSync();
+
+    expect(onUpdateCheckpoint).not.toHaveBeenCalled();
+    expect(input.value).toBe('Composing');
+  });
+
+  it('discards the edited checkpoint name without saving when Escape is pressed and keeps later blur edits working', () => {
+    const { onUpdateCheckpoint } = mountPanel();
+
+    const input = target.querySelector<HTMLInputElement>(
+      'input[aria-label="Checkpoint name"]',
+    ) as HTMLInputElement;
+    input.focus();
+    input.value = 'Unwanted';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+    flushSync();
+
+    expect(onUpdateCheckpoint).not.toHaveBeenCalled();
+    expect(input.value).toBe('Theme A');
+
+    input.focus();
+    input.value = 'Theme B';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.blur();
+    flushSync();
+
+    expect(onUpdateCheckpoint).toHaveBeenCalledTimes(1);
+    expect(onUpdateCheckpoint).toHaveBeenCalledWith('cp2', {
+      name: 'Theme B',
+      timestampMs: 34_200,
+      bpmOverride: 112,
+      countInBeats: 4,
+      cueDuringPlayback: true,
+    });
+  });
+
+  it('keeps the previous checkpoint name when the edit is confirmed empty', () => {
+    const { onUpdateCheckpoint } = mountPanel();
+
+    const input = target.querySelector<HTMLInputElement>(
+      'input[aria-label="Checkpoint name"]',
+    ) as HTMLInputElement;
+    input.focus();
+    input.value = '   ';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    );
+    flushSync();
+
+    expect(onUpdateCheckpoint).not.toHaveBeenCalled();
+    expect(input.value).toBe('Theme A');
+  });
+
+  it('preserves a second checkpoint edit even if the first save is still in flight', async () => {
+    let resolveFirst!: () => void;
+    const firstSave = new Promise<void>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const onUpdateCheckpoint = vi
+      .fn()
+      .mockReturnValueOnce(firstSave)
+      .mockResolvedValueOnce(undefined);
+    mountPanel({ onUpdateCheckpoint });
+
+    const input = target.querySelector<HTMLInputElement>(
+      'input[aria-label="Checkpoint name"]',
+    ) as HTMLInputElement;
+    input.focus();
+    input.value = 'Theme A (Edited)';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    );
+    flushSync();
+
+    expect(onUpdateCheckpoint).toHaveBeenCalledTimes(1);
+
+    // Toggle cue while the first name-save promise is still unresolved
+    const cueBtn = target.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Cue during playback"]',
+    ) as HTMLButtonElement;
+    cueBtn.click();
+    flushSync();
+
+    expect(onUpdateCheckpoint).toHaveBeenCalledTimes(2);
+    expect(onUpdateCheckpoint).toHaveBeenLastCalledWith('cp2', {
+      name: 'Theme A (Edited)',
+      timestampMs: 34_200,
+      bpmOverride: 112,
+      countInBeats: 4,
+      cueDuringPlayback: false,
+    });
+
+    resolveFirst();
+    await firstSave;
+  });
+
+  it('updates checkpoint timestamp when a valid timecode is committed', async () => {
+    const { onUpdateCheckpoint } = mountPanel();
+
+    const tsBtn = target.querySelector<HTMLButtonElement>(
+      'button[role="spinbutton"][aria-label="Timestamp"]',
+    ) as HTMLButtonElement;
+    tsBtn.click();
+    await tick();
+
+    const tsInput = target.querySelector<HTMLInputElement>(
+      'input[aria-label="Timestamp"]',
+    ) as HTMLInputElement;
+    tsInput.value = '01:02.5';
+    tsInput.dispatchEvent(new Event('input', { bubbles: true }));
+    tsInput.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    );
+    await tick();
+
+    expect(onUpdateCheckpoint).toHaveBeenCalledWith('cp2', {
+      name: 'Theme A',
+      timestampMs: 62_500,
+      bpmOverride: 112,
+      countInBeats: 4,
+      cueDuringPlayback: true,
+    });
+  });
+
+  it('keeps non-standard checkpoint count-in beat options sorted numerically', () => {
+    const customCheckpoints = [
+      makeCheckpoint('cp-custom', 'Odd Meter', 5_000, { count_in_beats: 3 }),
+    ];
+    mountPanel({
+      checkpoints: customCheckpoints,
+      activeCheckpointId: 'cp-custom',
+    });
+
+    const select = target.querySelector<HTMLSelectElement>(
+      'select[aria-label="Count-in"]',
+    ) as HTMLSelectElement;
+    const optionValues = Array.from(select.options).map((option) =>
+      Number(option.value),
+    );
+    expect(optionValues).toEqual([0, 1, 2, 3, 4, 8]);
+  });
+
+  it('updates checkpoint count-in beats when another count-in option is selected', () => {
+    const customCheckpoints = [
+      makeCheckpoint('cp-custom', 'Odd Meter', 5_000, { count_in_beats: 3 }),
+    ];
+    const { onUpdateCheckpoint } = mountPanel({
+      checkpoints: customCheckpoints,
+      activeCheckpointId: 'cp-custom',
+    });
+
+    const select = target.querySelector<HTMLSelectElement>(
+      'select[aria-label="Count-in"]',
+    ) as HTMLSelectElement;
+    select.value = '8';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    flushSync();
+
+    expect(onUpdateCheckpoint).toHaveBeenCalledWith('cp-custom', {
+      name: 'Odd Meter',
+      timestampMs: 5_000,
+      bpmOverride: null,
+      countInBeats: 8,
+      cueDuringPlayback: false,
+    });
+  });
+
+  it('clears the checkpoint BPM override when committed empty', async () => {
+    const { onUpdateCheckpoint } = mountPanel();
+
+    const bpmBtn = target.querySelector<HTMLButtonElement>(
+      'button[role="spinbutton"][aria-label="Checkpoint BPM"]',
+    ) as HTMLButtonElement;
+    bpmBtn.click();
+    await tick();
+
+    const bpmInput = target.querySelector<HTMLInputElement>(
+      'input[aria-label="Checkpoint BPM"]',
+    ) as HTMLInputElement;
+    bpmInput.value = '';
+    bpmInput.dispatchEvent(new Event('input', { bubbles: true }));
+    bpmInput.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    );
+    await tick();
+
+    expect(onUpdateCheckpoint).toHaveBeenCalledWith('cp2', {
+      name: 'Theme A',
+      timestampMs: 34_200,
+      bpmOverride: null,
+      countInBeats: 4,
+      cueDuringPlayback: true,
+    });
+  });
+
+  it('continues averaging checkpoint BPM across repeated taps even after checkpoint properties update', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    const reactiveProps = $state({
+      checkpoints: baseCheckpoints,
+      activeCheckpointId: 'cp2' as string | null,
+      hasActiveTrack: true,
+      durationMs: 200_000,
+      trackDefaultBpm: 112,
+      onSelectCheckpoint: vi.fn(),
+      onAddCheckpoint: vi.fn(),
+      onUpdateCheckpoint: vi.fn((_id, patch) => {
+        reactiveProps.checkpoints = reactiveProps.checkpoints.map((cp) =>
+          cp.id === 'cp2' ? { ...cp, bpm_override: patch.bpmOverride } : cp,
+        );
+      }),
+      onDeleteCheckpoint: vi.fn(),
+    });
+    mounted = mount(CheckpointsPanel, { target, props: reactiveProps });
+    flushSync();
+
+    const tapBtn = target.querySelector<HTMLButtonElement>(
+      '.editor-tap-btn',
+    ) as HTMLButtonElement;
+    tapBtn.click();
+    vi.advanceTimersByTime(500);
+    tapBtn.click();
+    flushSync();
+    expect(reactiveProps.onUpdateCheckpoint).toHaveBeenLastCalledWith('cp2', {
+      name: 'Theme A',
+      timestampMs: 34_200,
+      bpmOverride: 120,
+      countInBeats: 4,
+      cueDuringPlayback: true,
+    });
+
+    vi.advanceTimersByTime(1_000);
+    tapBtn.click();
+    expect(reactiveProps.onUpdateCheckpoint).toHaveBeenLastCalledWith('cp2', {
+      name: 'Theme A',
+      timestampMs: 34_200,
+      bpmOverride: 80,
+      countInBeats: 4,
+      cueDuringPlayback: true,
+    });
+  });
+
+  it('does not compute a BPM from taps split across different checkpoints', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    const reactiveProps = $state({
+      checkpoints: baseCheckpoints,
+      activeCheckpointId: 'cp2' as string | null,
+      hasActiveTrack: true,
+      durationMs: 200_000,
+      trackDefaultBpm: 112,
+      onSelectCheckpoint: vi.fn(),
+      onAddCheckpoint: vi.fn(),
+      onUpdateCheckpoint: vi.fn(),
+      onDeleteCheckpoint: vi.fn(),
+    });
+    mounted = mount(CheckpointsPanel, { target, props: reactiveProps });
+    flushSync();
+
+    target.querySelector<HTMLButtonElement>('.editor-tap-btn')?.click();
+    reactiveProps.activeCheckpointId = 'cp1';
+    flushSync();
+    vi.advanceTimersByTime(500);
+    target.querySelector<HTMLButtonElement>('.editor-tap-btn')?.click();
+
+    expect(reactiveProps.onUpdateCheckpoint).not.toHaveBeenCalled();
+  });
+
+  it('toggles cue during playback when clicking the Cue during playback switch', () => {
+    const { onUpdateCheckpoint } = mountPanel();
+
+    const cueBtn = target.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Cue during playback"]',
+    ) as HTMLButtonElement;
+    cueBtn.click();
+
+    expect(onUpdateCheckpoint).toHaveBeenCalledWith('cp2', {
+      name: 'Theme A',
+      timestampMs: 34_200,
+      bpmOverride: 112,
+      countInBeats: 4,
+      cueDuringPlayback: false,
+    });
+  });
+
+  it('requests checkpoint deletion when clicking Delete checkpoint inside the editor', () => {
+    const { onDeleteCheckpoint } = mountPanel();
+
+    target.querySelector<HTMLButtonElement>('.delete-cp-btn')?.click();
+    expect(onDeleteCheckpoint).toHaveBeenCalledWith('cp2');
+  });
+});
