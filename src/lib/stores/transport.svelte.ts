@@ -29,6 +29,7 @@ export type TransportApi = Pick<
 export class TransportStore {
   #api: TransportApi;
   #transportToken = 0;
+  #loadToken = 0;
   #pollToken = 0;
   #latestOpToken = 0;
   #pendingLoads = 0;
@@ -110,11 +111,14 @@ export class TransportStore {
   ): Promise<LoadedTrackAudio> {
     return this.#withLoading(() =>
       this.#run(async () => {
-        const token = ++this.#transportToken;
+        const loadToken = ++this.#loadToken;
+        this.#transportToken += 1;
+        this.isPlaying = false;
         const loaded = await this.#api.loadTrackAudio(trackId, waveformBuckets);
-        if (token === this.#transportToken) {
+        if (loadToken === this.#loadToken) {
           this.#applySnapshot(loaded.snapshot);
           this.waveform = loaded.waveform;
+          this.#transportToken += 1;
         }
         return loaded;
       }),
@@ -123,7 +127,16 @@ export class TransportStore {
 
   async unloadTrack(): Promise<TransportSnapshot> {
     return this.#withLoading(() =>
-      this.#runTransport(() => this.#api.unloadTrackAudio()),
+      this.#run(async () => {
+        const loadToken = ++this.#loadToken;
+        this.#transportToken += 1;
+        const snapshot = await this.#api.unloadTrackAudio();
+        if (loadToken === this.#loadToken) {
+          this.#applySnapshot(snapshot);
+          this.#transportToken += 1;
+        }
+        return snapshot;
+      }),
     );
   }
 
@@ -160,11 +173,13 @@ export class TransportStore {
   }
 
   async syncSnapshot(): Promise<TransportSnapshot | null> {
+    const loadToken = this.#loadToken;
     const transportToken = this.#transportToken;
     const pollToken = ++this.#pollToken;
     try {
       const snapshot = await this.#api.getTransportSnapshot();
       if (
+        loadToken !== this.#loadToken ||
         transportToken !== this.#transportToken ||
         pollToken !== this.#pollToken
       ) {

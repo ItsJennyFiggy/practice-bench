@@ -3,8 +3,9 @@ use std::path::Path;
 use tauri::State;
 
 use crate::audio::{
-    AudioError, AudioOutputDeviceInfo, AudioStreamInfo, CheckpointMarker, ClickSound,
-    LoadedTrackAudio, MixerSettings, TransportSnapshot, decode_audio_file, list_output_devices,
+    AudioError, AudioOutputDeviceInfo, AudioStreamInfo, CheckpointMarker, ClickSound, DecodedAudio,
+    LoadedTrackAudio, MixerSettings, TransportSnapshot, WaveformOverview, decode_audio_file,
+    list_output_devices,
 };
 use crate::commands::{AppError, AppState};
 use crate::library::Checkpoint;
@@ -19,33 +20,89 @@ fn to_marker(cp: Checkpoint) -> CheckpointMarker {
     }
 }
 
-#[tauri::command(async)]
-pub fn load_track_audio(
-    state: State<'_, AppState>,
+/// Decodes a track outside the audio lock while immediately stopping any active playback.
+pub fn load_track_audio_with_decoder(
+    state: &AppState,
     track_id: String,
     waveform_buckets: usize,
+    decode: impl FnOnce(&Path) -> Result<DecodedAudio, AudioError>,
 ) -> Result<LoadedTrackAudio, AppError> {
-    let (track, checkpoints) = state.with_library(|store| {
-        let track = store.get_track(&track_id)?;
-        let checkpoints = store.list_checkpoints(&track_id)?;
-        Ok((track, checkpoints))
+    let track = state.with_library(|store| store.get_track(&track_id))?;
+    let load_gen = state.with_audio_session(|session| {
+        let generation = state.begin_audio_load();
+        session.unload_track()?;
+        Ok(generation)
     })?;
-    let decoded = decode_audio_file(Path::new(&track.file_path))?;
+
+    let decoded = decode(Path::new(&track.file_path))?;
+    if !state.is_current_audio_load(load_gen) {
+        return state.with_audio_session(|session| {
+            Ok(LoadedTrackAudio {
+                track_id: track.id,
+                duration_ms: decoded.duration_ms,
+                waveform: WaveformOverview {
+                    duration_ms: decoded.duration_ms,
+                    sample_rate: decoded.sample_rate,
+                    channels: decoded.channels,
+                    peaks: Vec::new(),
+                    rms: Vec::new(),
+                },
+                snapshot: session.snapshot()?,
+            })
+        });
+    }
+
+    let (fresh_track, checkpoints) = state.with_library(|store| {
+        let t = store.get_track(&track_id)?;
+        let cps = store.list_checkpoints(&track_id)?;
+        Ok((t, cps))
+    })?;
     let markers: Vec<CheckpointMarker> = checkpoints.into_iter().map(to_marker).collect();
     state.with_audio_session(|session| {
+        if !state.is_current_audio_load(load_gen) {
+            return Ok(LoadedTrackAudio {
+                track_id: fresh_track.id,
+                duration_ms: decoded.duration_ms,
+                waveform: WaveformOverview {
+                    duration_ms: decoded.duration_ms,
+                    sample_rate: decoded.sample_rate,
+                    channels: decoded.channels,
+                    peaks: Vec::new(),
+                    rms: Vec::new(),
+                },
+                snapshot: session.snapshot()?,
+            });
+        }
         session.load_decoded_track(
-            track.id,
+            fresh_track.id,
             decoded,
-            track.default_bpm,
+            fresh_track.default_bpm,
             markers,
             waveform_buckets,
         )
     })
 }
 
+/// Invalidates in-flight audio loads and silences the active track.
+pub fn unload_track_audio_state(state: &AppState) -> Result<TransportSnapshot, AppError> {
+    state.with_audio_session(|session| {
+        state.begin_audio_load();
+        session.unload_track()
+    })
+}
+
+#[tauri::command(async)]
+pub fn load_track_audio(
+    state: State<'_, AppState>,
+    track_id: String,
+    waveform_buckets: usize,
+) -> Result<LoadedTrackAudio, AppError> {
+    load_track_audio_with_decoder(&state, track_id, waveform_buckets, decode_audio_file)
+}
+
 #[tauri::command(async)]
 pub fn unload_track_audio(state: State<'_, AppState>) -> Result<TransportSnapshot, AppError> {
-    state.with_audio_session(|session| session.unload_track())
+    unload_track_audio_state(&state)
 }
 
 #[tauri::command(async)]

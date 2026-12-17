@@ -140,8 +140,23 @@
   let checkpoints = $derived<Checkpoint[]>(
     previewState ? [...previewState.checkpoints] : [...library.checkpoints],
   );
+  let isActiveTrackOffline = $derived(
+    activeTrack !== null && offlineTrackIds.has(activeTrack.id),
+  );
+  let isTrackReady = $derived(
+    previewState
+      ? activeTrack !== null && !isActiveTrackOffline
+      : activeTrack !== null &&
+          !isActiveTrackOffline &&
+          !transport.loading &&
+          transport.trackId === activeTrack.id,
+  );
   let waveform = $derived(
-    previewState ? previewState.waveform : transport.waveform,
+    previewState
+      ? previewState.waveform
+      : isTrackReady
+        ? transport.waveform
+        : null,
   );
   let isPlaying = $derived(
     previewState ? previewState.isPlaying : transport.isPlaying,
@@ -149,12 +164,11 @@
   let durationMs = $derived(
     previewState
       ? previewState.durationMs
-      : transport.durationMs > 0
-        ? transport.durationMs
-        : (transport.waveform?.duration_ms ?? 0),
-  );
-  let isActiveTrackOffline = $derived(
-    activeTrack !== null && offlineTrackIds.has(activeTrack.id),
+      : !isTrackReady
+        ? 0
+        : transport.durationMs > 0
+          ? transport.durationMs
+          : (transport.waveform?.duration_ms ?? 0),
   );
   let onlineSiblingTrack = $derived<Track | null>(
     activeTrack
@@ -256,6 +270,7 @@
       return;
     }
     const seq = ++audioLoadSeq;
+    transportActionSeq += 1;
     if (!track) {
       await transport.unloadTrack().catch(() => {});
       if (seq === audioLoadSeq) {
@@ -274,9 +289,9 @@
     }
 
     try {
-      const loaded = await transport.loadTrack(track.id);
+      await transport.loadTrack(track.id);
       if (seq === audioLoadSeq) {
-        displayPositionMs = loaded.snapshot.position_ms;
+        displayPositionMs = transport.positionMs;
         actionErrorMessage = null;
         if (offlineTrackIds.has(track.id)) {
           const next = new Set(offlineTrackIds);
@@ -293,9 +308,15 @@
           next.add(track.id);
           offlineTrackIds = next;
           await transport.unloadTrack().catch(() => {});
+          if (seq === audioLoadSeq) {
+            displayPositionMs = 0;
+          }
         } else {
           await transport.unloadTrack().catch(() => {});
-          actionErrorMessage = appErr.message;
+          if (seq === audioLoadSeq) {
+            displayPositionMs = 0;
+            actionErrorMessage = appErr.message;
+          }
         }
       }
     }
@@ -358,7 +379,7 @@
   });
 
   $effect(() => {
-    if (previewState || !activeTrack || isActiveTrackOffline) {
+    if (previewState || !isTrackReady) {
       return;
     }
     const snapshotPosition = transport.positionMs;
@@ -368,7 +389,7 @@
   });
 
   $effect(() => {
-    if (previewState || !isPlaying || isActiveTrackOffline) {
+    if (previewState || !isPlaying || !isTrackReady) {
       if (rafId !== null) {
         cancelAnimationFrame(rafId);
         rafId = null;
@@ -512,13 +533,7 @@
         void handleImportAudioDialog().catch(() => {});
         return;
       }
-      if (
-        !activeTrack ||
-        isActiveTrackOffline ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.altKey
-      ) {
+      if (!isTrackReady || event.metaKey || event.ctrlKey || event.altKey) {
         return;
       }
       if (event.code === 'Space') {
@@ -765,6 +780,9 @@
       };
       return;
     }
+    if (!isTrackReady) {
+      return;
+    }
     const seq = ++transportActionSeq;
     try {
       const snap = await transport.jumpToCheckpoint(cp.id);
@@ -779,7 +797,7 @@
   async function handleTransportNav(
     kind: 'prev' | 'restart' | 'next',
   ): Promise<void> {
-    if (!activeTrack || isActiveTrackOffline || checkpoints.length === 0) {
+    if (!isTrackReady || checkpoints.length === 0) {
       return;
     }
     if (previewState) {
@@ -885,7 +903,7 @@
   }
 
   async function handleTogglePlayPause(): Promise<void> {
-    if (!activeTrack || isActiveTrackOffline) {
+    if (!isTrackReady) {
       return;
     }
     if (previewState) {
@@ -904,6 +922,9 @@
   }
 
   async function handleSeek(targetMs: number): Promise<void> {
+    if (!isTrackReady) {
+      return;
+    }
     if (previewState) {
       previewState = { ...previewState, positionMs: targetMs };
       displayPositionMs = targetMs;
@@ -1040,7 +1061,7 @@
 
 <div class="app-shell">
   <TransportDock
-    hasTrack={activeTrack !== null && !isActiveTrackOffline}
+    hasTrack={isTrackReady}
     {isPlaying}
     positionMs={previewState ? previewState.positionMs : displayPositionMs}
     hasCheckpoints={checkpoints.length > 0}
@@ -1397,7 +1418,7 @@
           <kbd class="keycap">{isMac ? '⌘O' : 'Ctrl+O'}</kbd>
           <span>Import</span>
         </span>
-        {#if activeTrack && !isActiveTrackOffline}
+        {#if isTrackReady}
           <span class="keycap-hint tabular-nums">
             <kbd class="keycap">Space</kbd>
             <span>Play</span>
