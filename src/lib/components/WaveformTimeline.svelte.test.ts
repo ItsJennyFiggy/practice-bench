@@ -1,0 +1,238 @@
+import { flushSync, mount, unmount, type ComponentProps } from 'svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Checkpoint, WaveformOverview } from '../api';
+import WaveformTimeline from './WaveformTimeline.svelte';
+
+const sampleWaveform: WaveformOverview = {
+  duration_ms: 200_000,
+  sample_rate: 48_000,
+  channels: 2,
+  peaks: [0.4, 0.8, 0.6, 0.9],
+  rms: [0.2, 0.4, 0.3, 0.45],
+};
+
+function makeCheckpoint(
+  id: string,
+  name: string,
+  timestampMs: number,
+): Checkpoint {
+  return {
+    id,
+    track_id: 't1',
+    name,
+    timestamp_ms: timestampMs,
+    bpm_override: null,
+    count_in_beats: 4,
+    cue_during_playback: false,
+    sort_order: 0,
+  };
+}
+
+describe('WaveformTimeline', () => {
+  let target: HTMLElement;
+  let mounted: ReturnType<typeof mount> | null = null;
+
+  function mountTimeline(
+    props: Partial<ComponentProps<typeof WaveformTimeline>> = {},
+  ) {
+    const onSeek = vi.fn();
+    const onSelectCheckpoint = vi.fn();
+    const onHoverTimeChange = vi.fn();
+    mounted = mount(WaveformTimeline, {
+      target,
+      props: {
+        trackId: 't1',
+        waveform: sampleWaveform,
+        positionMs: 40_000,
+        durationMs: 200_000,
+        checkpoints: [
+          makeCheckpoint('cp1', 'Intro', 0),
+          makeCheckpoint('cp2', 'Bridge', 100_000),
+        ],
+        activeCheckpointId: 'cp1',
+        trackDefaultBpm: 120,
+        isPlaying: false,
+        isOffline: false,
+        theme: 'dark',
+        onSeek,
+        onSelectCheckpoint,
+        onHoverTimeChange,
+        ...props,
+      },
+    });
+    flushSync();
+    const stage = target.querySelector<HTMLElement>(
+      '#waveform-stage',
+    ) as HTMLElement;
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 360,
+      width: 1000,
+      height: 360,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    return { onSeek, onSelectCheckpoint, onHoverTimeChange, stage };
+  }
+
+  beforeEach(() => {
+    target = document.createElement('div');
+    document.body.appendChild(target);
+  });
+
+  afterEach(() => {
+    if (mounted) {
+      unmount(mounted);
+      mounted = null;
+    }
+    target.remove();
+    vi.restoreAllMocks();
+  });
+
+  it('keeps the pointer timestamp fixed beneath the cursor when zooming with the wheel', () => {
+    const { stage } = mountTimeline();
+
+    // Cursor at x = 250px on a 1000px stage -> 25% of 200,000ms = 50,000ms.
+    const wheelEv = new WheelEvent('wheel', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 250,
+      deltaY: -120,
+    });
+    if (wheelEv.clientX !== 250) {
+      Object.defineProperty(wheelEv, 'clientX', { value: 250 });
+    }
+    stage.dispatchEvent(wheelEv);
+    flushSync();
+
+    // After zooming in cleanly around x = 250px, ruler start stays < 50s while end > 50s
+    // and 50,000ms stays at ~25% rather than snapping to center (50%).
+    const ticks = Array.from(
+      target.querySelectorAll<HTMLElement>('.ruler-tick'),
+    ).map((el) => el.textContent?.trim());
+    // 1.5x zoom on 200s => 133.33s span; anchored at 25% -> [16.67s, 150.0s]
+    expect(ticks[0]).toBe('00:16.6');
+    expect(ticks[ticks.length - 1]).toBe('02:30.0');
+  });
+
+  it('ignores horizontal trackpad scroll gestures without changing zoom', () => {
+    const { stage } = mountTimeline();
+    const zoomInBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Zoom in waveform"]',
+    )!;
+    const fitBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Fit waveform to view"]',
+    )!;
+
+    // Zoom in first so any unintended zoom-out or pan is directly observable.
+    zoomInBtn.click();
+    flushSync();
+    const ticksBefore = Array.from(
+      target.querySelectorAll<HTMLElement>('.ruler-tick'),
+    ).map((el) => el.textContent?.trim());
+    expect(fitBtn.disabled).toBe(false);
+
+    stage.dispatchEvent(
+      new WheelEvent('wheel', {
+        bubbles: true,
+        cancelable: true,
+        clientX: 500,
+        deltaX: 80,
+        deltaY: 0,
+      }),
+    );
+    flushSync();
+
+    const ticksAfter = Array.from(
+      target.querySelectorAll<HTMLElement>('.ruler-tick'),
+    ).map((el) => el.textContent?.trim());
+    expect(ticksAfter).toEqual(ticksBefore);
+    expect(fitBtn.disabled).toBe(false);
+  });
+
+  it('zooms in, zooms out, and fits back while disabling controls at bounds', () => {
+    mountTimeline({ durationMs: 3_000 });
+    const zoomOutBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Zoom out waveform"]',
+    )!;
+    const zoomInBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Zoom in waveform"]',
+    )!;
+    const fitBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Fit waveform to view"]',
+    )!;
+
+    expect(zoomOutBtn.disabled).toBe(true);
+    expect(fitBtn.disabled).toBe(true);
+    expect(zoomInBtn.disabled).toBe(false);
+
+    // 3,000ms / 1,500ms => 2x max zoom. Two zoom-in clicks hit ceiling.
+    zoomInBtn.click();
+    flushSync();
+    expect(zoomOutBtn.disabled).toBe(false);
+    expect(fitBtn.disabled).toBe(false);
+    expect(zoomInBtn.disabled).toBe(false);
+
+    zoomInBtn.click();
+    flushSync();
+    expect(zoomInBtn.disabled).toBe(true);
+
+    zoomOutBtn.click();
+    flushSync();
+    expect(zoomInBtn.disabled).toBe(false);
+    expect(fitBtn.disabled).toBe(false);
+
+    fitBtn.click();
+    flushSync();
+    expect(zoomOutBtn.disabled).toBe(true);
+    expect(fitBtn.disabled).toBe(true);
+  });
+
+  it('renders ruler ticks without error for ultra-short tracks', () => {
+    expect(() => mountTimeline({ durationMs: 3, positionMs: 1 })).not.toThrow();
+    expect(target.querySelectorAll('.ruler-tick')).toHaveLength(6);
+  });
+
+  it('marks only the active checkpoint flag as current', () => {
+    mountTimeline();
+    const flags = target.querySelectorAll<HTMLButtonElement>('.lane-flag');
+    expect(flags[0].getAttribute('aria-current')).toBe('true');
+    expect(flags[1].getAttribute('aria-current')).toBeNull();
+  });
+
+  it('selects a checkpoint flag when clicked', () => {
+    const { onSelectCheckpoint } = mountTimeline();
+    const flags = target.querySelectorAll<HTMLButtonElement>('.lane-flag');
+
+    flags[1].click();
+    expect(onSelectCheckpoint).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'cp2', name: 'Bridge' }),
+    );
+  });
+
+  it('prevents pointer scrubbing and keyboard seeking while offline', () => {
+    const { onSeek } = mountTimeline({ isOffline: true });
+    const scrubSurface = target.querySelector<HTMLElement>(
+      '.waveform-scrub-surface',
+    )!;
+
+    expect(scrubSurface.getAttribute('tabindex')).toBe('-1');
+    expect(scrubSurface.getAttribute('aria-disabled')).toBe('true');
+
+    scrubSurface.dispatchEvent(
+      new MouseEvent('pointerdown', {
+        bubbles: true,
+        button: 0,
+        clientX: 300,
+      }),
+    );
+    scrubSurface.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }),
+    );
+
+    expect(onSeek).not.toHaveBeenCalled();
+  });
+});
