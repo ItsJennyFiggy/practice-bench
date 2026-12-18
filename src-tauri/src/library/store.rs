@@ -196,32 +196,43 @@ impl LibraryStore {
         Ok(())
     }
 
-    /// Removes a track reference from SQLite, guarding final-track deletion unless confirmed.
+    /// Removes a track reference from SQLite, deleting the song when its final track is confirmed removed.
     pub fn delete_track(
         &mut self,
         track_id: &str,
         confirm_empty_song: bool,
-    ) -> Result<Song, LibraryError> {
+    ) -> Result<Option<Song>, LibraryError> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let track = query_track(&tx, track_id)?;
         let mut song = query_song(&tx, &track.song_id)?;
 
-        let next_active_track_id =
-            next_active_after_removal(&tx, &song, track_id, confirm_empty_song)?;
+        let (next_active_track_id, empties_song) =
+            plan_track_removal(&tx, &song, track_id, confirm_empty_song)?;
+
+        tx.execute(
+            "UPDATE songs SET active_track_id = NULL WHERE id = ?1",
+            params![song.id],
+        )?;
+        tx.execute("DELETE FROM tracks WHERE id = ?1", params![track_id])?;
+
+        if empties_song {
+            tx.execute("DELETE FROM songs WHERE id = ?1", params![song.id])?;
+            tx.commit()?;
+            return Ok(None);
+        }
 
         let updated_at = next_song_timestamp(&tx, song.updated_at)?;
         tx.execute(
             "UPDATE songs SET active_track_id = ?1, updated_at = ?2 WHERE id = ?3",
             params![next_active_track_id, updated_at, song.id],
         )?;
-        tx.execute("DELETE FROM tracks WHERE id = ?1", params![track_id])?;
         tx.commit()?;
 
         song.active_track_id = next_active_track_id;
         song.updated_at = updated_at;
-        Ok(song)
+        Ok(Some(song))
     }
 
     /// Switches the active track on a song, rejecting tracks owned by another song.
@@ -270,8 +281,8 @@ impl LibraryStore {
             ));
         }
 
-        let next_source_active =
-            next_active_after_removal(&tx, &source, track_id, confirm_empty_source)?;
+        let (next_source_active, empties_source) =
+            plan_track_removal(&tx, &source, track_id, confirm_empty_source)?;
         let target_sort_order: i64 = tx.query_row(
             "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM tracks WHERE song_id = ?1",
             params![target_song_id],
@@ -286,8 +297,8 @@ impl LibraryStore {
         )?;
 
         tx.execute(
-            "UPDATE songs SET active_track_id = ?1, updated_at = ?2 WHERE id = ?3",
-            params![next_source_active, updated_at, source.id],
+            "UPDATE songs SET active_track_id = NULL WHERE id = ?1",
+            params![source.id],
         )?;
         tx.execute(
             "UPDATE tracks SET song_id = ?1, sort_order = ?2, updated_at = ?3 WHERE id = ?4",
@@ -297,6 +308,14 @@ impl LibraryStore {
             "UPDATE songs SET active_track_id = COALESCE(active_track_id, ?1), updated_at = ?2 WHERE id = ?3",
             params![track_id, updated_at, target_song_id],
         )?;
+        if empties_source {
+            tx.execute("DELETE FROM songs WHERE id = ?1", params![source.id])?;
+        } else {
+            tx.execute(
+                "UPDATE songs SET active_track_id = ?1, updated_at = ?2 WHERE id = ?3",
+                params![next_source_active, updated_at, source.id],
+            )?;
+        }
         tx.commit()?;
 
         track.song_id = target_song_id.to_string();
@@ -510,12 +529,12 @@ fn now_unix_ms() -> i64 {
         .unwrap_or(0)
 }
 
-fn next_active_after_removal(
+fn plan_track_removal(
     tx: &Transaction<'_>,
     song: &Song,
     track_id: &str,
     confirm_empty_song: bool,
-) -> Result<Option<String>, LibraryError> {
+) -> Result<(Option<String>, bool), LibraryError> {
     let track_count: i64 = tx.query_row(
         "SELECT COUNT(*) FROM tracks WHERE song_id = ?1",
         params![song.id],
@@ -527,17 +546,20 @@ fn next_active_after_removal(
             track_id: track_id.to_string(),
         });
     }
-    if song.active_track_id.as_deref() == Some(track_id) {
+    if track_count <= 1 {
+        return Ok((None, true));
+    }
+    let next_active = if song.active_track_id.as_deref() == Some(track_id) {
         tx.query_row(
             "SELECT id FROM tracks WHERE song_id = ?1 AND id != ?2 ORDER BY sort_order ASC, created_at ASC LIMIT 1",
             params![song.id, track_id],
             |row| row.get(0),
         )
-        .optional()
-        .map_err(Into::into)
+        .optional()?
     } else {
-        Ok(song.active_track_id.clone())
-    }
+        song.active_track_id.clone()
+    };
+    Ok((next_active, false))
 }
 
 // Guarantee store-wide monotonic timestamps so fast edits strictly outrank prior inserts/updates.

@@ -370,7 +370,10 @@ export class LibraryStore {
     });
   }
 
-  async deleteTrack(trackId: string, confirmEmptySong = false): Promise<Song> {
+  async deleteTrack(
+    trackId: string,
+    confirmEmptySong = false,
+  ): Promise<Song | null> {
     return this.#run(async () => {
       const song = await this.#api.deleteTrack(trackId, confirmEmptySong);
       await this.#syncLibraryState(this.activeSongId);

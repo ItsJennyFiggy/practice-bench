@@ -148,13 +148,12 @@ fn delete_last_track_returns_guard_error_until_confirmed() {
         .store
         .delete_track(&track.id, true)
         .expect("confirmed delete");
-    assert_eq!(confirmed.active_track_id, None);
-    assert!(
-        env.store
-            .list_tracks(&song.id)
-            .expect("empty tracks")
-            .is_empty()
-    );
+    assert_eq!(confirmed, None);
+    assert!(matches!(
+        env.store.get_song(&song.id),
+        Err(LibraryError::NotFound { entity: "song", .. })
+    ));
+    assert!(env.store.list_songs().expect("songs").is_empty());
     assert!(audio.exists());
 }
 
@@ -175,7 +174,8 @@ fn delete_active_track_promotes_remaining_sibling() {
     let updated = env
         .store
         .delete_track(&first.id, false)
-        .expect("delete active track");
+        .expect("delete active track")
+        .expect("song remains with sibling");
     assert_eq!(updated.active_track_id, Some(second.id));
     assert_eq!(env.store.list_tracks(&song.id).expect("remaining").len(), 1);
     assert!(first_audio.exists());
@@ -198,36 +198,8 @@ fn delete_non_active_track_preserves_current_active_track() {
     let updated = env
         .store
         .delete_track(&second.id, false)
-        .expect("delete non-active track");
+        .expect("delete non-active track")
+        .expect("song remains with active track");
     assert_eq!(updated.active_track_id, Some(first.id));
     assert_eq!(env.store.list_tracks(&song.id).expect("remaining").len(), 1);
-}
-
-#[test]
-fn add_version_restores_active_track_after_confirmed_last_track_delete() {
-    let mut env = TestEnv::new();
-    let first_audio = env.audio("take1.wav", b"take1");
-    let second_audio = env.audio("take2.wav", b"take2");
-
-    let (song, first) = env
-        .store
-        .import_track_as_song(&first_audio, Some("Nocturne"), Some("Take 1"), None)
-        .expect("import");
-    let emptied = env
-        .store
-        .delete_track(&first.id, true)
-        .expect("confirmed last track delete");
-    assert_eq!(emptied.active_track_id, None);
-
-    let added = env
-        .store
-        .add_version(&song.id, &second_audio, Some("Take 2"), None)
-        .expect("add version restores active track");
-    assert_eq!(
-        env.store
-            .get_song(&song.id)
-            .expect("get_song")
-            .active_track_id,
-        Some(added.id)
-    );
 }
