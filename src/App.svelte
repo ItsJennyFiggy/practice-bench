@@ -455,6 +455,24 @@
     }
     let disposed = false;
     let unlistenDrop: api.UnlistenFn | null = null;
+    let lastInteractionWasKeyboard = false;
+
+    const markPointerInteraction = () => {
+      lastInteractionWasKeyboard = false;
+    };
+    const markKeyboardNav = (event: KeyboardEvent) => {
+      if (
+        event.key === 'Tab' ||
+        event.key === 'ArrowLeft' ||
+        event.key === 'ArrowRight' ||
+        event.key === 'ArrowUp' ||
+        event.key === 'ArrowDown' ||
+        event.key === 'Home' ||
+        event.key === 'End'
+      ) {
+        lastInteractionWasKeyboard = true;
+      }
+    };
 
     void Promise.allSettled([
       refreshWorkspace(),
@@ -518,27 +536,46 @@
         tag === 'textarea' ||
         tag === 'select' ||
         (el instanceof HTMLElement && el.isContentEditable) ||
-        el?.closest(
-          'button, a[href], [role="button"], [role="menuitem"], [role="tab"], [role="switch"], [role="slider"]',
-        )
+        Boolean(el?.closest('dialog, [role="menu"]'))
       ) {
         return;
       }
       if (
         (event.metaKey || event.ctrlKey) &&
         !event.altKey &&
+        !event.shiftKey &&
         event.key.toLowerCase() === 'o'
       ) {
         event.preventDefault();
         void handleImportAudioDialog().catch(() => {});
         return;
       }
-      if (!isTrackReady || event.metaKey || event.ctrlKey || event.altKey) {
+      if (
+        !isTrackReady ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.repeat
+      ) {
         return;
       }
       if (event.code === 'Space') {
+        const allowNativeControl =
+          Boolean(
+            el?.closest(
+              '[role="menuitem"], [role="switch"], [role="checkbox"], [role="radio"], a[href]',
+            ),
+          ) ||
+          (lastInteractionWasKeyboard &&
+            Boolean(el?.closest('button, [role="button"], [role="tab"]')));
+        if (allowNativeControl) {
+          return;
+        }
         event.preventDefault();
         void handleTogglePlayPause().catch(() => {});
+      } else if (event.key.toLowerCase() === 'm') {
+        event.preventDefault();
+        void handleAddCheckpoint().catch(() => {});
       } else if (checkpoints.length > 0 && event.key.toLowerCase() === 'r') {
         event.preventDefault();
         void handleTransportNav('restart').catch(() => {});
@@ -551,10 +588,18 @@
       }
     };
 
+    window.addEventListener('pointerdown', markPointerInteraction, {
+      capture: true,
+    });
+    window.addEventListener('keydown', markKeyboardNav, { capture: true });
     window.addEventListener('keydown', handleGlobalKeydown);
     return () => {
       disposed = true;
       unlistenDrop?.();
+      window.removeEventListener('pointerdown', markPointerInteraction, {
+        capture: true,
+      });
+      window.removeEventListener('keydown', markKeyboardNav, { capture: true });
       window.removeEventListener('keydown', handleGlobalKeydown);
     };
   });
@@ -1424,6 +1469,10 @@
             <span>Play</span>
           </span>
           <span class="keycap-hint tabular-nums">
+            <kbd class="keycap">M</kbd>
+            <span>Checkpoint</span>
+          </span>
+          <span class="keycap-hint tabular-nums">
             <kbd class="keycap">R</kbd>
             <span>Restart</span>
           </span>
@@ -1746,6 +1795,7 @@
     display: flex;
     align-items: center;
     gap: var(--space-lg);
+    min-width: 0;
   }
 
   .keycap-hints {
@@ -1758,6 +1808,8 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    white-space: nowrap;
+    flex-shrink: 0;
     font-size: var(--text-keycap-size);
     color: var(--color-ink-subtle);
   }

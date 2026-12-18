@@ -397,25 +397,43 @@ describe('CheckpointsPanel', () => {
     });
   });
 
-  it('keeps non-standard checkpoint count-in beat options sorted numerically', () => {
-    const customCheckpoints = [
-      makeCheckpoint('cp-custom', 'Odd Meter', 5_000, { count_in_beats: 3 }),
-    ];
+  it('when a checkpoint is expanded, hides its header metadata badges and shows badges only on collapsed rows', () => {
     mountPanel({
-      checkpoints: customCheckpoints,
-      activeCheckpointId: 'cp-custom',
+      checkpoints: [
+        makeCheckpoint('cp1', 'Intro', 0, {
+          bpm_override: 112,
+          count_in_beats: 4,
+          cue_during_playback: true,
+        }),
+        makeCheckpoint('cp2', 'Bridge', 34_200, {
+          bpm_override: 108,
+          count_in_beats: 3,
+          cue_during_playback: true,
+        }),
+      ],
+      activeCheckpointId: 'cp1',
     });
 
-    const select = target.querySelector<HTMLSelectElement>(
-      'select[aria-label="Count-in"]',
-    ) as HTMLSelectElement;
-    const optionValues = Array.from(select.options).map((option) =>
-      Number(option.value),
-    );
-    expect(optionValues).toEqual([0, 1, 2, 3, 4, 8]);
+    const activeItem = target.querySelector('.checkpoint-item.is-active');
+    expect(activeItem?.querySelector('.checkpoint-editor')).not.toBeNull();
+    expect(activeItem?.querySelector('.checkpoint-chips')).toBeNull();
+    const activeHeaderText =
+      activeItem
+        ?.querySelector('.checkpoint-row-btn')
+        ?.textContent?.replace(/\s+/g, ' ') ?? '';
+    expect(activeHeaderText).not.toContain('112 BPM');
+    expect(activeHeaderText).not.toContain('4 beats');
+    expect(activeHeaderText).not.toContain('Cue during playback');
+
+    const collapsedChips = target
+      .querySelector('.checkpoint-item:not(.is-active) .checkpoint-chips')
+      ?.textContent?.replace(/\s+/g, ' ');
+    expect(collapsedChips).toContain('108 BPM');
+    expect(collapsedChips).toContain('3 beats');
+    expect(collapsedChips).toContain('Cue during playback');
   });
 
-  it('updates checkpoint count-in beats when another count-in option is selected', () => {
+  it('updates count-in beats when custom numbers, boundary values, or Off are entered', async () => {
     const customCheckpoints = [
       makeCheckpoint('cp-custom', 'Odd Meter', 5_000, { count_in_beats: 3 }),
     ];
@@ -424,18 +442,104 @@ describe('CheckpointsPanel', () => {
       activeCheckpointId: 'cp-custom',
     });
 
-    const select = target.querySelector<HTMLSelectElement>(
-      'select[aria-label="Count-in"]',
-    ) as HTMLSelectElement;
-    select.value = '8';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-    flushSync();
+    const spinBtn = target.querySelector<HTMLButtonElement>(
+      'button[role="spinbutton"][aria-label="Count-in"]',
+    ) as HTMLButtonElement;
+    expect(spinBtn.textContent?.trim()).toBe('3 beats');
+
+    for (const [entered, expected] of [
+      ['6', 6],
+      ['0', 0],
+      ['64', 64],
+      ['Off', 0],
+    ] as const) {
+      target
+        .querySelector<HTMLButtonElement>(
+          'button[role="spinbutton"][aria-label="Count-in"]',
+        )
+        ?.click();
+      await tick();
+
+      const input = target.querySelector<HTMLInputElement>(
+        'input[aria-label="Count-in"]',
+      ) as HTMLInputElement;
+      input.value = entered;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      );
+      await tick();
+
+      expect(onUpdateCheckpoint).toHaveBeenLastCalledWith('cp-custom', {
+        name: 'Odd Meter',
+        timestampMs: 5_000,
+        bpmOverride: null,
+        countInBeats: expected,
+        cueDuringPlayback: false,
+      });
+    }
+  });
+
+  it('ignores non-numeric count-in input without updating the checkpoint', async () => {
+    const customCheckpoints = [
+      makeCheckpoint('cp-custom', 'Odd Meter', 5_000, { count_in_beats: 3 }),
+    ];
+    const { onUpdateCheckpoint } = mountPanel({
+      checkpoints: customCheckpoints,
+      activeCheckpointId: 'cp-custom',
+    });
+
+    target
+      .querySelector<HTMLButtonElement>(
+        'button[role="spinbutton"][aria-label="Count-in"]',
+      )
+      ?.click();
+    await tick();
+
+    const input = target.querySelector<HTMLInputElement>(
+      'input[aria-label="Count-in"]',
+    ) as HTMLInputElement;
+    input.value = 'abc';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    );
+    await tick();
+
+    expect(onUpdateCheckpoint).not.toHaveBeenCalled();
+  });
+
+  it('clamps count-in beats to 64 when a larger beat count is entered', async () => {
+    const customCheckpoints = [
+      makeCheckpoint('cp-custom', 'Odd Meter', 5_000, { count_in_beats: 3 }),
+    ];
+    const { onUpdateCheckpoint } = mountPanel({
+      checkpoints: customCheckpoints,
+      activeCheckpointId: 'cp-custom',
+    });
+
+    target
+      .querySelector<HTMLButtonElement>(
+        'button[role="spinbutton"][aria-label="Count-in"]',
+      )
+      ?.click();
+    await tick();
+
+    const input = target.querySelector<HTMLInputElement>(
+      'input[aria-label="Count-in"]',
+    ) as HTMLInputElement;
+    input.value = '99';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    );
+    await tick();
 
     expect(onUpdateCheckpoint).toHaveBeenCalledWith('cp-custom', {
       name: 'Odd Meter',
       timestampMs: 5_000,
       bpmOverride: null,
-      countInBeats: 8,
+      countInBeats: 64,
       cueDuringPlayback: false,
     });
   });

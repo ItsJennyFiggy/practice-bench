@@ -7,14 +7,7 @@
 
   const CUE_TOOLTIP =
     'Plays audible beats right before continuous playback reaches this checkpoint; leave off for rubato or tempo changes';
-
-  const COUNT_IN_OPTIONS = [
-    { value: 0, label: 'Off' },
-    { value: 1, label: '1 beat' },
-    { value: 2, label: '2 beats' },
-    { value: 4, label: '4 beats' },
-    { value: 8, label: '8 beats' },
-  ] as const;
+  const MAX_COUNT_IN_BEATS = 64;
 
   export interface CheckpointPatch {
     name: string;
@@ -208,16 +201,23 @@
     }
   }
 
-  function countInOptionsFor(
-    beats: number,
-  ): readonly { value: number; label: string }[] {
-    if (COUNT_IN_OPTIONS.some((option) => option.value === beats)) {
-      return COUNT_IN_OPTIONS;
+  function formatCountInBeats(beats: number): string {
+    if (beats <= 0) {
+      return 'Off';
     }
-    return [
-      ...COUNT_IN_OPTIONS,
-      { value: beats, label: `${beats} ${beats === 1 ? 'beat' : 'beats'}` },
-    ].sort((a, b) => a.value - b.value);
+    return `${beats} ${beats === 1 ? 'beat' : 'beats'}`;
+  }
+
+  function parseCountInBeats(raw: string): number | null {
+    const normalized = raw.trim().toLowerCase();
+    if (normalized === '' || normalized === 'off') {
+      return 0;
+    }
+    const match = normalized.match(/^(\d+)(?:\s*beats?)?$/);
+    if (!match) {
+      return null;
+    }
+    return Number.parseInt(match[1], 10);
   }
 </script>
 
@@ -284,7 +284,7 @@
               </span>
             </div>
 
-            {#if hasMetaChips}
+            {#if hasMetaChips && !isExpanded}
               <div class="checkpoint-chips">
                 {#if cp.bpm_override !== null}
                   <span class="cp-chip tabular-nums">
@@ -379,22 +379,30 @@
                   </div>
                 </div>
 
-                <label class="editor-field">
+                <div class="editor-field">
                   <span class="editor-label">Count-in</span>
-                  <select
-                    class="editor-select"
-                    aria-label="Count-in"
-                    value={cp.count_in_beats}
-                    onchange={(event) => {
-                      const nextBeats = Number(event.currentTarget.value);
-                      submitPatch(cp, { countInBeats: nextBeats });
-                    }}
-                  >
-                    {#each countInOptionsFor(cp.count_in_beats) as option (option.value)}
-                      <option value={option.value}>{option.label}</option>
-                    {/each}
-                  </select>
-                </label>
+                  <div class="editor-scrubber">
+                    {#key cp.id}
+                      <NumericScrubber
+                        label="Count-in"
+                        value={cp.count_in_beats}
+                        min={0}
+                        max={MAX_COUNT_IN_BEATS}
+                        step={1}
+                        fineStep={1}
+                        defaultValue={0}
+                        inputMode="numeric"
+                        formatValue={formatCountInBeats}
+                        parseValue={parseCountInBeats}
+                        onCommit={(beats) =>
+                          submitPatch(cp, { countInBeats: Math.round(beats) })}
+                        onClear={cp.count_in_beats > 0
+                          ? () => submitPatch(cp, { countInBeats: 0 })
+                          : undefined}
+                      />
+                    {/key}
+                  </div>
+                </div>
 
                 <div class="editor-field">
                   <span class="editor-label">Cue during playback</span>
@@ -663,8 +671,7 @@
     text-overflow: ellipsis;
   }
 
-  .editor-text-input,
-  .editor-select {
+  .editor-text-input {
     width: 100%;
     height: 28px;
     padding: 0 var(--space-sm);

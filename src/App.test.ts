@@ -23,6 +23,8 @@ const apiMocks = vi.hoisted(
       selectAudioOutputDevice: vi.fn(),
       loadTrackAudio: vi.fn(),
       unloadTrackAudio: vi.fn(),
+      addCheckpoint: vi.fn(),
+      syncActiveTrackMarkers: vi.fn(),
       setPlaying: vi.fn(),
       restartCheckpoint: vi.fn(),
       getTransportSnapshot: vi.fn(),
@@ -51,6 +53,8 @@ vi.mock('./lib/api', async () => {
     selectAudioOutputDevice: apiMocks.selectAudioOutputDevice,
     loadTrackAudio: apiMocks.loadTrackAudio,
     unloadTrackAudio: apiMocks.unloadTrackAudio,
+    addCheckpoint: apiMocks.addCheckpoint,
+    syncActiveTrackMarkers: apiMocks.syncActiveTrackMarkers,
     setPlaying: apiMocks.setPlaying,
     restartCheckpoint: apiMocks.restartCheckpoint,
     getTransportSnapshot: apiMocks.getTransportSnapshot,
@@ -179,6 +183,22 @@ describe('App studio shell behavior', () => {
       duration_ms: activeLoadedTrackId ? 120_000 : 0,
       active_count_in: [],
     }));
+    apiMocks.addCheckpoint.mockImplementation(async (input) =>
+      makeCheckpoint(
+        'cp-new',
+        input?.trackId ?? activeLoadedTrackId ?? 't1',
+        input?.timestampMs ?? 0,
+      ),
+    );
+    apiMocks.syncActiveTrackMarkers.mockImplementation(
+      async (trackId?: string) => ({
+        track_id: trackId ?? activeLoadedTrackId,
+        is_playing: false,
+        position_ms: 0,
+        duration_ms: 120_000,
+        active_count_in: [],
+      }),
+    );
     apiMocks.restartCheckpoint.mockImplementation(async () => ({
       track_id: activeLoadedTrackId ?? 't1',
       is_playing: false,
@@ -499,22 +519,25 @@ describe('App studio shell behavior', () => {
     });
   });
 
-  it('ignores global playback shortcuts while a button is focused', async () => {
+  it('ignores Space when a button is focused via keyboard navigation', async () => {
     const song = makeSong('s1', 'Alicia', 't1');
     const t1 = makeTrack('t1', 's1', 'Original Master');
     apiMocks.listSongs.mockResolvedValue([song]);
     apiMocks.listTracks.mockResolvedValue([t1]);
-    apiMocks.listCheckpoints.mockResolvedValue([makeCheckpoint('c1', 't1')]);
 
     mounted = mount(App, { target });
+    const playBtn = target.querySelector<HTMLButtonElement>('#play-pause-btn')!;
     await vi.waitFor(() => {
       expect(apiMocks.loadTrackAudio).toHaveBeenCalledWith(
         't1',
         expect.any(Number),
       );
+      expect(playBtn.disabled).toBe(false);
     });
 
-    const playBtn = target.querySelector<HTMLButtonElement>('#play-pause-btn')!;
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }),
+    );
     playBtn.focus();
     playBtn.dispatchEvent(
       new KeyboardEvent('keydown', {
@@ -530,6 +553,40 @@ describe('App studio shell behavior', () => {
     playBtn.blur();
     window.dispatchEvent(
       new KeyboardEvent('keydown', {
+        key: ' ',
+        code: 'Space',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(apiMocks.setPlaying).toHaveBeenCalledWith(true);
+    });
+  });
+
+  it('restarts the active checkpoint when R is pressed even when a button is keyboard-focused', async () => {
+    const song = makeSong('s1', 'Alicia', 't1');
+    const t1 = makeTrack('t1', 's1', 'Original Master');
+    apiMocks.listSongs.mockResolvedValue([song]);
+    apiMocks.listTracks.mockResolvedValue([t1]);
+    apiMocks.listCheckpoints.mockResolvedValue([makeCheckpoint('c1', 't1')]);
+
+    mounted = mount(App, { target });
+    const playBtn = target.querySelector<HTMLButtonElement>('#play-pause-btn')!;
+    await vi.waitFor(() => {
+      expect(apiMocks.loadTrackAudio).toHaveBeenCalledWith(
+        't1',
+        expect.any(Number),
+      );
+      expect(playBtn.disabled).toBe(false);
+    });
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }),
+    );
+    playBtn.focus();
+    playBtn.dispatchEvent(
+      new KeyboardEvent('keydown', {
         key: 'r',
         bubbles: true,
         cancelable: true,
@@ -537,6 +594,107 @@ describe('App studio shell behavior', () => {
     );
     await vi.waitFor(() => {
       expect(apiMocks.restartCheckpoint).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('toggles playback when Space is pressed even after clicking a button', async () => {
+    const song = makeSong('s1', 'Alicia', 't1');
+    const t1 = makeTrack('t1', 's1', 'Original Master');
+    apiMocks.listSongs.mockResolvedValue([song]);
+    apiMocks.listTracks.mockResolvedValue([t1]);
+
+    mounted = mount(App, { target });
+    const playBtn = target.querySelector<HTMLButtonElement>('#play-pause-btn')!;
+    await vi.waitFor(() => {
+      expect(apiMocks.loadTrackAudio).toHaveBeenCalledWith(
+        't1',
+        expect.any(Number),
+      );
+      expect(playBtn.disabled).toBe(false);
+    });
+
+    // Enter keyboard navigation modality first to verify pointerdown resets it.
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }),
+    );
+    playBtn.focus();
+    playBtn.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: ' ',
+        code: 'Space',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await tick();
+    expect(apiMocks.setPlaying).not.toHaveBeenCalled();
+
+    playBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    playBtn.focus();
+    playBtn.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: ' ',
+        code: 'Space',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+
+    await vi.waitFor(() => {
+      expect(apiMocks.setPlaying).toHaveBeenCalledWith(true);
+    });
+  });
+
+  it('adds a checkpoint at the current non-zero playhead position when M is pressed', async () => {
+    const song = makeSong('s1', 'Alicia', 't1');
+    const t1 = makeTrack('t1', 's1', 'Original Master');
+    apiMocks.listSongs.mockResolvedValue([song]);
+    apiMocks.listTracks.mockResolvedValue([t1]);
+    stubLoadTrackAudio(async () => ({
+      track_id: 't1',
+      duration_ms: 120_000,
+      waveform: {
+        duration_ms: 120_000,
+        sample_rate: 48_000,
+        channels: 2,
+        peaks: [0.5, 0.8],
+        rms: [0.25, 0.4],
+      },
+      snapshot: {
+        track_id: 't1',
+        is_playing: false,
+        position_ms: 24_500,
+        duration_ms: 120_000,
+        active_count_in: [],
+      },
+    }));
+
+    mounted = mount(App, { target });
+    await vi.waitFor(() => {
+      expect(apiMocks.loadTrackAudio).toHaveBeenCalledWith(
+        't1',
+        expect.any(Number),
+      );
+    });
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'm',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+
+    await vi.waitFor(() => {
+      expect(apiMocks.addCheckpoint).toHaveBeenCalledWith({
+        trackId: 't1',
+        name: 'Checkpoint 1',
+        timestampMs: 24_500,
+        bpmOverride: null,
+        countInBeats: 4,
+        cueDuringPlayback: false,
+      });
+      expect(apiMocks.syncActiveTrackMarkers).toHaveBeenCalledWith('t1');
     });
   });
 

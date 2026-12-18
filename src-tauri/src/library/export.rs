@@ -291,6 +291,7 @@ fn validate_exported_track(track: &ExportedTrack) -> Result<ValidatedTrack, Libr
             &checkpoint.name,
             checkpoint.timestamp_ms,
             checkpoint.bpm_override,
+            checkpoint.count_in_beats,
         )
         .map_err(map_export_validation)?;
         checkpoints.push(ValidatedCheckpoint {

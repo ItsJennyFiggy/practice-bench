@@ -4,6 +4,8 @@ use uuid::Uuid;
 use super::models::{Checkpoint, LibraryError};
 use super::store::{LibraryStore, normalize_non_empty, query_track, validate_bpm};
 
+pub const MAX_COUNT_IN_BEATS: u32 = 64;
+
 impl LibraryStore {
     /// Adds a practice checkpoint marker to an existing track.
     pub fn add_checkpoint(
@@ -15,7 +17,7 @@ impl LibraryStore {
         count_in_beats: u32,
         cue_during_playback: bool,
     ) -> Result<Checkpoint, LibraryError> {
-        let prepared = prepare_checkpoint_input(name, timestamp_ms, bpm_override)?;
+        let prepared = prepare_checkpoint_input(name, timestamp_ms, bpm_override, count_in_beats)?;
 
         let tx = self
             .conn_mut()
@@ -66,7 +68,7 @@ impl LibraryStore {
         count_in_beats: u32,
         cue_during_playback: bool,
     ) -> Result<Checkpoint, LibraryError> {
-        let prepared = prepare_checkpoint_input(name, timestamp_ms, bpm_override)?;
+        let prepared = prepare_checkpoint_input(name, timestamp_ms, bpm_override, count_in_beats)?;
 
         let tx = self
             .conn_mut()
@@ -147,9 +149,15 @@ pub(super) fn prepare_checkpoint_input(
     name: &str,
     timestamp_ms: u64,
     bpm_override: Option<f64>,
+    count_in_beats: u32,
 ) -> Result<PreparedCheckpointInput, LibraryError> {
     let name = normalize_non_empty(name, "checkpoint name cannot be empty")?;
     validate_bpm(bpm_override)?;
+    if count_in_beats > MAX_COUNT_IN_BEATS {
+        return Err(LibraryError::InvalidInput(
+            "count-in beats must be between 0 and 64",
+        ));
+    }
     let timestamp_i64 = i64::try_from(timestamp_ms)
         .map_err(|_| LibraryError::InvalidInput("timestamp exceeds SQLite integer range"))?;
     Ok(PreparedCheckpointInput {
