@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { open } from '@tauri-apps/plugin-dialog';
 
 export type { UnlistenFn };
 
@@ -204,6 +205,25 @@ export function toAppError(error: unknown): AppError {
 }
 
 // Library commands (23)
+
+export async function pickAudioFiles(
+  options: { multiple?: boolean; title?: string } = {},
+): Promise<string[]> {
+  const selected = await open({
+    multiple: options.multiple ?? true,
+    title: options.title ?? 'Select audio file',
+    filters: [
+      {
+        name: 'Audio files',
+        extensions: ['flac', 'mp3', 'wav', 'ogg'],
+      },
+    ],
+  });
+  if (selected === null) {
+    return [];
+  }
+  return Array.isArray(selected) ? selected : [selected];
+}
 
 export function listSongs(): Promise<Song[]> {
   return invoke('list_songs');
