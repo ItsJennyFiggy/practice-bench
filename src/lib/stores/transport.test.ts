@@ -267,4 +267,95 @@ describe('TransportStore', () => {
     store.clearError();
     expect(store.error).toBeNull();
   });
+
+  it('keeps the new track waveform even if play runs while the track is loading', async () => {
+    const nextLoad = deferred<LoadedTrackAudio>();
+    const t2Loaded: LoadedTrackAudio = {
+      ...makeLoaded('t2', 45_000),
+      waveform: {
+        duration_ms: 45_000,
+        sample_rate: 48_000,
+        channels: 2,
+        peaks: [0.1, 0.9],
+        rms: [0.05, 0.45],
+      },
+    };
+    const store = createTransportStore(
+      createFakeApi({
+        loadTrackAudio: (id) =>
+          id === 't1'
+            ? Promise.resolve(makeLoaded('t1', 90_000))
+            : nextLoad.promise,
+        setPlaying: async (playing) =>
+          makeSnapshot({ track_id: 't1', is_playing: playing }),
+        getTransportSnapshot: async () =>
+          makeSnapshot({
+            track_id: 't2',
+            is_playing: false,
+            duration_ms: 45_000,
+          }),
+      }),
+    );
+
+    await store.loadTrack('t1');
+    const switching = store.loadTrack('t2');
+    await store.setPlaying(true);
+
+    nextLoad.resolve(t2Loaded);
+    await switching;
+    expect(store.isPlaying).toBe(false);
+    expect(store.positionMs).toBe(0);
+
+    await store.syncSnapshot();
+
+    expect(store.trackId).toBe('t2');
+    expect(store.durationMs).toBe(45_000);
+    expect(store.waveform?.peaks).toEqual([0.1, 0.9]);
+  });
+
+  it('keeps the track unloaded even if an earlier track load finishes late', async () => {
+    const slowLoad = deferred<LoadedTrackAudio>();
+    const store = createTransportStore(
+      createFakeApi({
+        loadTrackAudio: () => slowLoad.promise,
+        unloadTrackAudio: async () =>
+          makeSnapshot({ track_id: null, duration_ms: 0, is_playing: false }),
+      }),
+    );
+
+    const pendingLoad = store.loadTrack('t1');
+    await store.unloadTrack();
+
+    slowLoad.resolve(makeLoaded('t1', 60_000));
+    await pendingLoad;
+
+    expect(store.trackId).toBeNull();
+    expect(store.isPlaying).toBe(false);
+    expect(store.waveform).toBeNull();
+  });
+
+  it('stops playing immediately when starting to load another track', async () => {
+    const nextLoad = deferred<LoadedTrackAudio>();
+    const store = createTransportStore(
+      createFakeApi({
+        loadTrackAudio: (id) =>
+          id === 't1'
+            ? Promise.resolve(makeLoaded('t1', 90_000))
+            : nextLoad.promise,
+        setPlaying: async (playing) =>
+          makeSnapshot({ track_id: 't1', is_playing: playing }),
+      }),
+    );
+
+    await store.loadTrack('t1');
+    await store.setPlaying(true);
+    expect(store.isPlaying).toBe(true);
+
+    const pendingSwitch = store.loadTrack('t2');
+    expect(store.loading).toBe(true);
+    expect(store.isPlaying).toBe(false);
+
+    nextLoad.resolve(makeLoaded('t2', 45_000));
+    await pendingSwitch;
+  });
 });

@@ -1,7 +1,10 @@
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 
-use practice_bench_lib::audio::{AudioError, AudioOutputHost};
+use practice_bench_lib::audio::{AudioError, AudioOutputHost, DecodedAudio};
+use practice_bench_lib::commands::audio::{
+    load_track_audio_with_decoder, unload_track_audio_state,
+};
 use practice_bench_lib::commands::{AppError, AppErrorCode, AppState};
 use practice_bench_lib::library::LibraryError;
 use practice_bench_lib::midi::MidiBridgeError;
@@ -216,4 +219,158 @@ fn app_error_codes_match_shared_ipc_contract() {
         rust_codes, manifest_codes,
         "Rust AppErrorCode diverged from shared/ipc-error-codes.json; update shared/ipc-error-codes.json and src/lib/api.ts"
     );
+}
+
+fn synthetic_audio(duration_ms: u64, value: f32) -> DecodedAudio {
+    let sample_rate = 48_000_u32;
+    let channels = 2_u16;
+    let frames = usize::try_from((duration_ms * u64::from(sample_rate)) / 1_000).unwrap_or(480);
+    DecodedAudio {
+        sample_rate,
+        channels,
+        duration_ms,
+        samples: vec![value; frames * usize::from(channels)],
+    }
+}
+
+#[test]
+fn stops_playback_immediately_when_switching_to_another_track() {
+    let temp = TempDir::new().expect("tempdir");
+    let path1 = temp.path().join("track1.flac");
+    let path2 = temp.path().join("track2.flac");
+    std::fs::write(&path1, b"first-version-bytes").expect("write track1");
+    std::fs::write(&path2, b"second-version-bytes").expect("write track2");
+
+    let state = Arc::new(AppState::in_memory().expect("in-memory state"));
+    let (track1_id, track2_id) = state
+        .with_library(|store| {
+            let (song, t1) = store.import_track_as_song(&path1, Some("Song"), Some("V1"), None)?;
+            let t2 = store.add_version(&song.id, &path2, Some("V2"), None)?;
+            Ok((t1.id, t2.id))
+        })
+        .expect("seed tracks");
+
+    load_track_audio_with_decoder(&state, track1_id.clone(), 64, |_| {
+        Ok(synthetic_audio(10_000, 0.25))
+    })
+    .expect("load first track");
+    let playing = state
+        .with_audio_session(|session| session.set_playing(true))
+        .expect("start playback");
+    assert!(playing.is_playing);
+
+    let (decoding_started_tx, decoding_started_rx) = mpsc::channel();
+    let (release_decode_tx, release_decode_rx) = mpsc::channel();
+    let worker_state = Arc::clone(&state);
+    let worker_t2 = track2_id.clone();
+    let handle = std::thread::spawn(move || {
+        load_track_audio_with_decoder(&worker_state, worker_t2, 64, |_| {
+            decoding_started_tx.send(()).expect("signal decode start");
+            release_decode_rx.recv().expect("wait to finish decode");
+            Ok(synthetic_audio(20_000, 0.5))
+        })
+    });
+
+    decoding_started_rx.recv().expect("decode started");
+    let mid_load = state
+        .with_audio_session(|session| session.snapshot())
+        .expect("mid-load snapshot");
+    assert!(!mid_load.is_playing);
+    assert_eq!(mid_load.track_id, None);
+
+    release_decode_tx.send(()).expect("release decode");
+    let loaded = handle.join().expect("join load").expect("second load ok");
+    assert_eq!(loaded.track_id, track2_id);
+    assert!(!loaded.snapshot.is_playing);
+}
+
+#[test]
+fn keeps_the_newly_loaded_track_even_if_an_earlier_track_finishes_loading_late() {
+    let temp = TempDir::new().expect("tempdir");
+    let path1 = temp.path().join("slow.flac");
+    let path2 = temp.path().join("fast.flac");
+    std::fs::write(&path1, b"slow-version-bytes").expect("write slow");
+    std::fs::write(&path2, b"fast-version-bytes").expect("write fast");
+
+    let state = Arc::new(AppState::in_memory().expect("in-memory state"));
+    let (slow_id, fast_id) = state
+        .with_library(|store| {
+            let (song, t1) =
+                store.import_track_as_song(&path1, Some("Song"), Some("Slow"), None)?;
+            let t2 = store.add_version(&song.id, &path2, Some("Fast"), None)?;
+            Ok((t1.id, t2.id))
+        })
+        .expect("seed tracks");
+
+    let (slow_started_tx, slow_started_rx) = mpsc::channel();
+    let (release_slow_tx, release_slow_rx) = mpsc::channel();
+    let slow_state = Arc::clone(&state);
+    let slow_id_worker = slow_id.clone();
+    let slow_handle = std::thread::spawn(move || {
+        load_track_audio_with_decoder(&slow_state, slow_id_worker, 64, |_| {
+            slow_started_tx.send(()).expect("signal slow decode");
+            release_slow_rx.recv().expect("release slow decode");
+            Ok(synthetic_audio(10_000, 0.25))
+        })
+    });
+
+    slow_started_rx.recv().expect("slow decode in flight");
+    let fast_loaded = load_track_audio_with_decoder(&state, fast_id.clone(), 64, |_| {
+        Ok(synthetic_audio(25_000, 0.75))
+    })
+    .expect("fast load succeeds");
+    assert_eq!(fast_loaded.track_id, fast_id);
+
+    release_slow_tx.send(()).expect("finish slow decode late");
+    let _ = slow_handle
+        .join()
+        .expect("join slow load")
+        .expect("slow call ok");
+
+    let current = state
+        .with_audio_session(|session| session.snapshot())
+        .expect("current snapshot");
+    assert_eq!(current.track_id.as_deref(), Some(fast_id.as_str()));
+    assert_eq!(current.duration_ms, 25_000);
+}
+
+#[test]
+fn keeps_playback_unloaded_even_if_an_earlier_track_load_finishes_late() {
+    let temp = TempDir::new().expect("tempdir");
+    let path1 = temp.path().join("pending.flac");
+    std::fs::write(&path1, b"pending-version-bytes").expect("write pending");
+
+    let state = Arc::new(AppState::in_memory().expect("in-memory state"));
+    let track_id = state
+        .with_library(|store| {
+            let (_, t1) =
+                store.import_track_as_song(&path1, Some("Song"), Some("Pending"), None)?;
+            Ok(t1.id)
+        })
+        .expect("seed track");
+
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let worker_state = Arc::clone(&state);
+    let worker_track_id = track_id.clone();
+    let handle = std::thread::spawn(move || {
+        load_track_audio_with_decoder(&worker_state, worker_track_id, 64, |_| {
+            started_tx.send(()).expect("signal decode start");
+            release_rx.recv().expect("release decode");
+            Ok(synthetic_audio(12_000, 0.4))
+        })
+    });
+
+    started_rx.recv().expect("decode in flight");
+    let unloaded = unload_track_audio_state(&state).expect("unload ok");
+    assert_eq!(unloaded.track_id, None);
+
+    release_tx.send(()).expect("finish decode");
+    let _ = handle.join().expect("join load").expect("load call ok");
+
+    let current = state
+        .with_audio_session(|session| session.snapshot())
+        .expect("current snapshot");
+    assert_eq!(current.track_id, None);
+    assert!(!current.is_playing);
 }

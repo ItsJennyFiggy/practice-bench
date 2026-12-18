@@ -2,6 +2,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Checkpoint, Song, Track } from './lib/api';
 import { THEME_STORAGE_KEY } from './lib/theme';
+import * as waveformMath from './lib/waveform-math';
 
 const apiMocks = vi.hoisted(
   () =>
@@ -103,6 +104,26 @@ function makeCheckpoint(
 describe('App studio shell behavior', () => {
   let target: HTMLElement;
   let mounted: ReturnType<typeof mount> | null = null;
+  let activeLoadedTrackId: string | null = null;
+  let activeIsPlaying = false;
+
+  function stubLoadTrackAudio(
+    impl: (
+      trackId: string,
+      peakCount: number,
+    ) => Promise<
+      Awaited<ReturnType<typeof import('./lib/api').loadTrackAudio>>
+    >,
+  ) {
+    apiMocks.loadTrackAudio.mockImplementation(
+      async (trackId: string, peakCount: number) => {
+        const loaded = await impl(trackId, peakCount);
+        activeLoadedTrackId = loaded.track_id;
+        activeIsPlaying = loaded.snapshot.is_playing;
+        return loaded;
+      },
+    );
+  }
 
   beforeEach(() => {
     document.head.innerHTML = '<meta name="color-scheme" content="dark" />';
@@ -110,6 +131,8 @@ describe('App studio shell behavior', () => {
     document.documentElement.removeAttribute('data-theme');
     localStorage.clear();
     target = document.getElementById('app')!;
+    activeLoadedTrackId = null;
+    activeIsPlaying = false;
 
     for (const mockFn of Object.values(apiMocks)) {
       mockFn.mockReset();
@@ -128,9 +151,9 @@ describe('App studio shell behavior', () => {
       sample_rate: 48_000,
       channels: 2,
     });
-    let activeLoadedTrackId: string | null = null;
     apiMocks.unloadTrackAudio.mockImplementation(async () => {
       activeLoadedTrackId = null;
+      activeIsPlaying = false;
       return {
         track_id: null,
         is_playing: false,
@@ -139,16 +162,19 @@ describe('App studio shell behavior', () => {
         active_count_in: [],
       };
     });
-    apiMocks.setPlaying.mockImplementation(async (playing: boolean) => ({
-      track_id: activeLoadedTrackId,
-      is_playing: playing,
-      position_ms: 0,
-      duration_ms: activeLoadedTrackId ? 120_000 : 0,
-      active_count_in: [],
-    }));
+    apiMocks.setPlaying.mockImplementation(async (playing: boolean) => {
+      activeIsPlaying = playing;
+      return {
+        track_id: activeLoadedTrackId,
+        is_playing: activeIsPlaying,
+        position_ms: 0,
+        duration_ms: activeLoadedTrackId ? 120_000 : 0,
+        active_count_in: [],
+      };
+    });
     apiMocks.getTransportSnapshot.mockImplementation(async () => ({
       track_id: activeLoadedTrackId,
-      is_playing: false,
+      is_playing: activeIsPlaying,
       position_ms: 0,
       duration_ms: activeLoadedTrackId ? 120_000 : 0,
       active_count_in: [],
@@ -163,27 +189,24 @@ describe('App studio shell behavior', () => {
     apiMocks.setActiveTrack.mockImplementation(async (songId, trackId) =>
       makeSong(songId, 'Song', trackId),
     );
-    apiMocks.loadTrackAudio.mockImplementation(async (trackId: string) => {
-      activeLoadedTrackId = trackId;
-      return {
-        track_id: trackId,
+    stubLoadTrackAudio(async (trackId: string) => ({
+      track_id: trackId,
+      duration_ms: 120_000,
+      waveform: {
         duration_ms: 120_000,
-        waveform: {
-          duration_ms: 120_000,
-          sample_rate: 48_000,
-          channels: 2,
-          peaks: [0.5, 0.8],
-          rms: [0.25, 0.4],
-        },
-        snapshot: {
-          track_id: trackId,
-          is_playing: false,
-          position_ms: 0,
-          duration_ms: 120_000,
-          active_count_in: [],
-        },
-      };
-    });
+        sample_rate: 48_000,
+        channels: 2,
+        peaks: [0.5, 0.8],
+        rms: [0.25, 0.4],
+      },
+      snapshot: {
+        track_id: trackId,
+        is_playing: false,
+        position_ms: 0,
+        duration_ms: 120_000,
+        active_count_in: [],
+      },
+    }));
   });
 
   afterEach(() => {
@@ -611,5 +634,227 @@ describe('App studio shell behavior', () => {
       newPath: '/moved/Clair.flac',
       allowFingerprintMismatch: false,
     });
+  });
+
+  it('disables playback controls while switching to another track', async () => {
+    const t1 = makeTrack('t1', 's1', 'Original Master');
+    const t2 = makeTrack('t2', 's1', 'Piano Transcription');
+    let resolveSecondLoad!: (
+      value: Awaited<ReturnType<typeof import('./lib/api').loadTrackAudio>>,
+    ) => void;
+    const secondLoadPromise = new Promise<
+      Awaited<ReturnType<typeof import('./lib/api').loadTrackAudio>>
+    >((res) => {
+      resolveSecondLoad = res;
+    });
+
+    apiMocks.listSongs.mockResolvedValue([makeSong('s1', 'Alicia', 't1')]);
+    apiMocks.listTracks.mockResolvedValue([t1, t2]);
+    apiMocks.listCheckpoints.mockResolvedValue([makeCheckpoint('c1', 't1')]);
+    apiMocks.setActiveTrack.mockResolvedValue(makeSong('s1', 'Alicia', 't2'));
+    stubLoadTrackAudio(async (trackId: string) => {
+      if (trackId === 't1') {
+        return {
+          track_id: 't1',
+          duration_ms: 120_000,
+          waveform: {
+            duration_ms: 120_000,
+            sample_rate: 48_000,
+            channels: 2,
+            peaks: [0.5, 0.8],
+            rms: [0.25, 0.4],
+          },
+          snapshot: {
+            track_id: 't1',
+            is_playing: false,
+            position_ms: 0,
+            duration_ms: 120_000,
+            active_count_in: [],
+          },
+        };
+      }
+      return secondLoadPromise;
+    });
+
+    mounted = mount(App, { target });
+    await vi.waitFor(() => {
+      expect(apiMocks.loadTrackAudio).toHaveBeenCalledWith(
+        't1',
+        expect.any(Number),
+      );
+    });
+
+    const playBtn = target.querySelector<HTMLButtonElement>('#play-pause-btn')!;
+    const prevBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Previous checkpoint"]',
+    )!;
+    const restartBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Restart checkpoint"]',
+    )!;
+    const nextBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Next checkpoint"]',
+    )!;
+    expect(playBtn.disabled).toBe(false);
+    expect(prevBtn.disabled).toBe(false);
+
+    target
+      .querySelector<HTMLButtonElement>('[data-track-select-id="t2"]')
+      ?.click();
+    await vi.waitFor(() => {
+      expect(apiMocks.loadTrackAudio).toHaveBeenCalledWith(
+        't2',
+        expect.any(Number),
+      );
+    });
+
+    expect(playBtn.disabled).toBe(true);
+    expect(prevBtn.disabled).toBe(true);
+    expect(restartBtn.disabled).toBe(true);
+    expect(nextBtn.disabled).toBe(true);
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: ' ',
+        code: 'Space',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await tick();
+    expect(apiMocks.setPlaying).not.toHaveBeenCalled();
+
+    resolveSecondLoad({
+      track_id: 't2',
+      duration_ms: 90_000,
+      waveform: {
+        duration_ms: 90_000,
+        sample_rate: 48_000,
+        channels: 2,
+        peaks: [0.4, 0.9],
+        rms: [0.2, 0.45],
+      },
+      snapshot: {
+        track_id: 't2',
+        is_playing: false,
+        position_ms: 0,
+        duration_ms: 90_000,
+        active_count_in: [],
+      },
+    });
+    await vi.waitFor(() => {
+      expect(playBtn.disabled).toBe(false);
+    });
+  });
+
+  it('renders the new track waveform peaks after switching tracks mid-play', async () => {
+    const paintSpy = vi.spyOn(waveformMath, 'paintWaveformCanvas');
+    const t1 = makeTrack('t1', 's1', 'Original Master');
+    const t2 = makeTrack('t2', 's1', 'Piano Transcription');
+    let resolveSecondLoad!: (
+      value: Awaited<ReturnType<typeof import('./lib/api').loadTrackAudio>>,
+    ) => void;
+    const secondLoadPromise = new Promise<
+      Awaited<ReturnType<typeof import('./lib/api').loadTrackAudio>>
+    >((res) => {
+      resolveSecondLoad = res;
+    });
+
+    apiMocks.listSongs.mockResolvedValue([makeSong('s1', 'Alicia', 't1')]);
+    apiMocks.listTracks.mockResolvedValue([t1, t2]);
+    apiMocks.setActiveTrack.mockResolvedValue(makeSong('s1', 'Alicia', 't2'));
+    stubLoadTrackAudio(async (trackId: string) => {
+      if (trackId === 't1') {
+        return {
+          track_id: 't1',
+          duration_ms: 120_000,
+          waveform: {
+            duration_ms: 120_000,
+            sample_rate: 48_000,
+            channels: 2,
+            peaks: [0.5, 0.8],
+            rms: [0.25, 0.4],
+          },
+          snapshot: {
+            track_id: 't1',
+            is_playing: false,
+            position_ms: 0,
+            duration_ms: 120_000,
+            active_count_in: [],
+          },
+        };
+      }
+      return secondLoadPromise;
+    });
+
+    mounted = mount(App, { target });
+    await vi.waitFor(() => {
+      expect(apiMocks.loadTrackAudio).toHaveBeenCalledWith(
+        't1',
+        expect.any(Number),
+      );
+    });
+
+    const playBtn = target.querySelector<HTMLButtonElement>('#play-pause-btn')!;
+    playBtn.click();
+    await vi.waitFor(() => {
+      expect(apiMocks.setPlaying).toHaveBeenCalledWith(true);
+      expect(playBtn.getAttribute('aria-label')).toBe('Pause playback');
+    });
+    // Before switching, t1 peaks must still be painted while playing.
+    expect(paintSpy).toHaveBeenLastCalledWith(
+      expect.any(HTMLCanvasElement),
+      expect.any(HTMLElement),
+      expect.objectContaining({ peaks: [0.5, 0.8], rms: [0.25, 0.4] }),
+    );
+    paintSpy.mockClear();
+
+    target
+      .querySelector<HTMLButtonElement>('[data-track-select-id="t2"]')
+      ?.click();
+    await vi.waitFor(() => {
+      expect(apiMocks.loadTrackAudio).toHaveBeenCalledWith(
+        't2',
+        expect.any(Number),
+      );
+    });
+
+    // Mid-switch: controls stay disabled and switching clears stale t1 peaks.
+    expect(playBtn.disabled).toBe(true);
+    expect(paintSpy).toHaveBeenLastCalledWith(
+      expect.any(HTMLCanvasElement),
+      expect.any(HTMLElement),
+      expect.objectContaining({ peaks: [], rms: [] }),
+    );
+
+    paintSpy.mockClear();
+    resolveSecondLoad({
+      track_id: 't2',
+      duration_ms: 90_000,
+      waveform: {
+        duration_ms: 90_000,
+        sample_rate: 48_000,
+        channels: 2,
+        peaks: [0.4, 0.9],
+        rms: [0.2, 0.45],
+      },
+      snapshot: {
+        track_id: 't2',
+        is_playing: false,
+        position_ms: 0,
+        duration_ms: 90_000,
+        active_count_in: [],
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(playBtn.disabled).toBe(false);
+      expect(paintSpy).toHaveBeenCalledWith(
+        expect.any(HTMLCanvasElement),
+        expect.any(HTMLElement),
+        expect.objectContaining({ peaks: [0.4, 0.9], rms: [0.2, 0.45] }),
+      );
+    });
+    expect(target.querySelector('.ruler-tick:last-child')?.textContent).toBe(
+      '01:30.0',
+    );
   });
 });

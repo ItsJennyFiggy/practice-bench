@@ -6,6 +6,7 @@ pub mod preferences;
 use std::fmt;
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
@@ -135,6 +136,7 @@ pub struct AppState {
     library: Mutex<LibraryStore>,
     audio_session: Mutex<PlaybackSession>,
     audio_host: AudioOutputHost,
+    audio_load_gen: AtomicU64,
     midi_runtime: Arc<Mutex<MidiRuntime>>,
     midi_session: Mutex<Option<LiveMidiSession>>,
     midi_lifecycle: Mutex<()>,
@@ -163,6 +165,7 @@ impl AppState {
             library: Mutex::new(store),
             audio_session: Mutex::new(audio_session),
             audio_host,
+            audio_load_gen: AtomicU64::new(0),
             midi_runtime: Arc::new(Mutex::new(MidiRuntime::new())),
             midi_session: Mutex::new(None),
             midi_lifecycle: Mutex::new(()),
@@ -196,6 +199,14 @@ impl AppState {
 
     pub fn audio_host(&self) -> &AudioOutputHost {
         &self.audio_host
+    }
+
+    pub fn begin_audio_load(&self) -> u64 {
+        self.audio_load_gen.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    pub fn is_current_audio_load(&self, generation: u64) -> bool {
+        self.audio_load_gen.load(Ordering::Acquire) == generation
     }
 
     /// Executes `f` under the MIDI runtime lock, mapping poison and bridge errors to `AppError`.
