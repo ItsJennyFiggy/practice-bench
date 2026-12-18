@@ -205,3 +205,90 @@ fn list_checkpoints_rejects_unknown_track() {
         }
     ));
 }
+
+#[test]
+fn add_checkpoint_accepts_maximum_count_in_beats() {
+    let mut env = TestEnv::new();
+    let audio = env.audio("sonata.wav", b"sonata");
+    let (_, track) = env
+        .store
+        .import_track_as_song(&audio, Some("Sonata"), None, Some(120.0))
+        .expect("import");
+
+    let max_ok = env
+        .store
+        .add_checkpoint(&track.id, "Bridge", 12_000, None, 64, false)
+        .expect("64 count-in beats should succeed");
+    assert_eq!(max_ok.count_in_beats, 64);
+
+    let checkpoints = env.store.list_checkpoints(&track.id).expect("list");
+    assert_eq!(checkpoints.len(), 1);
+    assert_eq!(checkpoints[0].count_in_beats, 64);
+}
+
+#[test]
+fn update_checkpoint_accepts_maximum_count_in_beats() {
+    let mut env = TestEnv::new();
+    let audio = env.audio("sonata.wav", b"sonata");
+    let (_, track) = env
+        .store
+        .import_track_as_song(&audio, Some("Sonata"), None, Some(120.0))
+        .expect("import");
+    let seeded = env
+        .store
+        .add_checkpoint(&track.id, "Bridge", 12_000, None, 4, false)
+        .expect("seed checkpoint");
+
+    let updated = env
+        .store
+        .update_checkpoint(&seeded.id, "Bridge", 12_000, None, 64, false)
+        .expect("64 count-in beats should succeed on update");
+    assert_eq!(updated.count_in_beats, 64);
+
+    let checkpoints = env.store.list_checkpoints(&track.id).expect("list");
+    assert_eq!(checkpoints[0].count_in_beats, 64);
+}
+
+#[test]
+fn add_checkpoint_rejects_count_in_beats_above_maximum() {
+    let mut env = TestEnv::new();
+    let audio = env.audio("sonata.wav", b"sonata");
+    let (_, track) = env
+        .store
+        .import_track_as_song(&audio, Some("Sonata"), None, Some(120.0))
+        .expect("import");
+    env.store
+        .add_checkpoint(&track.id, "Intro", 0, None, 4, false)
+        .expect("seed existing checkpoint");
+
+    let err = env
+        .store
+        .add_checkpoint(&track.id, "Too Long", 15_000, None, 65, false)
+        .expect_err("65 count-in beats should be rejected on add");
+    assert!(matches!(err, LibraryError::InvalidInput(_)));
+    let checkpoints = env.store.list_checkpoints(&track.id).expect("list");
+    assert_eq!(checkpoints.len(), 1);
+    assert_eq!(checkpoints[0].name, "Intro");
+}
+
+#[test]
+fn update_checkpoint_rejects_count_in_beats_above_maximum() {
+    let mut env = TestEnv::new();
+    let audio = env.audio("sonata.wav", b"sonata");
+    let (_, track) = env
+        .store
+        .import_track_as_song(&audio, Some("Sonata"), None, Some(120.0))
+        .expect("import");
+    let seeded = env
+        .store
+        .add_checkpoint(&track.id, "Bridge", 12_000, None, 64, false)
+        .expect("seed checkpoint");
+
+    let err = env
+        .store
+        .update_checkpoint(&seeded.id, "Bridge", 12_000, None, 65, false)
+        .expect_err("65 count-in beats should be rejected on update");
+    assert!(matches!(err, LibraryError::InvalidInput(_)));
+    let checkpoints = env.store.list_checkpoints(&track.id).expect("list");
+    assert_eq!(checkpoints[0].count_in_beats, 64);
+}

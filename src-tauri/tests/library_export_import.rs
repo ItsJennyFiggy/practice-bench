@@ -408,3 +408,64 @@ fn export_rejects_directory_path_without_leaving_temp_files() {
         .collect();
     assert!(entries.is_empty());
 }
+
+#[test]
+fn import_accepts_checkpoint_with_maximum_count_in_beats() {
+    let mut env = TestEnv::new();
+    let mut export = single_song_export("Nocturne", "/music/nocturne.flac", "abc123");
+    export["songs"][0]["tracks"][0]["checkpoints"] = json!([
+        {
+            "name": "Long Count-In",
+            "timestamp_ms": 1000,
+            "bpm_override": null,
+            "count_in_beats": 64,
+            "cue_during_playback": false
+        }
+    ]);
+    let path = env.export_file("max-count-in.json", &export);
+
+    let summary = env
+        .store
+        .import_library_from_file(&path)
+        .expect("64 count-in beats should import cleanly");
+    assert_eq!(summary.songs_imported, 1);
+
+    let songs = env.store.list_songs().expect("songs");
+    let tracks = env.store.list_tracks(&songs[0].id).expect("tracks");
+    let checkpoints = env
+        .store
+        .list_checkpoints(&tracks[0].id)
+        .expect("checkpoints");
+    assert_eq!(checkpoints.len(), 1);
+    assert_eq!(checkpoints[0].count_in_beats, 64);
+}
+
+#[test]
+fn import_rejects_checkpoint_with_count_in_beats_above_maximum_without_changes() {
+    let mut env = TestEnv::new();
+    let existing_audio = env.audio("existing.wav", b"existing audio");
+    let (existing_song, _) = env
+        .store
+        .import_track_as_song(&existing_audio, Some("Existing"), None, None)
+        .expect("seed existing song");
+
+    let mut export = single_song_export("Nocturne", "/music/nocturne.flac", "abc123");
+    export["songs"][0]["tracks"][0]["checkpoints"] = json!([
+        {
+            "name": "Too Long",
+            "timestamp_ms": 1000,
+            "bpm_override": null,
+            "count_in_beats": 65,
+            "cue_during_playback": false
+        }
+    ]);
+    let path = env.export_file("invalid-count-in.json", &export);
+
+    let err = env
+        .store
+        .import_library_from_file(&path)
+        .expect_err("count_in_beats above 64 should fail import");
+
+    assert!(matches!(err, LibraryError::InvalidExport(_)));
+    assert_eq!(env.store.list_songs().expect("songs"), [existing_song]);
+}
