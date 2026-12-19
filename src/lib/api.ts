@@ -80,6 +80,7 @@ export type PracticeAction =
   | 'NextTrack'
   | 'LoopToggle'
   | 'PrevCheckpoint'
+  | 'RestartCheckpoint'
   | 'NextCheckpoint'
   | 'MetronomeToggle';
 

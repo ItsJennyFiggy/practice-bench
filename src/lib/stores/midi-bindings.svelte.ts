@@ -27,6 +27,7 @@ export const PRACTICE_ACTIONS: readonly PracticeAction[] = [
   'NextTrack',
   'LoopToggle',
   'PrevCheckpoint',
+  'RestartCheckpoint',
   'NextCheckpoint',
   'MetronomeToggle',
 ];
