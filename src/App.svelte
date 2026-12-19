@@ -13,12 +13,14 @@
     type CheckpointPatch,
   } from './lib/components/CheckpointsPanel.svelte';
   import EmptyState from './lib/components/EmptyState.svelte';
+  import MidiMapDrawer from './lib/components/MidiMapDrawer.svelte';
   import SongsRail from './lib/components/SongsRail.svelte';
   import StageHeader from './lib/components/StageHeader.svelte';
   import TransportDock from './lib/components/TransportDock.svelte';
   import WaveformTimeline from './lib/components/WaveformTimeline.svelte';
   import { planAudioDrop, type DropTarget } from './lib/drop-routing';
   import { formatTimecode } from './lib/format';
+  import type { MidiMapScope } from './lib/midi-learn';
   import {
     createPreviewFixture,
     resolvePreviewMode,
@@ -26,6 +28,8 @@
   } from './lib/preview-fixtures';
   import { createAudioSettingsStore } from './lib/stores/audio-settings.svelte';
   import { createLibraryStore } from './lib/stores/library.svelte';
+  import { createMidiBindingsStore } from './lib/stores/midi-bindings.svelte';
+  import { createMidiStore } from './lib/stores/midi.svelte';
   import { createTransportStore } from './lib/stores/transport.svelte';
   import {
     applyTheme,
@@ -72,9 +76,12 @@
   const library = createLibraryStore(api);
   const transport = createTransportStore(api);
   const audioSettings = createAudioSettingsStore(api);
+  const midi = createMidiStore(api);
+  const midiBindings = createMidiBindingsStore(api);
 
   let sidebarOpen = $state(true);
   let theme = $state<ThemeMode>(readStoredTheme());
+  let midiMapScope = $state<MidiMapScope>('global');
   let tracksBySongId = $state<Record<string, Track[]>>(
     previewFixture ? previewFixture.tracksBySongId : {},
   );
@@ -103,6 +110,7 @@
   let audioLoadSeq = 0;
   let transportActionSeq = 0;
   let lastLoadedAudioKey: string | null = null;
+  let lastSyncedMidiSongId: string | null | undefined = undefined;
   let rafId: number | null = null;
   let lastFrameAt = 0;
   let lastPollAt = 0;
@@ -196,6 +204,8 @@
   let activeOutput = $derived(
     previewState ? previewState.activeOutput : audioSettings.activeOutput,
   );
+  let midiMapOpen = $derived(midiBindings.mapModeActive);
+  let showInspector = $derived(songs.length > 0 || midiMapOpen);
   let activeErrorMessage = $derived(
     previewState
       ? null
@@ -203,6 +213,8 @@
           library.error?.message ??
           transport.error?.message ??
           audioSettings.error?.message ??
+          midi.error?.message ??
+          midiBindings.error?.message ??
           null),
   );
 
@@ -211,11 +223,30 @@
     library.clearError();
     transport.clearError();
     audioSettings.clearError();
+    midi.clearError();
+    midiBindings.clearError();
   }
 
   function recordUnexpectedError(error: unknown): void {
-    if (!library.error && !transport.error && !audioSettings.error) {
+    if (
+      !library.error &&
+      !transport.error &&
+      !audioSettings.error &&
+      !midi.error &&
+      !midiBindings.error
+    ) {
       actionErrorMessage = api.toAppError(error).message;
+    }
+  }
+
+  function toggleMidiMapMode(): void {
+    if (midiBindings.mapModeActive) {
+      midiBindings.exitMapMode();
+      return;
+    }
+    midiBindings.enterMapMode();
+    if (!previewState) {
+      void Promise.allSettled([midi.refreshPorts(), midi.refreshStatus()]);
     }
   }
 
@@ -343,6 +374,23 @@
         [songId]: [...currentTracks],
       };
     }
+  });
+
+  $effect(() => {
+    if (previewState) {
+      return;
+    }
+    const songId = activeSong?.id ?? null;
+    if (songId === null && untrack(() => midiMapScope) !== 'global') {
+      midiMapScope = 'global';
+    }
+    if (songId === lastSyncedMidiSongId) {
+      return;
+    }
+    lastSyncedMidiSongId = songId;
+    untrack(() => {
+      void midiBindings.loadForSong(songId).catch(() => {});
+    });
   });
 
   $effect(() => {
@@ -477,6 +525,8 @@
     void Promise.allSettled([
       refreshWorkspace(),
       audioSettings.refreshOutputDevices(),
+      midi.refreshPorts(),
+      midi.refreshStatus(),
     ]);
 
     void (async () => {
@@ -538,6 +588,15 @@
         (el instanceof HTMLElement && el.isContentEditable) ||
         Boolean(el?.closest('dialog, [role="menu"]'))
       ) {
+        return;
+      }
+      if (event.key === 'Escape' && midiMapOpen) {
+        event.preventDefault();
+        if (midiBindings.armedTarget !== null) {
+          midiBindings.cancelArm();
+        } else {
+          midiBindings.exitMapMode();
+        }
         return;
       }
       if (
@@ -1117,6 +1176,7 @@
     {outputDevices}
     {preferredDevice}
     {activeOutput}
+    {midiMapOpen}
     initialVolumeOpen={previewState?.initialVolumeOpen ?? false}
     onToggleSidebar={() => {
       sidebarOpen = !sidebarOpen;
@@ -1155,13 +1215,37 @@
         await audioSettings.refreshOutputDevices();
       }
     }}
+    onToggleMidiMap={toggleMidiMapMode}
     onToggleTheme={toggleTheme}
   />
+
+  {#if midiMapOpen}
+    <div class="midi-map-banner" role="region" aria-label="MIDI Map Mode">
+      <div class="midi-map-banner-left">
+        <span class="midi-map-banner-dot" aria-hidden="true"></span>
+        <span class="midi-map-banner-title">MIDI MAP MODE</span>
+        <span class="midi-map-banner-copy">
+          {#if midiBindings.armedTarget}
+            Listening — press a MIDI key, chord, or pedal to bind.
+          {:else}
+            Select an action in the drawer to bind a MIDI key, chord, or pedal.
+          {/if}
+        </span>
+      </div>
+      <button
+        type="button"
+        class="midi-map-done-btn"
+        onclick={() => midiBindings.exitMapMode()}
+      >
+        Done (Esc)
+      </button>
+    </div>
+  {/if}
 
   <div
     class="workspace-grid"
     class:is-rail-collapsed={!sidebarOpen}
-    class:is-empty={songs.length === 0}
+    class:is-empty={!showInspector}
   >
     {#if sidebarOpen}
       <div id="songs-rail" class="rail-pane">
@@ -1419,26 +1503,95 @@
       {/if}
     </main>
 
-    {#if songs.length > 0}
+    {#if showInspector}
       <div class="inspector-pane">
-        <CheckpointsPanel
-          {checkpoints}
-          activeCheckpointId={selectedCheckpointId}
-          hasActiveTrack={activeTrack !== null}
-          {durationMs}
-          trackDefaultBpm={activeTrack?.default_bpm ?? null}
-          onSelectCheckpoint={(cp) => void handleSelectCheckpoint(cp)}
-          onAddCheckpoint={handleAddCheckpoint}
-          onUpdateCheckpoint={handleUpdateCheckpoint}
-          onDeleteCheckpoint={handleDeleteCheckpoint}
-        />
+        {#if midiMapOpen}
+          <MidiMapDrawer
+            activeSongId={activeSong?.id ?? null}
+            activeSongTitle={activeSong?.title ?? null}
+            effectiveBindings={midiBindings.effectiveBindings}
+            armedTarget={midiBindings.armedTarget}
+            ports={midi.ports}
+            connectionState={midi.status}
+            preferredPort={midi.preferredPort}
+            monitorEntries={midi.monitorEntries}
+            scope={midiMapScope}
+            onScopeChange={(next) => {
+              midiMapScope = next;
+            }}
+            onArmAction={(action, scope) => {
+              if (scope === 'song') {
+                midiBindings.armSongAction(action);
+              } else {
+                midiBindings.armGlobalAction(action);
+              }
+            }}
+            onCancelArm={() => midiBindings.cancelArm()}
+            onClearGlobal={async (action) => {
+              clearAllErrors();
+              await midiBindings.removeGlobalBinding(action);
+            }}
+            onDisableForSong={async (action) => {
+              if (!activeSong) {
+                return;
+              }
+              clearAllErrors();
+              await midiBindings.saveSongOverride({
+                songId: activeSong.id,
+                action,
+                disabled: true,
+              });
+            }}
+            onResetSongOverride={async (action) => {
+              if (!activeSong) {
+                return;
+              }
+              clearAllErrors();
+              await midiBindings.resetSongOverride(activeSong.id, action);
+            }}
+            onSelectPort={async (portName) => {
+              clearAllErrors();
+              await midi.selectPort(portName);
+            }}
+            onRefreshPorts={async () => {
+              await midi.refreshPorts();
+            }}
+            onClearMonitor={async () => {
+              clearAllErrors();
+              await midi.clearMonitor();
+            }}
+          />
+        {:else}
+          <CheckpointsPanel
+            {checkpoints}
+            activeCheckpointId={selectedCheckpointId}
+            hasActiveTrack={activeTrack !== null}
+            {durationMs}
+            trackDefaultBpm={activeTrack?.default_bpm ?? null}
+            onSelectCheckpoint={(cp) => void handleSelectCheckpoint(cp)}
+            onAddCheckpoint={handleAddCheckpoint}
+            onUpdateCheckpoint={handleUpdateCheckpoint}
+            onDeleteCheckpoint={handleDeleteCheckpoint}
+          />
+        {/if}
       </div>
     {/if}
   </div>
 
   <footer class="bottom-bar">
     <div class="bottom-left">
-      {#if isActiveTrackOffline}
+      {#if midiMapOpen}
+        <span class="midi-mode-status">
+          <span class="midi-mode-status-dot" aria-hidden="true"></span>
+          <span>
+            {#if midiBindings.armedTarget}
+              Listening for MIDI input — press Esc to cancel
+            {:else}
+              MIDI Map Mode — press Esc to exit
+            {/if}
+          </span>
+        </span>
+      {:else if isActiveTrackOffline}
         <span class="offline-status">
           <span class="offline-status-dot" aria-hidden="true"></span>
           <span>File unreachable — checkpoints preserved</span>
@@ -1569,6 +1722,79 @@
     overflow: hidden;
     background: var(--color-surface-canvas);
     color: var(--color-ink-primary);
+  }
+
+  .midi-map-banner {
+    height: 24px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-sm);
+    padding: 0 var(--space-md);
+    background: color-mix(
+      in srgb,
+      var(--color-accent-midi) 15%,
+      var(--color-surface-panel)
+    );
+    border-bottom: 1px solid
+      color-mix(in srgb, var(--color-accent-midi) 35%, transparent);
+  }
+
+  .midi-map-banner-left {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    min-width: 0;
+  }
+
+  .midi-map-banner-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: var(--radius-full);
+    background: var(--color-accent-midi);
+    flex: none;
+  }
+
+  .midi-map-banner-title {
+    font-family: var(--font-sans);
+    font-size: var(--text-label-sm-size);
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-accent-midi);
+    flex: none;
+  }
+
+  .midi-map-banner-copy {
+    font-family: var(--font-sans);
+    font-size: var(--text-label-sm-size);
+    color: var(--color-ink-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .midi-map-done-btn {
+    height: 18px;
+    padding: 0 var(--space-sm);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-accent-midi);
+    background: var(--color-surface-elevated);
+    color: var(--color-ink-primary);
+    font-family: var(--font-sans);
+    font-size: var(--text-label-sm-size);
+    font-weight: 500;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    cursor: pointer;
+  }
+
+  .midi-map-done-btn:hover {
+    background: var(--color-surface-hover);
   }
 
   .workspace-grid {
@@ -1772,7 +1998,8 @@
     text-overflow: ellipsis;
   }
 
-  .offline-status {
+  .offline-status,
+  .midi-mode-status {
     display: inline-flex;
     align-items: center;
     gap: var(--space-xs);
@@ -1784,11 +2011,16 @@
     text-overflow: ellipsis;
   }
 
-  .offline-status-dot {
+  .offline-status-dot,
+  .midi-mode-status-dot {
     width: 7px;
     height: 7px;
     border-radius: var(--radius-full);
     background: var(--color-accent-error);
+  }
+
+  .midi-mode-status-dot {
+    background: var(--color-accent-midi);
   }
 
   .bottom-right {
