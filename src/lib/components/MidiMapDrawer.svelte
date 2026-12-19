@@ -1,24 +1,28 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import type { MidiConnectionState, PracticeAction } from '../api';
   import type { MidiLearnTarget, MidiMapScope } from '../midi-learn';
   import type { EffectiveMidiBinding } from '../stores/midi-bindings.svelte';
 
-  export interface MidiActionDefinition {
+  interface MidiActionDefinition {
     readonly action: PracticeAction;
     readonly label: string;
   }
 
-  export const MAPPABLE_MIDI_ACTIONS: readonly MidiActionDefinition[] = [
+  const MAPPABLE_MIDI_ACTIONS: readonly MidiActionDefinition[] = [
     { action: 'PlayPause', label: 'Play / Pause' },
     { action: 'PrevCheckpoint', label: 'Previous checkpoint' },
     { action: 'RestartCheckpoint', label: 'Restart checkpoint' },
     { action: 'NextCheckpoint', label: 'Next checkpoint' },
   ];
 
+  const PORT_REFRESH_THROTTLE_MS = 2000;
+
   interface Props {
     activeSongId: string | null;
     activeSongTitle: string | null;
     effectiveBindings: readonly EffectiveMidiBinding[];
+    bindingsStatus?: 'ready' | 'loading' | 'error';
     armedTarget: MidiLearnTarget | null;
     ports: readonly string[];
     connectionState: MidiConnectionState;
@@ -40,6 +44,7 @@
     activeSongId,
     activeSongTitle,
     effectiveBindings,
+    bindingsStatus = 'ready',
     armedTarget,
     ports,
     connectionState,
@@ -58,9 +63,21 @@
   }: Props = $props();
 
   let internalScope = $state<MidiMapScope>('global');
+  let drawerEl = $state<HTMLElement | null>(null);
+  let globalTabEl = $state<HTMLButtonElement | null>(null);
+  let songTabEl = $state<HTMLButtonElement | null>(null);
+  let lastArmedTarget: MidiLearnTarget | null = null;
+  let lastPortRefreshAt = -Infinity;
 
   let activeScope = $derived<MidiMapScope>(
     activeSongId === null ? 'global' : (controlledScope ?? internalScope),
+  );
+
+  let isSongScopePending = $derived(
+    activeScope === 'song' && bindingsStatus === 'loading',
+  );
+  let isSongScopeError = $derived(
+    activeScope === 'song' && bindingsStatus === 'error',
   );
 
   let bindingByAction = $derived.by(() => {
@@ -95,10 +112,13 @@
   );
 
   let songOverrideCount = $derived(
-    rows.filter(
-      (row) =>
-        row.binding.origin === 'override' || row.binding.origin === 'disabled',
-    ).length,
+    bindingsStatus === 'ready'
+      ? rows.filter(
+          (row) =>
+            row.binding.origin === 'override' ||
+            row.binding.origin === 'disabled',
+        ).length
+      : 0,
   );
 
   let connectedPortName = $derived(
@@ -130,6 +150,37 @@
 
   let recentMonitorEntries = $derived(monitorEntries.slice(-2).reverse());
 
+  $effect(() => {
+    const current = armedTarget;
+    const scope = activeScope;
+    const prev = lastArmedTarget;
+    lastArmedTarget = current;
+
+    if (current !== null && current.scope === scope) {
+      void tick().then(() => {
+        const cancelBtn = drawerEl?.querySelector<HTMLButtonElement>(
+          `[data-midi-action="${current.action}"] .row-cancel-btn`,
+        );
+        cancelBtn?.focus();
+      });
+    } else if (current === null && prev !== null && prev.scope === scope) {
+      const activeEl = document.activeElement;
+      const isOnScopeTab = activeEl?.getAttribute('role') === 'tab';
+      const focusWasLostOrInDrawer =
+        activeEl === null ||
+        activeEl === document.body ||
+        Boolean(drawerEl?.contains(activeEl));
+      if (focusWasLostOrInDrawer && !isOnScopeTab) {
+        void tick().then(() => {
+          const triggerBtn = drawerEl?.querySelector<HTMLButtonElement>(
+            `[data-midi-action="${prev.action}"] .row-trigger-btn`,
+          );
+          triggerBtn?.focus();
+        });
+      }
+    }
+  });
+
   function selectScope(next: MidiMapScope): void {
     if (next === 'song' && activeSongId === null) {
       return;
@@ -139,6 +190,52 @@
     }
     internalScope = next;
     onScopeChange?.(next);
+  }
+
+  function focusScopeTab(scope: MidiMapScope): void {
+    if (scope === 'song') {
+      songTabEl?.focus();
+    } else {
+      globalTabEl?.focus();
+    }
+  }
+
+  function handleScopeTabKeydown(event: KeyboardEvent): void {
+    const enabledScopes: MidiMapScope[] =
+      activeSongId === null ? ['global'] : ['global', 'song'];
+    const currentIndex = Math.max(0, enabledScopes.indexOf(activeScope));
+    let nextScope: MidiMapScope | null = null;
+
+    if (event.key === 'ArrowRight') {
+      nextScope = enabledScopes[(currentIndex + 1) % enabledScopes.length];
+    } else if (event.key === 'ArrowLeft') {
+      nextScope =
+        enabledScopes[
+          (currentIndex - 1 + enabledScopes.length) % enabledScopes.length
+        ];
+    } else if (event.key === 'Home') {
+      nextScope = enabledScopes[0];
+    } else if (event.key === 'End') {
+      nextScope = enabledScopes[enabledScopes.length - 1];
+    }
+
+    if (nextScope !== null) {
+      event.preventDefault();
+      selectScope(nextScope);
+      focusScopeTab(nextScope);
+    }
+  }
+
+  function handlePortSelectFocus(): void {
+    if (!onRefreshPorts) {
+      return;
+    }
+    const now = Date.now();
+    if (now - lastPortRefreshAt < PORT_REFRESH_THROTTLE_MS) {
+      return;
+    }
+    lastPortRefreshAt = now;
+    safeInvoke(onRefreshPorts);
   }
 
   function isRowArmed(action: PracticeAction): boolean {
@@ -161,33 +258,51 @@
   }
 </script>
 
-<aside class="midi-drawer" aria-label="MIDI Mappings Inspector">
+<aside
+  bind:this={drawerEl}
+  class="midi-drawer"
+  aria-label="MIDI Mappings Inspector"
+>
   <div class="drawer-header">
     <div class="drawer-title-row">
       <h2 class="drawer-title">MIDI MAPPINGS</h2>
-      <span class="bound-count tabular-nums">{boundCount} bound</span>
+      {#if isSongScopePending}
+        <span class="bound-count tabular-nums">Loading…</span>
+      {:else if !isSongScopeError}
+        <span class="bound-count tabular-nums">{boundCount} bound</span>
+      {/if}
     </div>
 
     <div class="scope-tabs" role="tablist" aria-label="Mapping scope">
       <button
+        bind:this={globalTabEl}
+        id="midi-scope-tab-global"
         type="button"
         role="tab"
         class="scope-tab"
         class:is-selected={activeScope === 'global'}
         aria-selected={activeScope === 'global'}
+        aria-controls="midi-scope-panel"
+        tabindex={activeScope === 'global' ? 0 : -1}
         onclick={() => selectScope('global')}
+        onkeydown={handleScopeTabKeydown}
       >
         Global Defaults
       </button>
       <button
+        bind:this={songTabEl}
+        id="midi-scope-tab-song"
         type="button"
         role="tab"
         class="scope-tab"
         class:is-selected={activeScope === 'song'}
         aria-selected={activeScope === 'song'}
+        aria-controls="midi-scope-panel"
+        tabindex={activeScope === 'song' ? 0 : -1}
         disabled={activeSongId === null}
         title={activeSongTitle ? `This Song (${activeSongTitle})` : 'This Song'}
         onclick={() => selectScope('song')}
+        onkeydown={handleScopeTabKeydown}
       >
         {#if songOverrideCount > 0 && activeSongId !== null}
           <span
@@ -217,11 +332,7 @@
         class="device-select"
         aria-label="MIDI input device"
         value={selectedPortValue}
-        onfocus={() => {
-          if (onRefreshPorts) {
-            safeInvoke(onRefreshPorts);
-          }
-        }}
+        onfocus={handlePortSelectFocus}
         onchange={(event) => {
           const raw = event.currentTarget.value;
           safeInvoke(() => onSelectPort(raw.length > 0 ? raw : null));
@@ -244,123 +355,150 @@
     </div>
   </div>
 
-  <ul class="mapping-list" aria-label="MIDI action bindings">
-    {#each rows as row (row.action)}
-      {@const armed = isRowArmed(row.action)}
-      {@const globalLabel = row.binding.globalLabel}
-      {@const songOrigin = row.binding.origin}
-      <li
-        class="mapping-row"
-        class:is-armed={armed}
-        class:is-override={activeScope === 'song' &&
-          !armed &&
-          (songOrigin === 'override' || songOrigin === 'disabled')}
-        data-midi-action={row.action}
-      >
-        <div class="row-line-top">
-          <span class="action-name">{row.label}</span>
-          <div class="row-controls">
-            {#if armed}
-              <button type="button" class="row-text-btn" onclick={onCancelArm}>
-                Cancel
-              </button>
-            {:else if activeScope === 'global'}
-              {#if globalLabel !== null}
+  <div
+    id="midi-scope-panel"
+    class="mapping-panel"
+    role="tabpanel"
+    aria-labelledby={activeScope === 'global'
+      ? 'midi-scope-tab-global'
+      : 'midi-scope-tab-song'}
+  >
+    {#if isSongScopePending}
+      <div class="mapping-status" role="status" aria-live="polite">
+        Loading bindings…
+      </div>
+    {:else if isSongScopeError}
+      <div class="mapping-status is-error" role="status" aria-live="polite">
+        Unable to load bindings for this song.
+      </div>
+    {:else}
+      <ul class="mapping-list" aria-label="MIDI action bindings">
+        {#each rows as row (row.action)}
+          {@const armed = isRowArmed(row.action)}
+          {@const globalLabel = row.binding.globalLabel}
+          {@const songOrigin = row.binding.origin}
+          <li
+            class="mapping-row"
+            class:is-armed={armed}
+            class:is-override={activeScope === 'song' &&
+              !armed &&
+              (songOrigin === 'override' || songOrigin === 'disabled')}
+            data-midi-action={row.action}
+          >
+            <div class="row-line-top">
+              <span class="action-name">{row.label}</span>
+              <div class="row-controls">
+                {#if armed}
+                  <button
+                    type="button"
+                    class="row-text-btn row-cancel-btn"
+                    onclick={onCancelArm}
+                  >
+                    Cancel
+                  </button>
+                {:else if activeScope === 'global'}
+                  {#if globalLabel !== null}
+                    <button
+                      type="button"
+                      class="row-text-btn"
+                      aria-label="Clear global binding for {row.label}"
+                      onclick={() =>
+                        safeInvoke(() => onClearGlobal(row.action))}
+                    >
+                      Clear
+                    </button>
+                  {/if}
+                {:else if songOrigin === 'global'}
+                  <span class="origin-tag">Global</span>
+                  <span class="origin-sep" aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    class="row-text-btn"
+                    aria-label="Disable {row.label} for this song"
+                    onclick={() =>
+                      safeInvoke(() => onDisableForSong(row.action))}
+                  >
+                    Disable
+                  </button>
+                {:else if songOrigin === 'override' || songOrigin === 'disabled'}
+                  <span class="origin-tag">Override</span>
+                  <span class="origin-sep" aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    class="row-text-btn is-accent"
+                    aria-label="Reset {row.label} override"
+                    onclick={() =>
+                      safeInvoke(() => onResetSongOverride(row.action))}
+                  >
+                    Reset
+                  </button>
+                {/if}
+              </div>
+            </div>
+
+            <div class="row-line-bottom">
+              {#if armed}
+                <div class="listening-pill" role="status" aria-live="polite">
+                  <span class="listening-dot" aria-hidden="true"></span>
+                  <span class="listening-text">
+                    Press key, chord, or pedal…
+                  </span>
+                </div>
+              {:else if activeScope === 'global'}
+                {#if globalLabel !== null}
+                  <button
+                    type="button"
+                    class="binding-pill row-trigger-btn tabular-nums"
+                    aria-label="Rebind {row.label} ({globalLabel})"
+                    onclick={() => onArmAction(row.action, 'global')}
+                  >
+                    {globalLabel}
+                  </button>
+                {:else}
+                  <button
+                    type="button"
+                    class="bind-btn row-trigger-btn tabular-nums"
+                    aria-label="Bind {row.label}"
+                    onclick={() => onArmAction(row.action, 'global')}
+                  >
+                    + Bind
+                  </button>
+                {/if}
+              {:else if songOrigin === 'disabled'}
                 <button
                   type="button"
-                  class="row-text-btn"
-                  aria-label="Clear global binding for {row.label}"
-                  onclick={() => safeInvoke(() => onClearGlobal(row.action))}
+                  class="disabled-pill row-trigger-btn tabular-nums"
+                  aria-label="Bind {row.label} for this song"
+                  onclick={() => onArmAction(row.action, 'song')}
                 >
-                  Clear
+                  Disabled for song
+                </button>
+              {:else if row.binding.label !== null}
+                <button
+                  type="button"
+                  class="binding-pill row-trigger-btn tabular-nums"
+                  aria-label="Rebind {row.label} for this song ({row.binding
+                    .label})"
+                  onclick={() => onArmAction(row.action, 'song')}
+                >
+                  {row.binding.label}
+                </button>
+              {:else}
+                <button
+                  type="button"
+                  class="bind-btn row-trigger-btn tabular-nums"
+                  aria-label="Bind {row.label} for this song"
+                  onclick={() => onArmAction(row.action, 'song')}
+                >
+                  + Bind
                 </button>
               {/if}
-            {:else if songOrigin === 'global'}
-              <span class="origin-tag">Global</span>
-              <span class="origin-sep" aria-hidden="true">·</span>
-              <button
-                type="button"
-                class="row-text-btn"
-                aria-label="Disable {row.label} for this song"
-                onclick={() => safeInvoke(() => onDisableForSong(row.action))}
-              >
-                Disable
-              </button>
-            {:else if songOrigin === 'override' || songOrigin === 'disabled'}
-              <span class="origin-tag">Override</span>
-              <span class="origin-sep" aria-hidden="true">·</span>
-              <button
-                type="button"
-                class="row-text-btn is-accent"
-                aria-label="Reset {row.label} override"
-                onclick={() =>
-                  safeInvoke(() => onResetSongOverride(row.action))}
-              >
-                Reset
-              </button>
-            {/if}
-          </div>
-        </div>
-
-        <div class="row-line-bottom">
-          {#if armed}
-            <div class="listening-pill" role="status" aria-live="polite">
-              <span class="listening-dot" aria-hidden="true"></span>
-              <span class="listening-text">Press key, chord, or pedal…</span>
             </div>
-          {:else if activeScope === 'global'}
-            {#if globalLabel !== null}
-              <button
-                type="button"
-                class="binding-pill tabular-nums"
-                aria-label="Rebind {row.label} ({globalLabel})"
-                onclick={() => onArmAction(row.action, 'global')}
-              >
-                {globalLabel}
-              </button>
-            {:else}
-              <button
-                type="button"
-                class="bind-btn tabular-nums"
-                aria-label="Bind {row.label}"
-                onclick={() => onArmAction(row.action, 'global')}
-              >
-                + Bind
-              </button>
-            {/if}
-          {:else if songOrigin === 'disabled'}
-            <button
-              type="button"
-              class="disabled-pill tabular-nums"
-              aria-label="Bind {row.label} for this song"
-              onclick={() => onArmAction(row.action, 'song')}
-            >
-              Disabled for song
-            </button>
-          {:else if row.binding.label !== null}
-            <button
-              type="button"
-              class="binding-pill tabular-nums"
-              aria-label="Rebind {row.label} for this song ({row.binding
-                .label})"
-              onclick={() => onArmAction(row.action, 'song')}
-            >
-              {row.binding.label}
-            </button>
-          {:else}
-            <button
-              type="button"
-              class="bind-btn tabular-nums"
-              aria-label="Bind {row.label} for this song"
-              onclick={() => onArmAction(row.action, 'song')}
-            >
-              + Bind
-            </button>
-          {/if}
-        </div>
-      </li>
-    {/each}
-  </ul>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </div>
 
   <section class="midi-monitor" aria-label="Live MIDI Monitor">
     <div class="monitor-header">
@@ -382,7 +520,12 @@
       </button>
     </div>
 
-    <div class="monitor-entries">
+    <div
+      class="monitor-entries"
+      role="log"
+      aria-live="polite"
+      aria-relevant="additions text"
+    >
       {#if recentMonitorEntries.length === 0}
         <p class="monitor-empty">Waiting for MIDI input…</p>
       {:else}
@@ -534,6 +677,24 @@
     font-size: var(--text-keycap-size);
   }
 
+  .mapping-panel {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .mapping-status {
+    padding: var(--space-md) var(--space-sm);
+    font-family: var(--font-sans);
+    font-size: var(--text-body-sm-size);
+    color: var(--color-ink-muted);
+  }
+
+  .mapping-status.is-error {
+    color: var(--color-accent-error);
+  }
+
   .mapping-list {
     margin: 0;
     padding: 0;
@@ -600,7 +761,12 @@
   .row-text-btn {
     border: 0;
     background: transparent;
-    padding: 0 2px;
+    min-height: 24px;
+    min-width: 24px;
+    padding: 0 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     font-family: var(--font-sans);
     font-size: var(--text-label-sm-size);
     font-weight: 500;
@@ -625,7 +791,8 @@
   }
 
   .binding-pill {
-    height: 22px;
+    min-height: 24px;
+    height: 24px;
     padding: 0 8px;
     border: 0;
     border-radius: var(--radius-sm);
@@ -645,7 +812,8 @@
   }
 
   .bind-btn {
-    height: 22px;
+    min-height: 24px;
+    height: 24px;
     padding: 0 8px;
     border-radius: var(--radius-sm);
     border: 1px dashed var(--color-accent-midi);
@@ -667,7 +835,8 @@
   }
 
   .disabled-pill {
-    height: 22px;
+    min-height: 24px;
+    height: 24px;
     padding: 0 8px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--color-accent-midi);
@@ -758,7 +927,12 @@
   .monitor-clear-btn {
     border: 0;
     background: transparent;
-    padding: 0 2px;
+    min-height: 24px;
+    min-width: 24px;
+    padding: 0 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     font-family: var(--font-sans);
     font-size: var(--text-label-sm-size);
     color: var(--color-ink-muted);

@@ -169,6 +169,57 @@ describe('MidiBindingsStore', () => {
     expect(store.records).toEqual(fastRecords);
   });
 
+  it('skips a queued stale backend sync when a newer song load supersedes it', async () => {
+    const sync1Entered = deferred<void>();
+    const sync1Gate = deferred<void>();
+    const list3Gate = deferred<MidiBindingRecord[]>();
+    const synced: (string | null | undefined)[] = [];
+    const store = createMidiBindingsStore(
+      createFakeApi({
+        listMidiBindings: async (songId) => {
+          if (songId === 's3') return list3Gate.promise;
+          return [
+            makeRecord(
+              `r-${songId}`,
+              'PlayPause',
+              '{"Note":60}',
+              songId ?? null,
+            ),
+          ];
+        },
+        syncMidiBindings: async (songId) => {
+          synced.push(songId);
+          if (songId === 's1') {
+            sync1Entered.resolve();
+            await sync1Gate.promise;
+          }
+        },
+      }),
+    );
+
+    const load1 = store.loadForSong('s1');
+    await sync1Entered.promise;
+    expect(synced).toEqual(['s1']);
+
+    // s2 finishes listing and queues its backend sync behind s1.
+    const load2 = store.loadForSong('s2');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // s3 advances the load token before s1's sync releases.
+    const load3 = store.loadForSong('s3');
+    list3Gate.resolve([
+      makeRecord('r-s3', 'NextCheckpoint', '{"Note":67}', 's3'),
+    ]);
+
+    sync1Gate.resolve();
+    await Promise.all([load1, load2, load3]);
+
+    expect(synced).toEqual(['s1', 's3']);
+    expect(store.activeSongId).toBe('s3');
+    expect(store.loading).toBe(false);
+  });
+
   it('saves a global binding and refreshes backend bindings when a valid trigger is provided', async () => {
     let stored: MidiBindingRecord[] = [];
     const syncSpy = vi.fn(async () => undefined);

@@ -32,6 +32,7 @@ const apiMocks = vi.hoisted(
       getMidiStatus: vi.fn(),
       selectMidiPort: vi.fn(),
       clearMidiMonitor: vi.fn(),
+      listenMidiInput: vi.fn(),
       listMidiBindings: vi.fn(),
       syncMidiBindings: vi.fn(),
       deleteGlobalMidiBinding: vi.fn(),
@@ -71,6 +72,7 @@ vi.mock('./lib/api', async () => {
     getMidiStatus: apiMocks.getMidiStatus,
     selectMidiPort: apiMocks.selectMidiPort,
     clearMidiMonitor: apiMocks.clearMidiMonitor,
+    listenMidiInput: apiMocks.listenMidiInput,
     listMidiBindings: apiMocks.listMidiBindings,
     syncMidiBindings: apiMocks.syncMidiBindings,
     deleteGlobalMidiBinding: apiMocks.deleteGlobalMidiBinding,
@@ -181,6 +183,7 @@ describe('App studio shell behavior', () => {
     });
     apiMocks.selectMidiPort.mockResolvedValue('Disconnected');
     apiMocks.clearMidiMonitor.mockResolvedValue(undefined);
+    apiMocks.listenMidiInput.mockResolvedValue(() => {});
     apiMocks.listMidiBindings.mockResolvedValue([]);
     apiMocks.syncMidiBindings.mockResolvedValue(undefined);
     apiMocks.deleteGlobalMidiBinding.mockResolvedValue(undefined);
@@ -1053,26 +1056,11 @@ describe('App studio shell behavior', () => {
     );
   });
 
-  it('opens MIDI Map Mode from the transport dock, swaps the right inspector to MIDI mappings, and exits on Escape', async () => {
+  it('opens MIDI Map Mode from the transport dock and swaps the right inspector to MIDI mappings', async () => {
     const song = makeSong('s1', 'Alicia', 't1');
     const t1 = makeTrack('t1', 's1', 'Original Master');
     apiMocks.listSongs.mockResolvedValue([song]);
     apiMocks.listTracks.mockResolvedValue([t1]);
-    apiMocks.listMidiPorts.mockResolvedValue(['Roland FP-60X (USB)']);
-    apiMocks.getMidiStatus.mockResolvedValue({
-      status: { Connected: { port_name: 'Roland FP-60X (USB)' } },
-      preferred_port: 'Roland FP-60X (USB)',
-      monitor_entries: ['CC 66 (Ch 1) val 127'],
-    });
-    apiMocks.listMidiBindings.mockResolvedValue([
-      {
-        id: 'b1',
-        song_id: null,
-        action: 'PlayPause',
-        trigger_spec: 'cc:66',
-        disabled: false,
-      },
-    ]);
 
     mounted = mount(App, { target });
     await vi.waitFor(() => {
@@ -1092,19 +1080,31 @@ describe('App studio shell behavior', () => {
       target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
     ).not.toBeNull();
     expect(target.querySelector('[aria-label="Checkpoints"]')).toBeNull();
+  });
 
-    // Arm an action, then press Escape once to cancel arming while staying in MIDI Map Mode.
+  it('cancels an armed MIDI action on Escape without exiting MIDI Map Mode', async () => {
+    const song = makeSong('s1', 'Alicia', 't1');
+    const t1 = makeTrack('t1', 's1', 'Original Master');
+    apiMocks.listSongs.mockResolvedValue([song]);
+    apiMocks.listTracks.mockResolvedValue([t1]);
+
+    mounted = mount(App, { target });
+    await vi.waitFor(() => {
+      expect(target.querySelector('[aria-label="Checkpoints"]')).not.toBeNull();
+    });
+
+    target.querySelector<HTMLButtonElement>('#midi-toggle-btn')?.click();
+    flushSync();
     target
       .querySelector<HTMLButtonElement>(
         'button[aria-label="Bind Next checkpoint"]',
       )
       ?.click();
     flushSync();
+
     expect(
-      target
-        .querySelector('[data-midi-action="NextCheckpoint"]')
-        ?.classList.contains('is-armed'),
-    ).toBe(true);
+      target.querySelector('.midi-map-banner-copy')?.textContent?.trim(),
+    ).toBe('Press a MIDI key, chord, or pedal to bind.');
 
     window.dispatchEvent(
       new KeyboardEvent('keydown', {
@@ -1114,6 +1114,7 @@ describe('App studio shell behavior', () => {
       }),
     );
     flushSync();
+
     expect(
       target
         .querySelector('[data-midi-action="NextCheckpoint"]')
@@ -1122,8 +1123,24 @@ describe('App studio shell behavior', () => {
     expect(
       target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
     ).not.toBeNull();
+  });
 
-    // Press Escape a second time to exit MIDI Map Mode and restore Checkpoints.
+  it('exits MIDI Map Mode on Escape and restores Checkpoints and focus to the MIDI Map button', async () => {
+    const song = makeSong('s1', 'Alicia', 't1');
+    const t1 = makeTrack('t1', 's1', 'Original Master');
+    apiMocks.listSongs.mockResolvedValue([song]);
+    apiMocks.listTracks.mockResolvedValue([t1]);
+
+    mounted = mount(App, { target });
+    await vi.waitFor(() => {
+      expect(target.querySelector('[aria-label="Checkpoints"]')).not.toBeNull();
+    });
+
+    const midiBtn =
+      target.querySelector<HTMLButtonElement>('#midi-toggle-btn')!;
+    midiBtn.click();
+    flushSync();
+
     window.dispatchEvent(
       new KeyboardEvent('keydown', {
         key: 'Escape',
@@ -1132,10 +1149,238 @@ describe('App studio shell behavior', () => {
       }),
     );
     flushSync();
+
     expect(
       target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
     ).toBeNull();
     expect(target.querySelector('[aria-label="Checkpoints"]')).not.toBeNull();
+    expect(document.activeElement).toBe(midiBtn);
+  });
+
+  it('exits MIDI Map Mode when Done is clicked and restores focus to the MIDI Map button', async () => {
+    const song = makeSong('s1', 'Alicia', 't1');
+    const t1 = makeTrack('t1', 's1', 'Original Master');
+    apiMocks.listSongs.mockResolvedValue([song]);
+    apiMocks.listTracks.mockResolvedValue([t1]);
+
+    mounted = mount(App, { target });
+    await vi.waitFor(() => {
+      expect(target.querySelector('[aria-label="Checkpoints"]')).not.toBeNull();
+    });
+
+    const midiBtn =
+      target.querySelector<HTMLButtonElement>('#midi-toggle-btn')!;
+    midiBtn.click();
+    flushSync();
+
+    target.querySelector<HTMLButtonElement>('.midi-map-done-btn')?.click();
+    flushSync();
+
+    expect(
+      target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+    ).toBeNull();
+    expect(document.activeElement).toBe(midiBtn);
+  });
+
+  it('toggles MIDI Map Mode with Cmd/Ctrl+M', async () => {
+    mounted = mount(App, { target });
+    await vi.waitFor(() => {
+      expect(target.querySelector('#midi-toggle-btn')).not.toBeNull();
+    });
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'm',
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    flushSync();
+    expect(
+      target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+    ).not.toBeNull();
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'm',
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    flushSync();
+    expect(
+      target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+    ).toBeNull();
+  });
+
+  it('shows the connected MIDI device in the footer while MIDI Map Mode is open', async () => {
+    apiMocks.getMidiStatus.mockResolvedValue({
+      status: { Connected: { port_name: 'Roland FP-60X (USB)' } },
+      preferred_port: 'Roland FP-60X (USB)',
+      monitor_entries: [],
+    });
+
+    mounted = mount(App, { target });
+    await vi.waitFor(() => {
+      expect(apiMocks.getMidiStatus).toHaveBeenCalled();
+    });
+
+    target.querySelector<HTMLButtonElement>('#midi-toggle-btn')?.click();
+    flushSync();
+
+    await vi.waitFor(() => {
+      expect(
+        target.querySelector('.bottom-output-name')?.textContent?.trim(),
+      ).toBe('Roland FP-60X (USB)');
+    });
+  });
+
+  it('updates the live MIDI monitor when midi://input events arrive', async () => {
+    let emitMidiInput:
+      ((payload: import('./lib/api').MidiIngestResult) => void) | null = null;
+    apiMocks.listenMidiInput.mockImplementation(async (handler) => {
+      emitMidiInput = handler;
+      return () => {
+        emitMidiInput = null;
+      };
+    });
+
+    mounted = mount(App, { target });
+    await vi.waitFor(() => {
+      expect(emitMidiInput).not.toBeNull();
+    });
+
+    target.querySelector<HTMLButtonElement>('#midi-toggle-btn')?.click();
+    flushSync();
+
+    emitMidiInput!({
+      event: { NoteOn: { channel: 0, note: 21, velocity: 92 } },
+      monitor_entry: 'Note On · A0 · vel 92',
+      triggered_actions: [],
+    });
+    flushSync();
+
+    expect(target.querySelector('.monitor-text')?.textContent?.trim()).toBe(
+      'Note On · A0 · vel 92',
+    );
+  });
+
+  it('shows a loading state instead of stale song bindings while switching songs', async () => {
+    const s1 = makeSong('s1', 'Alicia', 't1');
+    const s2 = makeSong('s2', 'Clair de Lune', 't2');
+    const t1 = makeTrack('t1', 's1', 'Master');
+    const t2 = makeTrack('t2', 's2', 'Studio');
+    let resolveSong2Bindings!: (
+      rows: import('./lib/api').MidiBindingRecord[],
+    ) => void;
+    const song2BindingsPromise = new Promise<
+      import('./lib/api').MidiBindingRecord[]
+    >((res) => {
+      resolveSong2Bindings = res;
+    });
+
+    apiMocks.listSongs.mockResolvedValue([s1, s2]);
+    apiMocks.listTracks.mockImplementation(async (songId: string) =>
+      songId === 's1' ? [t1] : [t2],
+    );
+    apiMocks.listMidiBindings.mockImplementation(
+      async (songId?: string | null) => {
+        if (songId === 's2') {
+          return song2BindingsPromise;
+        }
+        return [
+          {
+            id: 'ov-s1',
+            song_id: 's1',
+            action: 'PlayPause',
+            trigger_spec: '{"Note":60}',
+            disabled: false,
+          },
+        ];
+      },
+    );
+
+    mounted = mount(App, { target });
+    await vi.waitFor(() => {
+      expect(apiMocks.listMidiBindings).toHaveBeenCalledWith('s1');
+    });
+
+    target.querySelector<HTMLButtonElement>('#midi-toggle-btn')?.click();
+    flushSync();
+    target.querySelector<HTMLButtonElement>('#midi-scope-tab-song')?.click();
+    flushSync();
+
+    await vi.waitFor(() => {
+      expect(
+        target.querySelector('[data-midi-action="PlayPause"] .binding-pill')
+          ?.textContent,
+      ).toContain('C4');
+    });
+
+    target
+      .querySelector<HTMLButtonElement>('[data-song-toggle-id="s2"]')
+      ?.click();
+    await vi.waitFor(() => {
+      expect(target.querySelector('.mapping-status')?.textContent?.trim()).toBe(
+        'Loading bindings…',
+      );
+    });
+    expect(target.querySelectorAll('.mapping-row')).toHaveLength(0);
+
+    resolveSong2Bindings([]);
+    await vi.waitFor(() => {
+      expect(target.querySelectorAll('.mapping-row')).toHaveLength(4);
+    });
+  });
+
+  it('shows an error message instead of stale song bindings when switching songs fails to load bindings', async () => {
+    const s1 = makeSong('s1', 'Alicia', 't1');
+    const s2 = makeSong('s2', 'Clair de Lune', 't2');
+    const t1 = makeTrack('t1', 's1', 'Master');
+    const t2 = makeTrack('t2', 's2', 'Studio');
+
+    apiMocks.listSongs.mockResolvedValue([s1, s2]);
+    apiMocks.listTracks.mockImplementation(async (songId: string) =>
+      songId === 's1' ? [t1] : [t2],
+    );
+    apiMocks.listMidiBindings.mockImplementation(
+      async (songId?: string | null) => {
+        if (songId === 's2') {
+          throw { code: 'db', message: 'failed to read bindings' };
+        }
+        return [
+          {
+            id: 'ov-s1',
+            song_id: 's1',
+            action: 'PlayPause',
+            trigger_spec: '{"Note":60}',
+            disabled: false,
+          },
+        ];
+      },
+    );
+
+    mounted = mount(App, { target });
+    await vi.waitFor(() => {
+      expect(apiMocks.listMidiBindings).toHaveBeenCalledWith('s1');
+    });
+
+    target.querySelector<HTMLButtonElement>('#midi-toggle-btn')?.click();
+    flushSync();
+    target.querySelector<HTMLButtonElement>('#midi-scope-tab-song')?.click();
+    flushSync();
+
+    target
+      .querySelector<HTMLButtonElement>('[data-song-toggle-id="s2"]')
+      ?.click();
+    await vi.waitFor(() => {
+      expect(target.querySelector('.mapping-status')?.textContent?.trim()).toBe(
+        'Unable to load bindings for this song.',
+      );
+    });
+    expect(target.querySelectorAll('.mapping-row')).toHaveLength(0);
   });
 
   it('keeps the MIDI Mappings drawer visible when opening MIDI Map Mode on an empty library', async () => {

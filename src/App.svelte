@@ -205,6 +205,17 @@
     previewState ? previewState.activeOutput : audioSettings.activeOutput,
   );
   let midiMapOpen = $derived(midiBindings.mapModeActive);
+  let midiBindingsSynced = $derived(
+    !midiBindings.loading &&
+      midiBindings.activeSongId === (activeSong?.id ?? null),
+  );
+  let midiBindingsStatus = $derived<'ready' | 'loading' | 'error'>(
+    midiBindingsSynced
+      ? 'ready'
+      : !midiBindings.loading && midiBindings.error !== null
+        ? 'error'
+        : 'loading',
+  );
   let showInspector = $derived(songs.length > 0 || midiMapOpen);
   let activeErrorMessage = $derived(
     previewState
@@ -239,9 +250,16 @@
     }
   }
 
+  function exitMidiMapMode(restoreFocus = false): void {
+    midiBindings.exitMapMode();
+    if (restoreFocus) {
+      document.getElementById('midi-toggle-btn')?.focus();
+    }
+  }
+
   function toggleMidiMapMode(): void {
     if (midiBindings.mapModeActive) {
-      midiBindings.exitMapMode();
+      exitMidiMapMode(false);
       return;
     }
     midiBindings.enterMapMode();
@@ -387,8 +405,12 @@
     if (songId === lastSyncedMidiSongId) {
       return;
     }
+    const songChanged = lastSyncedMidiSongId !== undefined;
     lastSyncedMidiSongId = songId;
     untrack(() => {
+      if (songChanged && midiBindings.armedTarget?.scope === 'song') {
+        midiBindings.cancelArm();
+      }
       void midiBindings.loadForSong(songId).catch(() => {});
     });
   });
@@ -527,6 +549,7 @@
       audioSettings.refreshOutputDevices(),
       midi.refreshPorts(),
       midi.refreshStatus(),
+      midi.startListening(),
     ]);
 
     void (async () => {
@@ -595,8 +618,19 @@
         if (midiBindings.armedTarget !== null) {
           midiBindings.cancelArm();
         } else {
-          midiBindings.exitMapMode();
+          exitMidiMapMode(true);
         }
+        return;
+      }
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        !event.repeat &&
+        event.key.toLowerCase() === 'm'
+      ) {
+        event.preventDefault();
+        toggleMidiMapMode();
         return;
       }
       if (
@@ -655,6 +689,7 @@
     return () => {
       disposed = true;
       unlistenDrop?.();
+      midi.stopListening();
       window.removeEventListener('pointerdown', markPointerInteraction, {
         capture: true,
       });
@@ -1177,6 +1212,7 @@
     {preferredDevice}
     {activeOutput}
     {midiMapOpen}
+    showMidiMap={previewState === null}
     initialVolumeOpen={previewState?.initialVolumeOpen ?? false}
     onToggleSidebar={() => {
       sidebarOpen = !sidebarOpen;
@@ -1226,7 +1262,7 @@
         <span class="midi-map-banner-title">MIDI MAP MODE</span>
         <span class="midi-map-banner-copy">
           {#if midiBindings.armedTarget}
-            Listening — press a MIDI key, chord, or pedal to bind.
+            Press a MIDI key, chord, or pedal to bind.
           {:else}
             Select an action in the drawer to bind a MIDI key, chord, or pedal.
           {/if}
@@ -1235,9 +1271,9 @@
       <button
         type="button"
         class="midi-map-done-btn"
-        onclick={() => midiBindings.exitMapMode()}
+        onclick={() => exitMidiMapMode(true)}
       >
-        Done (Esc)
+        <span class="midi-map-done-pill">Done (Esc)</span>
       </button>
     </div>
   {/if}
@@ -1510,6 +1546,7 @@
             activeSongId={activeSong?.id ?? null}
             activeSongTitle={activeSong?.title ?? null}
             effectiveBindings={midiBindings.effectiveBindings}
+            bindingsStatus={midiBindingsStatus}
             armedTarget={midiBindings.armedTarget}
             ports={midi.ports}
             connectionState={midi.status}
@@ -1637,14 +1674,25 @@
       </div>
 
       <div class="bottom-output">
-        <span
-          class="bottom-output-dot"
-          class:is-connected={activeOutput !== null}
-          aria-hidden="true"
-        ></span>
-        <span class="bottom-output-name tabular-nums">
-          {activeOutput?.device_name ?? preferredDevice ?? 'System default'}
-        </span>
+        {#if midiMapOpen}
+          <span
+            class="bottom-output-dot"
+            class:is-midi-connected={midi.connectedPort !== null}
+            aria-hidden="true"
+          ></span>
+          <span class="bottom-output-name tabular-nums">
+            {midi.connectedPort ?? 'No MIDI input'}
+          </span>
+        {:else}
+          <span
+            class="bottom-output-dot"
+            class:is-connected={activeOutput !== null}
+            aria-hidden="true"
+          ></span>
+          <span class="bottom-output-name tabular-nums">
+            {activeOutput?.device_name ?? preferredDevice ?? 'System default'}
+          </span>
+        {/if}
       </div>
     </div>
   </footer>
@@ -1732,13 +1780,8 @@
     justify-content: space-between;
     gap: var(--space-sm);
     padding: 0 var(--space-md);
-    background: color-mix(
-      in srgb,
-      var(--color-accent-midi) 15%,
-      var(--color-surface-panel)
-    );
-    border-bottom: 1px solid
-      color-mix(in srgb, var(--color-accent-midi) 35%, transparent);
+    background: var(--color-surface-midi-banner);
+    border-bottom: 1px solid var(--color-border-midi-banner);
   }
 
   .midi-map-banner-left {
@@ -1746,6 +1789,7 @@
     align-items: center;
     gap: var(--space-sm);
     min-width: 0;
+    overflow: hidden;
   }
 
   .midi-map-banner-dot {
@@ -1776,6 +1820,19 @@
   }
 
   .midi-map-done-btn {
+    height: 24px;
+    min-width: 24px;
+    padding: 3px 0;
+    border: 0;
+    background: transparent;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    cursor: pointer;
+  }
+
+  .midi-map-done-pill {
     height: 18px;
     padding: 0 var(--space-sm);
     border-radius: var(--radius-sm);
@@ -1789,11 +1846,10 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    flex: none;
-    cursor: pointer;
+    white-space: nowrap;
   }
 
-  .midi-map-done-btn:hover {
+  .midi-map-done-btn:hover .midi-map-done-pill {
     background: var(--color-surface-hover);
   }
 
@@ -2076,6 +2132,10 @@
 
   .bottom-output-dot.is-connected {
     background: var(--color-accent-step-ramp);
+  }
+
+  .bottom-output-dot.is-midi-connected {
+    background: var(--color-accent-midi);
   }
 
   .bottom-output-name {

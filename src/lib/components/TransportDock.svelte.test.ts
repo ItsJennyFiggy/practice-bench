@@ -452,4 +452,9 @@ describe('TransportDock', () => {
     midiBtn?.click();
     expect(onToggleMidiMap).toHaveBeenCalledTimes(1);
   });
+
+  it('hides the MIDI Map toggle button when showMidiMap is false', () => {
+    mountDock({ showMidiMap: false });
+    expect(target.querySelector('#midi-toggle-btn')).toBeNull();
+  });
 });
