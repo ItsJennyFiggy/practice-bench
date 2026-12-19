@@ -221,42 +221,42 @@ components:
     backgroundColor: "{colors.dark.accent-primary}"
     textColor: "{colors.dark.accent-on-primary}"
     typography: "{typography.label-lg}"
-    rounded: "{rounded.md}"
+    rounded: "{rounded.sm}"
     padding: "{spacing.sm}"
     height: 32px
   button-secondary:
     backgroundColor: "{colors.dark.surface-elevated}"
     textColor: "{colors.dark.ink-primary}"
     typography: "{typography.label-lg}"
-    rounded: "{rounded.md}"
+    rounded: "{rounded.sm}"
     padding: "{spacing.sm}"
     height: 32px
   button-ghost:
     backgroundColor: "{colors.dark.surface-panel}"
     textColor: "{colors.dark.ink-muted}"
     typography: "{typography.label-md}"
-    rounded: "{rounded.md}"
+    rounded: "{rounded.sm}"
     padding: "{spacing.xs}"
     height: 28px
   button-loop-active:
     backgroundColor: "{colors.dark.accent-loop}"
     textColor: "{colors.dark.accent-on-loop}"
     typography: "{typography.label-md}"
-    rounded: "{rounded.md}"
+    rounded: "{rounded.sm}"
     padding: "{spacing.sm}"
     height: 32px
   button-midi-active:
     backgroundColor: "{colors.dark.accent-midi}"
     textColor: "{colors.dark.accent-on-midi}"
     typography: "{typography.label-md}"
-    rounded: "{rounded.md}"
+    rounded: "{rounded.sm}"
     padding: "{spacing.sm}"
     height: 32px
   button-step-ramp-active:
     backgroundColor: "{colors.dark.accent-step-ramp}"
     textColor: "{colors.dark.accent-on-step-ramp}"
     typography: "{typography.label-md}"
-    rounded: "{rounded.md}"
+    rounded: "{rounded.sm}"
     padding: "{spacing.sm}"
     height: 32px
   button-stand-transport:
@@ -270,21 +270,21 @@ components:
     backgroundColor: "{colors.dark.surface-canvas}"
     textColor: "{colors.dark.ink-primary}"
     typography: "{typography.bpm-readout}"
-    rounded: "{rounded.md}"
+    rounded: "{rounded.sm}"
     padding: "{spacing.xs}"
     height: 32px
   badge-checkpoint:
     backgroundColor: "{colors.dark.accent-primary}"
     textColor: "{colors.dark.accent-on-primary}"
     typography: "{typography.label-sm}"
-    rounded: "{rounded.sm}"
+    rounded: "{rounded.xs}"
     padding: "{spacing.xs}"
     height: 22px
   badge-keycap:
     backgroundColor: "{colors.dark.surface-elevated}"
     textColor: "{colors.dark.ink-muted}"
     typography: "{typography.keycap}"
-    rounded: "{rounded.sm}"
+    rounded: "{rounded.xs}"
     padding: "{spacing.xs}"
     height: 20px
   badge-midi-binding:
@@ -337,7 +337,7 @@ Functional audio accents are strictly partitioned so each workflow owns one unmi
 | surface-hover | #262A31 | #E2DFD7 | Row hover and keyboard-selected list items | Distinct row shift |
 | border-subtle | #2A2E37 | #D5D1C8 | 1px structural pane dividers | Low-noise containment |
 | border-strong | #3E4451 | #A8A398 | Waveform beat grid and ruler ticks | Ruler legibility |
-| border-control | #646D80 | #767268 | Non-text input/button outlines (WCAG 1.4.11) | 3.11:1 / 3.99:1 (≥ 3:1) |
+| border-control | #646D80 | #767268 | Literal `empty-state-v1` borders (import dropzone, `Configure MIDI`, empty-library `Import audio`); reserved for a future optional accessibility mode | 3.11:1 / 3.99:1 |
 | ink-primary | #ECEEF2 | #16181C | Primary titles, active timecode, BPM readouts | 13.90:1 / 14.77:1 (AAA) |
 | ink-muted | #A0A7B5 | #4D525E | Secondary labels, inactive versions, sub-copy | 6.68:1 / 6.50:1 (AA+) |
 | ink-subtle | #858D9D | #5E6472 | Timestamps, keycaps, metadata captions | 4.84:1 / 4.93:1 (AA) |
@@ -403,7 +403,7 @@ PracticeBench communicates hierarchy through **tonal surface stepping and 1px ha
 | Level 0 (Stage Well) | #111214 / #F5F4F0 | Recessed canvas; no shadow | Zoomed waveform canvas, numeric encoder wells |
 | Level 1 (Docked Rails) | #17191C / #ECEAE4 | 1px solid border-subtle along inner pane edge only | Left Song/Version rail, Right Inspector, Bottom Action Bar |
 | Level 2 (Active Chrome) | #1E2126 / #FFFFFF | 1px solid border-subtle (dark); 1px solid border-subtle + subtle 0 1px 2px rgba(22,24,28,0.06) (light) | Top Transport Dock, Waveform Well (light mode), inline parameter cards |
-| Level 3 (Floating Overlays & Popovers) | #1E2126 / #FFFFFF | 1px solid border-strong (#3E4451) + tight crisp shadow (0 8px 24px rgba(0,0,0,0.45) dark / 0 6px 20px rgba(22,24,28,0.12) light) + anchored upward caret (`▲`). Keeping Level 3 on `#1E2126` preserves `#646D80` `border-control` at `3.11:1` (≥ 3:1 WCAG 1.4.11) and `#858D9D` `ink-subtle` at `4.84:1` (≥ 4.5:1 WCAG AA). | Loop Settings popover (`Loop A–B | ▾`), Volume & Output popover (`🔊`), Settings modal, Command Palette (`Cmd/Ctrl+K`), Context/overflow menus |
+| Level 3 (Floating Overlays & Popovers) | #1E2126 / #FFFFFF | 1px solid border-strong (#3E4451) + tight crisp shadow (0 8px 24px rgba(0,0,0,0.45) dark / 0 6px 20px rgba(22,24,28,0.12) light) + anchored upward caret (`▲`). Keeping Level 3 on `#1E2126` preserves `#858D9D` `ink-subtle` at `4.84:1` (≥ 4.5:1 WCAG AA); non-text outline contrast (WCAG 1.4.11) is deferred per `DESIGN_DELTAS.md` (Option A, 2026-12-19). | Loop Settings popover (`Loop A–B | ▾`), Volume & Output popover (`🔊`), Settings modal, Command Palette (`Cmd/Ctrl+K`), Context/overflow menus |
 
 In dark mode, surfaces step progressively lighter (#111214 → #17191C → #1E2126 → #262A31) to preserve physical console depth without relying on shadows that disappear on dark backgrounds. Where an adjacent tonal contrast already separates two panes, share a single 1px border rather than doubling stroke lines.
 
@@ -414,10 +414,10 @@ PracticeBench applies a restrained, machined radius hierarchy modeled on precisi
 | Radius Token | Dimension | Assigned Surfaces & Components |
 | :---- | :---- | :---- |
 | none | 0px | Full-bleed waveform canvases, docked sidebars, split-pane dividers, top/bottom chrome bars |
-| xs | 2px | Loop ruler range bars, vertical A–B bracket grips, overview viewport frame, progress ticks |
-| sm | 4px | Keyboard keycap badges, MIDI binding tags (CH1·CC64), ruler checkpoint flag chips |
-| md | 6px | Workhorse radius for all desktop buttons, transport toggles, numeric encoder wells, dropdown rows |
-| lg | 8px | Modals, context menus, Step-It-Up parameter cards, search inputs |
+| xs | 2px | Keyboard keycap badges, ruler checkpoint flag chips, checkpoint meta chips, slider tracks, segmented-control pills (scope tabs, click-sound pills), loop ruler range bars, vertical A–B bracket grips, overview viewport frame, progress ticks |
+| sm | 4px | Workhorse radius for desktop buttons, transport toggles, numeric encoder wells, text inputs, segmented-control containers, MIDI binding tags (CH1·CC64), version pills, zoom cluster |
+| md | 6px | Empty-state action buttons and the empty-library `Import audio` button (`empty-state-v1` `rounded-md`); reserved for larger desktop controls |
+| lg | 8px | Modals, context menus, popovers, import dropzone |
 | xl | 12px | Music-stand tablet companion touch pads (56–72px tall) for unmistakable peripheral touch zones |
 | full | 9999px | Strictly reserved for live status dots (MIDI pulse, LAN companion sync, count-in beat pips) and slider thumbs—never generic rectangular desktop buttons |
 
@@ -439,7 +439,7 @@ Every component shares a single token contract across dark and light modes, enfo
 | Component | Anatomy & Dimensions | Interaction & State Contract |
 | :---- | :---- | :---- |
 | Transport Dock (bar-transport) | 52px elevated bar; solid amber Play/Pause (`||`) + 8px gap + symmetric `[⏮ | ↺ | ⏭]` Checkpoint Nav, tinted amber `Count-In ●●●●`, `timecode-hero`, labeled `Tempo`/`Pitch` scrubbers, tinted split `[ Loop A–B | ▾ ]`, tinted `↗ Speed Ramp`, Speaker icon (`🔊`), `MIDI Map`, Settings gear. | Solid amber reserved strictly for primary Play/Pause; active mode toggles use calm tinted fills (12–15% accent + 1px border, ≥ 5:1 contrast). Clicking timecode edits timestamp directly. |
-| Tactile Scrubber Encoder (input-numeric) | 30–32px recessed well (`surface-canvas`) with `border-control` (`#646D80`), flanking `−`/`+` step buttons, and monospace readout. | Adobe-style scrubbing: drag left/down to decrease, right/up to increase (`ew-resize`); hold `Shift` for 0.1% / 1¢ fine resolution; click once to type exact value; double-click to reset (`100%` / `0 st`). |
+| Tactile Scrubber Encoder (input-numeric) | 30–32px recessed well (`surface-canvas`) with `border-subtle` (`#2A2E37`), flanking `−`/`+` step buttons, and monospace readout. | Adobe-style scrubbing: drag left/down to decrease, right/up to increase (`ew-resize`); hold `Shift` for 0.1% / 1¢ fine resolution; click once to type exact value; double-click to reset (`100%` / `0 st`). |
 | Song & Version Tree Row | 32px parent Song row (disclosure chevron, title, version count, hover `⋯` menu); 28px indented Version child row (codec tag `FLAC`/`MP3`, active 2px left amber bar, CVD-safe `⚠` warning triangle if offline). | Single-click switches active version immediately; hover `⋯` exposes Rename, Add version, Reveal in Finder, Remove (double-click also renames inline). Files remain read-only in place. |
 | Checkpoint List Item & Inline Accordion | Compact inspector row with index badge (solid amber ONLY for current playhead checkpoint; outlined for others), name, monospace start time, readable chips (`112 BPM`, `4 beats`, `Cue during playback`). | Click jumps playhead; clicking edit/double-click expands a single **inline accordion** directly beneath that row (Timestamp, BPM + `Tap`, `Count-in` beats, `Cue during playback` toggle, `Loop section`, Delete). |
 | Speed Ramp Panel | Docked inspector card shown **only when Speed Ramp is toggled ON**; emerald header (`↗ SPEED RAMP`), 2-column numeric grid (Start %, End %, Step %, Repeats, On bump mode, Completion action), and emerald pass-progress bar (`Pass 2 of 6 · 75% → 80%`). | Always ramps the active A–B loop (auto-enabling/snapping A–B with a bottom-bar toast if unset). Plays configured gap/count-in at the *new* tempo on each speed bump; `Hold ramp speed` keeps current tier if the musician stumbles. |
@@ -449,7 +449,7 @@ Every component shares a single token contract across dark and light modes, enfo
 
 ## Do's and Don'ts
 
-> * **Do** validate every foreground/background token pair against both colors.dark.\* and colors.light.\* surfaces so normal text stays ≥ 4.5:1 WCAG AA and non-text control outlines stay ≥ 3.0:1.  
+> * **Do** validate every foreground/background token pair against both colors.dark.\* and colors.light.\* surfaces so normal text stays ≥ 4.5:1 WCAG AA. Non-text control-outline contrast (WCAG 1.4.11 ≥ 3:1) is explicitly deferred (Option A, 2026-12-19) — a future optional accessibility mode may reintroduce brighter outlines.  
 > * **Do** pair every semantic color accent with a secondary shape, glyph, or text label (A/B loop brackets, ↗ Step-It-Up icon, MIDI badge, ! offline alert) so musicians with deuteranopia, protanopia, or tritanopia never depend on hue alone.  
 > * **Do** enforce font-feature-settings: "tnum" 1, "zero" 1 on every timecode, BPM, tempo percentage, pitch shift, and pass counter.  
 > * **Do** render waveforms via HiDPI-scaled HTML5 2D Canvas backed by cached peak/RMS buffers rather than hundreds of DOM div elements or WebGL2 shaders prone to silent Linux software fallback.  

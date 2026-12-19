@@ -777,7 +777,7 @@
     width: 34px;
     height: 30px;
     border: 0;
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-sm);
     background: var(--color-accent-primary);
     color: var(--color-accent-on-primary);
     display: inline-flex;
@@ -805,8 +805,8 @@
     height: 30px;
     margin-left: var(--space-xs);
     background: var(--color-surface-panel);
-    border: 1px solid var(--color-border-control);
-    border-radius: var(--radius-md);
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--radius-sm);
     display: inline-flex;
     align-items: center;
   }
@@ -859,7 +859,7 @@
   .timecode-well {
     height: 34px;
     padding: 0 var(--space-sm);
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-sm);
     background: var(--color-surface-canvas);
     border: 1px solid var(--color-border-subtle);
     display: inline-flex;
@@ -881,8 +881,8 @@
   .chrome-icon-btn {
     width: 28px;
     height: 28px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--color-border-control);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-panel);
     color: var(--color-ink-muted);
     display: inline-flex;
@@ -914,8 +914,8 @@
   .midi-map-btn {
     height: 28px;
     padding: 0 var(--space-sm);
-    border-radius: var(--radius-md);
-    border: 1px solid var(--color-border-control);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-panel);
     color: var(--color-ink-muted);
     font-family: var(--font-sans);
@@ -1026,7 +1026,7 @@
     height: 24px;
     flex: none;
     border-radius: var(--radius-sm);
-    border: 1px solid var(--color-border-control);
+    border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-panel);
     color: var(--color-ink-muted);
     display: inline-flex;
@@ -1057,8 +1057,8 @@
 
   .studio-slider::-webkit-slider-runnable-track {
     height: 8px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--color-border-control);
+    border-radius: var(--radius-xs);
+    border: 1px solid var(--color-border-subtle);
     background: linear-gradient(
       to right,
       var(--color-accent-primary) var(--slider-progress),
@@ -1079,14 +1079,14 @@
 
   .studio-slider::-moz-range-track {
     height: 8px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--color-border-control);
+    border-radius: var(--radius-xs);
+    border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-canvas);
   }
 
   .studio-slider::-moz-range-progress {
     height: 8px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-xs);
     background: var(--color-accent-primary);
   }
 
@@ -1103,15 +1103,15 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 2px;
     padding: 2px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--color-border-control);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-canvas);
   }
 
   .click-pill {
     height: 24px;
     border: 1px solid transparent;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-xs);
     background: transparent;
     color: var(--color-ink-muted);
     font-family: var(--font-sans);
@@ -1156,7 +1156,7 @@
     height: 28px;
     padding: 0 var(--space-sm);
     border-radius: var(--radius-sm);
-    border: 1px solid var(--color-border-control);
+    border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-panel);
     color: var(--color-ink-primary);
     font-family: var(--font-mono);

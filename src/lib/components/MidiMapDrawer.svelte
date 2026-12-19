@@ -576,8 +576,8 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 2px;
     padding: 2px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--color-border-control);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-canvas);
   }
 
@@ -585,7 +585,7 @@
     height: 24px;
     padding: 0 var(--space-xs);
     border: 1px solid transparent;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-xs);
     background: transparent;
     color: var(--color-ink-muted);
     font-family: var(--font-sans);
@@ -610,7 +610,7 @@
 
   .scope-tab.is-selected {
     background: var(--color-surface-hover);
-    border-color: var(--color-border-control);
+    border-color: var(--color-border-subtle);
     color: var(--color-ink-primary);
     font-weight: 600;
   }
@@ -658,7 +658,7 @@
     height: 28px;
     padding: 0 var(--space-sm);
     border-radius: var(--radius-sm);
-    border: 1px solid var(--color-border-control);
+    border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-elevated);
     color: var(--color-ink-primary);
     font-family: var(--font-mono);

@@ -650,8 +650,8 @@
     display: inline-flex;
     align-items: center;
     background: var(--color-surface-panel);
-    border: 1px solid var(--color-border-control);
-    border-radius: var(--radius-md);
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--radius-sm);
   }
 
   .zoom-btn {

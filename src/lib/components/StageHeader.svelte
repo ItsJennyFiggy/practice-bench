@@ -666,7 +666,7 @@
     max-width: 220px;
     display: inline-flex;
     align-items: center;
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-sm);
     border: 1px solid var(--color-accent-primary);
     background: color-mix(
       in srgb,
@@ -707,7 +707,7 @@
     height: 24px;
     max-width: 220px;
     padding: 0 var(--space-sm);
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-sm);
     border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-elevated);
     color: var(--color-ink-muted);
@@ -782,7 +782,7 @@
     height: 24px;
     padding: 0 var(--space-sm);
     border-radius: var(--radius-md);
-    border: 1px solid var(--color-border-control);
+    border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-elevated);
     color: var(--color-ink-muted);
     font-size: var(--text-label-sm-size);
@@ -802,8 +802,8 @@
   .add-version-btn {
     height: 24px;
     padding: 0 var(--space-sm);
-    border-radius: var(--radius-md);
-    border: 1px dashed var(--color-border-control);
+    border-radius: var(--radius-sm);
+    border: 1px dashed var(--color-border-subtle);
     background: transparent;
     color: var(--color-ink-subtle);
     font-family: var(--font-sans);
@@ -917,8 +917,8 @@
   .tap-tempo-btn {
     height: 24px;
     padding: 0 var(--space-sm);
-    border-radius: var(--radius-md);
-    border: 1px solid var(--color-border-control);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-elevated);
     color: var(--color-ink-muted);
     font-family: var(--font-sans);
