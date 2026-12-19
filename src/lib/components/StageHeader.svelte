@@ -781,7 +781,7 @@
   .version-overflow-btn {
     height: 24px;
     padding: 0 var(--space-sm);
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-sm);
     border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-elevated);
     color: var(--color-ink-muted);

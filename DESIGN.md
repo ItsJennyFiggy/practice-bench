@@ -335,7 +335,7 @@ Functional audio accents are strictly partitioned so each workflow owns one unmi
 | surface-panel | #17191C | #ECEAE4 | Song/Version sidebar, inspector rail, action bar | Subtle tonal step |
 | surface-elevated | #1E2126 | #FFFFFF | Transport dock, cards, inputs, popovers | Elevated layer |
 | surface-hover | #262A31 | #E2DFD7 | Row hover and keyboard-selected list items | Distinct row shift |
-| border-subtle | #2A2E37 | #D5D1C8 | 1px structural pane dividers | Low-noise containment |
+| border-subtle | #2A2E37 | #D5D1C8 | 1px structural pane dividers and the default outline for interactive controls (Option A, 2026-12-19) | Low-noise containment |
 | border-strong | #3E4451 | #A8A398 | Waveform beat grid and ruler ticks | Ruler legibility |
 | border-control | #646D80 | #767268 | Literal `empty-state-v1` borders (import dropzone, `Configure MIDI`, empty-library `Import audio`); reserved for a future optional accessibility mode | 3.11:1 / 3.99:1 |
 | ink-primary | #ECEEF2 | #16181C | Primary titles, active timecode, BPM readouts | 13.90:1 / 14.77:1 (AAA) |

@@ -1100,7 +1100,7 @@
   .rail-clear-filter {
     margin-top: var(--space-sm);
     padding: 4px 10px;
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-sm);
     border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-elevated);
     color: var(--color-ink-muted);
