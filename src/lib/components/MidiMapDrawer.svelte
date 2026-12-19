@@ -694,7 +694,6 @@
 
   .mapping-row {
     padding: var(--space-sm);
-    border-left: 2px solid transparent;
     border-bottom: 1px solid var(--color-border-subtle);
     display: flex;
     flex-direction: column;
@@ -712,8 +711,6 @@
 
   .mapping-row.is-armed {
     background: var(--color-surface-hover);
-    border-left: 2px solid var(--color-accent-midi);
-    box-shadow: inset 0 0 0 1px var(--color-accent-midi);
   }
 
   .row-line-top {
@@ -721,6 +718,7 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-xs);
+    min-height: 24px;
   }
 
   .action-name {
