@@ -28,6 +28,15 @@ const apiMocks = vi.hoisted(
       setPlaying: vi.fn(),
       restartCheckpoint: vi.fn(),
       getTransportSnapshot: vi.fn(),
+      listMidiPorts: vi.fn(),
+      getMidiStatus: vi.fn(),
+      selectMidiPort: vi.fn(),
+      clearMidiMonitor: vi.fn(),
+      listMidiBindings: vi.fn(),
+      syncMidiBindings: vi.fn(),
+      deleteGlobalMidiBinding: vi.fn(),
+      upsertSongMidiOverride: vi.fn(),
+      resetSongMidiOverride: vi.fn(),
     }) satisfies Partial<
       Record<keyof typeof import('./lib/api'), ReturnType<typeof vi.fn>>
     >,
@@ -58,6 +67,15 @@ vi.mock('./lib/api', async () => {
     setPlaying: apiMocks.setPlaying,
     restartCheckpoint: apiMocks.restartCheckpoint,
     getTransportSnapshot: apiMocks.getTransportSnapshot,
+    listMidiPorts: apiMocks.listMidiPorts,
+    getMidiStatus: apiMocks.getMidiStatus,
+    selectMidiPort: apiMocks.selectMidiPort,
+    clearMidiMonitor: apiMocks.clearMidiMonitor,
+    listMidiBindings: apiMocks.listMidiBindings,
+    syncMidiBindings: apiMocks.syncMidiBindings,
+    deleteGlobalMidiBinding: apiMocks.deleteGlobalMidiBinding,
+    upsertSongMidiOverride: apiMocks.upsertSongMidiOverride,
+    resetSongMidiOverride: apiMocks.resetSongMidiOverride,
   };
 });
 
@@ -155,6 +173,25 @@ describe('App studio shell behavior', () => {
       sample_rate: 48_000,
       channels: 2,
     });
+    apiMocks.listMidiPorts.mockResolvedValue([]);
+    apiMocks.getMidiStatus.mockResolvedValue({
+      status: 'Disconnected',
+      preferred_port: null,
+      monitor_entries: [],
+    });
+    apiMocks.selectMidiPort.mockResolvedValue('Disconnected');
+    apiMocks.clearMidiMonitor.mockResolvedValue(undefined);
+    apiMocks.listMidiBindings.mockResolvedValue([]);
+    apiMocks.syncMidiBindings.mockResolvedValue(undefined);
+    apiMocks.deleteGlobalMidiBinding.mockResolvedValue(undefined);
+    apiMocks.upsertSongMidiOverride.mockResolvedValue({
+      id: 'ov-1',
+      song_id: 's1',
+      action: 'PlayPause',
+      trigger_spec: null,
+      disabled: true,
+    });
+    apiMocks.resetSongMidiOverride.mockResolvedValue(undefined);
     apiMocks.unloadTrackAudio.mockImplementation(async () => {
       activeLoadedTrackId = null;
       activeIsPlaying = false;
@@ -1014,5 +1051,133 @@ describe('App studio shell behavior', () => {
     expect(target.querySelector('.ruler-tick:last-child')?.textContent).toBe(
       '01:30.0',
     );
+  });
+
+  it('opens MIDI Map Mode from the transport dock, swaps the right inspector to MIDI mappings, and exits on Escape', async () => {
+    const song = makeSong('s1', 'Alicia', 't1');
+    const t1 = makeTrack('t1', 's1', 'Original Master');
+    apiMocks.listSongs.mockResolvedValue([song]);
+    apiMocks.listTracks.mockResolvedValue([t1]);
+    apiMocks.listMidiPorts.mockResolvedValue(['Roland FP-60X (USB)']);
+    apiMocks.getMidiStatus.mockResolvedValue({
+      status: { Connected: { port_name: 'Roland FP-60X (USB)' } },
+      preferred_port: 'Roland FP-60X (USB)',
+      monitor_entries: ['CC 66 (Ch 1) val 127'],
+    });
+    apiMocks.listMidiBindings.mockResolvedValue([
+      {
+        id: 'b1',
+        song_id: null,
+        action: 'PlayPause',
+        trigger_spec: 'cc:66',
+        disabled: false,
+      },
+    ]);
+
+    mounted = mount(App, { target });
+    await vi.waitFor(() => {
+      expect(target.querySelector('[aria-label="Checkpoints"]')).not.toBeNull();
+    });
+
+    const midiBtn =
+      target.querySelector<HTMLButtonElement>('#midi-toggle-btn')!;
+    midiBtn.click();
+    flushSync();
+
+    expect(midiBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(
+      target.querySelector('[aria-label="MIDI Map Mode"]')?.textContent,
+    ).toContain('MIDI MAP MODE');
+    expect(
+      target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+    ).not.toBeNull();
+    expect(target.querySelector('[aria-label="Checkpoints"]')).toBeNull();
+
+    // Arm an action, then press Escape once to cancel arming while staying in MIDI Map Mode.
+    target
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label="Bind Next checkpoint"]',
+      )
+      ?.click();
+    flushSync();
+    expect(
+      target
+        .querySelector('[data-midi-action="NextCheckpoint"]')
+        ?.classList.contains('is-armed'),
+    ).toBe(true);
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    flushSync();
+    expect(
+      target
+        .querySelector('[data-midi-action="NextCheckpoint"]')
+        ?.classList.contains('is-armed'),
+    ).toBe(false);
+    expect(
+      target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+    ).not.toBeNull();
+
+    // Press Escape a second time to exit MIDI Map Mode and restore Checkpoints.
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    flushSync();
+    expect(
+      target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+    ).toBeNull();
+    expect(target.querySelector('[aria-label="Checkpoints"]')).not.toBeNull();
+  });
+
+  it('keeps the MIDI Mappings drawer visible when opening MIDI Map Mode on an empty library', async () => {
+    mounted = mount(App, { target });
+    await vi.waitFor(() => {
+      expect(target.querySelector('.import-primary-btn')).not.toBeNull();
+    });
+
+    target.querySelector<HTMLButtonElement>('#midi-toggle-btn')?.click();
+    flushSync();
+
+    expect(
+      target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+    ).not.toBeNull();
+    const songTab = Array.from(
+      target.querySelectorAll<HTMLButtonElement>('button[role="tab"]'),
+    ).find((tab) => tab.textContent?.includes('This Song'));
+    expect(songTab?.disabled).toBe(true);
+  });
+
+  it('reloads and syncs MIDI bindings when switching to another song', async () => {
+    const s1 = makeSong('s1', 'Alicia', 't1');
+    const s2 = makeSong('s2', 'Clair de Lune', 't2');
+    const t1 = makeTrack('t1', 's1', 'Master');
+    const t2 = makeTrack('t2', 's2', 'Studio');
+    apiMocks.listSongs.mockResolvedValue([s1, s2]);
+    apiMocks.listTracks.mockImplementation(async (songId: string) =>
+      songId === 's1' ? [t1] : [t2],
+    );
+
+    mounted = mount(App, { target });
+    await vi.waitFor(() => {
+      expect(apiMocks.listMidiBindings).toHaveBeenCalledWith('s1');
+      expect(apiMocks.syncMidiBindings).toHaveBeenCalledWith('s1');
+    });
+
+    target
+      .querySelector<HTMLButtonElement>('[data-song-toggle-id="s2"]')
+      ?.click();
+    await vi.waitFor(() => {
+      expect(apiMocks.listMidiBindings).toHaveBeenCalledWith('s2');
+      expect(apiMocks.syncMidiBindings).toHaveBeenCalledWith('s2');
+    });
   });
 });
