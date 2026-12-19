@@ -1039,8 +1039,8 @@
     width: 100%;
     height: 28px;
     background: var(--color-surface-canvas);
-    border: 1px solid var(--color-border-control);
-    border-radius: var(--radius-lg);
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--radius-sm);
     color: var(--color-ink-primary);
     font-family: var(--font-sans);
     font-size: var(--text-body-md-size);
@@ -1100,8 +1100,8 @@
   .rail-clear-filter {
     margin-top: var(--space-sm);
     padding: 4px 10px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--color-border-control);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-elevated);
     color: var(--color-ink-muted);
     font-size: var(--text-label-md-size);
@@ -1366,7 +1366,7 @@
   .rail-import-btn {
     width: 100%;
     height: 30px;
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-sm);
     border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-panel);
     color: var(--color-ink-muted);
@@ -1386,6 +1386,7 @@
 
   .rail-import-btn.is-empty {
     border-color: var(--color-border-control);
+    border-radius: var(--radius-md);
     color: var(--color-ink-primary);
   }
 

@@ -475,8 +475,8 @@
   .add-cp-btn {
     height: 24px;
     padding: 0 var(--space-sm);
-    border-radius: var(--radius-md);
-    border: 1px solid var(--color-border-control);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-elevated);
     color: var(--color-ink-muted);
     font-family: var(--font-sans);
@@ -628,7 +628,7 @@
   .cp-chip {
     background: var(--color-surface-elevated);
     border: 1px solid var(--color-border-subtle);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-xs);
     color: var(--color-ink-muted);
     font-family: var(--font-mono);
     font-size: var(--text-keycap-size);
@@ -676,7 +676,7 @@
     height: 28px;
     padding: 0 var(--space-sm);
     border-radius: var(--radius-sm);
-    border: 1px solid var(--color-border-control);
+    border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-canvas);
     color: var(--color-ink-primary);
     font-family: var(--font-sans);
@@ -712,8 +712,8 @@
   .editor-tap-btn {
     height: 28px;
     padding: 0 var(--space-sm);
-    border-radius: var(--radius-md);
-    border: 1px solid var(--color-border-control);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-elevated);
     color: var(--color-ink-muted);
     font-family: var(--font-sans);
@@ -735,7 +735,7 @@
     height: 28px;
     padding: 0 var(--space-sm);
     border-radius: var(--radius-sm);
-    border: 1px solid var(--color-border-control);
+    border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-canvas);
     color: var(--color-ink-muted);
     font-family: var(--font-mono);
@@ -766,8 +766,8 @@
     width: 100%;
     height: 26px;
     margin-top: 2px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--color-border-control);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-elevated);
     color: var(--color-accent-error);
     font-family: var(--font-sans);

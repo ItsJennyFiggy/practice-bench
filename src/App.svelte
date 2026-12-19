@@ -1831,7 +1831,7 @@
   .midi-map-done-pill {
     height: 18px;
     padding: 0 var(--space-sm);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-xs);
     border: 1px solid var(--color-accent-midi);
     background: var(--color-surface-elevated);
     color: var(--color-ink-primary);
@@ -1961,8 +1961,8 @@
   .offline-retry-btn {
     height: 26px;
     padding: 0 var(--space-sm);
-    border-radius: var(--radius-md);
-    border: 1px solid var(--color-border-control);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-panel);
     color: var(--color-ink-primary);
     font-size: var(--text-label-sm-size);
@@ -1980,7 +1980,7 @@
     height: 26px;
     padding: 0 var(--space-sm);
     border: 0;
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-sm);
     background: var(--color-accent-error);
     color: var(--color-accent-on-error);
     font-size: var(--text-label-sm-size);
@@ -2017,7 +2017,7 @@
     height: 24px;
     padding: 0 var(--space-sm);
     border-radius: var(--radius-sm);
-    border: 1px solid var(--color-border-control);
+    border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-panel);
     color: var(--color-ink-primary);
     font-size: var(--text-label-sm-size);
@@ -2100,7 +2100,7 @@
 
   .keycap {
     padding: 1px 4px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-xs);
     background: var(--color-surface-elevated);
     border: 1px solid var(--color-border-subtle);
     color: var(--color-ink-primary);
@@ -2190,13 +2190,13 @@
   .dialog-confirm-btn {
     height: 30px;
     padding: 0 var(--space-md);
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-sm);
     font-size: var(--text-label-md-size);
     cursor: pointer;
   }
 
   .dialog-cancel-btn {
-    border: 1px solid var(--color-border-control);
+    border: 1px solid var(--color-border-subtle);
     background: var(--color-surface-panel);
     color: var(--color-ink-primary);
   }

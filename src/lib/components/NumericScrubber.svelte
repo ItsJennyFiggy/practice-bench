@@ -359,8 +359,8 @@
     min-inline-size: 48px;
     min-block-size: 30px;
     padding: 0 var(--space-sm);
-    border-radius: var(--radius-md);
-    border: 1px solid var(--color-border-control);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border-subtle);
     background-color: var(--color-surface-canvas);
     color: var(--color-ink-primary);
     font-size: var(--text-label-md-size);
