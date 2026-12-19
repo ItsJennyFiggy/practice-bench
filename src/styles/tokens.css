@@ -21,6 +21,8 @@
   --color-accent-playhead: #f5f6f8;
   --color-accent-midi: #b088ff;
   --color-accent-on-midi: #120c1f;
+  --color-surface-midi-banner: #1e182b;
+  --color-border-midi-banner: rgba(176, 136, 255, 0.4);
   --color-accent-step-ramp: #3cc98d;
   --color-accent-on-step-ramp: #091a12;
   --color-accent-error: #f25f61;
@@ -125,6 +127,8 @@
   --color-accent-playhead: #16181c;
   --color-accent-midi: #6938d4;
   --color-accent-on-midi: #ffffff;
+  --color-surface-midi-banner: #f2ecfc;
+  --color-border-midi-banner: rgba(105, 56, 212, 0.35);
   --color-accent-step-ramp: #11744b;
   --color-accent-on-step-ramp: #ffffff;
   --color-accent-error: #bd2628;

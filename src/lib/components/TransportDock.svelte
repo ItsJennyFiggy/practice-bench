@@ -29,6 +29,7 @@
     activeOutput: AudioStreamInfo | null;
     initialVolumeOpen?: boolean;
     midiMapOpen?: boolean;
+    showMidiMap?: boolean;
     onToggleSidebar: () => void;
     onTogglePlayPause: () => void;
     onPreviousCheckpoint: () => void;
@@ -56,6 +57,7 @@
     activeOutput,
     initialVolumeOpen = false,
     midiMapOpen = false,
+    showMidiMap = true,
     onToggleSidebar,
     onTogglePlayPause,
     onPreviousCheckpoint,
@@ -437,16 +439,18 @@
         </svg>
       </button>
 
-      <button
-        id="midi-toggle-btn"
-        type="button"
-        class="midi-map-btn"
-        class:is-active={midiMapOpen}
-        aria-pressed={midiMapOpen}
-        onclick={onToggleMidiMap}
-      >
-        MIDI Map
-      </button>
+      {#if showMidiMap}
+        <button
+          id="midi-toggle-btn"
+          type="button"
+          class="midi-map-btn"
+          class:is-active={midiMapOpen}
+          aria-pressed={midiMapOpen}
+          onclick={onToggleMidiMap}
+        >
+          MIDI Map
+        </button>
+      {/if}
 
       <button
         id="theme-toggle-btn"
