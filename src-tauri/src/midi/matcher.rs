@@ -23,19 +23,42 @@ pub enum PracticeAction {
     MetronomeToggle,
 }
 
-/// Parses either canonical snake_case or PascalCase action strings into `PracticeAction`.
-pub fn parse_practice_action(raw: &str) -> Option<PracticeAction> {
-    match raw.trim() {
-        "play_pause" | "PlayPause" => Some(PracticeAction::PlayPause),
-        "previous_track" | "PreviousTrack" => Some(PracticeAction::PreviousTrack),
-        "next_track" | "NextTrack" => Some(PracticeAction::NextTrack),
-        "loop_toggle" | "LoopToggle" => Some(PracticeAction::LoopToggle),
-        "prev_checkpoint" | "PrevCheckpoint" => Some(PracticeAction::PrevCheckpoint),
-        "restart_checkpoint" | "RestartCheckpoint" => Some(PracticeAction::RestartCheckpoint),
-        "next_checkpoint" | "NextCheckpoint" => Some(PracticeAction::NextCheckpoint),
-        "metronome_toggle" | "MetronomeToggle" => Some(PracticeAction::MetronomeToggle),
-        _ => None,
+impl PracticeAction {
+    /// Every action, in declaration order.
+    pub const ALL: [Self; 8] = [
+        Self::PlayPause,
+        Self::PreviousTrack,
+        Self::NextTrack,
+        Self::LoopToggle,
+        Self::PrevCheckpoint,
+        Self::RestartCheckpoint,
+        Self::NextCheckpoint,
+        Self::MetronomeToggle,
+    ];
+
+    /// Canonical PascalCase name — the IPC wire and storage format.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::PlayPause => "PlayPause",
+            Self::PreviousTrack => "PreviousTrack",
+            Self::NextTrack => "NextTrack",
+            Self::LoopToggle => "LoopToggle",
+            Self::PrevCheckpoint => "PrevCheckpoint",
+            Self::RestartCheckpoint => "RestartCheckpoint",
+            Self::NextCheckpoint => "NextCheckpoint",
+            Self::MetronomeToggle => "MetronomeToggle",
+        }
     }
+}
+
+/// Parses the canonical PascalCase action string (the IPC wire and storage
+/// format) into `PracticeAction`. Any other casing is rejected so
+/// non-canonical data surfaces instead of being silently tolerated.
+pub fn parse_practice_action(raw: &str) -> Option<PracticeAction> {
+    let raw = raw.trim();
+    PracticeAction::ALL
+        .into_iter()
+        .find(|action| action.as_str() == raw)
 }
 
 /// Normalized trigger condition bound to a `PracticeAction`.

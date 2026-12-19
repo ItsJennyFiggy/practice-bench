@@ -4,6 +4,7 @@ use tauri::State;
 
 use crate::commands::{AppError, AppState};
 use crate::library::MidiBindingRecord;
+use crate::midi::PracticeAction;
 
 #[tauri::command(async)]
 pub fn list_midi_bindings(
@@ -16,30 +17,35 @@ pub fn list_midi_bindings(
 #[tauri::command(async)]
 pub fn upsert_global_midi_binding(
     state: State<'_, AppState>,
-    action: String,
+    action: PracticeAction,
     trigger_spec: String,
 ) -> Result<MidiBindingRecord, AppError> {
-    state.with_library(|store| store.upsert_global_midi_binding(&action, &trigger_spec))
+    state.with_library(|store| store.upsert_global_midi_binding(action.as_str(), &trigger_spec))
 }
 
 #[tauri::command(async)]
 pub fn delete_global_midi_binding(
     state: State<'_, AppState>,
-    action: String,
+    action: PracticeAction,
 ) -> Result<(), AppError> {
-    state.with_library(|store| store.delete_global_midi_binding(&action))
+    state.with_library(|store| store.delete_global_midi_binding(action.as_str()))
 }
 
 #[tauri::command(async)]
 pub fn upsert_song_midi_override(
     state: State<'_, AppState>,
     song_id: String,
-    action: String,
+    action: PracticeAction,
     trigger_spec: Option<String>,
     disabled: bool,
 ) -> Result<MidiBindingRecord, AppError> {
     state.with_library(|store| {
-        store.upsert_song_midi_override(&song_id, &action, trigger_spec.as_deref(), disabled)
+        store.upsert_song_midi_override(
+            &song_id,
+            action.as_str(),
+            trigger_spec.as_deref(),
+            disabled,
+        )
     })
 }
 
@@ -47,9 +53,9 @@ pub fn upsert_song_midi_override(
 pub fn reset_song_midi_override(
     state: State<'_, AppState>,
     song_id: String,
-    action: String,
+    action: PracticeAction,
 ) -> Result<(), AppError> {
-    state.with_library(|store| store.reset_song_midi_override(&song_id, &action))
+    state.with_library(|store| store.reset_song_midi_override(&song_id, action.as_str()))
 }
 
 #[tauri::command(async)]
