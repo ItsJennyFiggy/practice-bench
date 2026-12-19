@@ -211,3 +211,27 @@ fn resetting_song_override_restores_global_binding() {
         Some(&MidiTrigger::pedal(67))
     );
 }
+
+#[test]
+fn restart_checkpoint_parses_from_snake_case_and_pascal_case() {
+    use practice_bench_lib::midi::parse_practice_action;
+
+    assert_eq!(
+        parse_practice_action("restart_checkpoint"),
+        Some(PracticeAction::RestartCheckpoint)
+    );
+    assert_eq!(
+        parse_practice_action("RestartCheckpoint"),
+        Some(PracticeAction::RestartCheckpoint)
+    );
+}
+
+#[test]
+fn restart_checkpoint_keeps_its_pascal_case_wire_format() {
+    // Pins the IPC serialization contract the frontend mocks hardcode; a serde
+    // rename or casing change must fail here (review finding F-2/F-7).
+    assert_eq!(
+        serde_json::to_string(&PracticeAction::RestartCheckpoint).unwrap(),
+        "\"RestartCheckpoint\""
+    );
+}
