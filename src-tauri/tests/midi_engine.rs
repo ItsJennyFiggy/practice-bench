@@ -227,10 +227,11 @@ fn restart_checkpoint_parses_from_snake_case_and_pascal_case() {
 }
 
 #[test]
-fn restart_checkpoint_triggers_from_midi_note_input() {
-    let mut matcher = matcher_with([(PracticeAction::RestartCheckpoint, MidiTrigger::Note(23))]);
+fn restart_checkpoint_keeps_its_pascal_case_wire_format() {
+    // Pins the IPC serialization contract the frontend mocks hardcode; a serde
+    // rename or casing change must fail here (review finding F-2/F-7).
     assert_eq!(
-        matcher.handle_raw(&[0x90, 23, 80], 10),
-        vec![PracticeAction::RestartCheckpoint]
+        serde_json::to_string(&PracticeAction::RestartCheckpoint).unwrap(),
+        "\"RestartCheckpoint\""
     );
 }
