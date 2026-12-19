@@ -211,3 +211,26 @@ fn resetting_song_override_restores_global_binding() {
         Some(&MidiTrigger::pedal(67))
     );
 }
+
+#[test]
+fn restart_checkpoint_parses_from_snake_case_and_pascal_case() {
+    use practice_bench_lib::midi::parse_practice_action;
+
+    assert_eq!(
+        parse_practice_action("restart_checkpoint"),
+        Some(PracticeAction::RestartCheckpoint)
+    );
+    assert_eq!(
+        parse_practice_action("RestartCheckpoint"),
+        Some(PracticeAction::RestartCheckpoint)
+    );
+}
+
+#[test]
+fn restart_checkpoint_triggers_from_midi_note_input() {
+    let mut matcher = matcher_with([(PracticeAction::RestartCheckpoint, MidiTrigger::Note(23))]);
+    assert_eq!(
+        matcher.handle_raw(&[0x90, 23, 80], 10),
+        vec![PracticeAction::RestartCheckpoint]
+    );
+}

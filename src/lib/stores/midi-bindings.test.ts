@@ -92,6 +92,10 @@ describe('MidiBindingsStore', () => {
       origin: 'unbound',
       label: null,
     });
+    expect(byAction.get('RestartCheckpoint')).toMatchObject({
+      origin: 'unbound',
+      label: null,
+    });
   });
 
   it('keeps the previous song bindings when loading a song fails, then clears the error on recovery', async () => {

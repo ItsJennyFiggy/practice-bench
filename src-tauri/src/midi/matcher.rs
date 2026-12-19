@@ -18,6 +18,7 @@ pub enum PracticeAction {
     NextTrack,
     LoopToggle,
     PrevCheckpoint,
+    RestartCheckpoint,
     NextCheckpoint,
     MetronomeToggle,
 }
@@ -30,6 +31,7 @@ pub fn parse_practice_action(raw: &str) -> Option<PracticeAction> {
         "next_track" | "NextTrack" => Some(PracticeAction::NextTrack),
         "loop_toggle" | "LoopToggle" => Some(PracticeAction::LoopToggle),
         "prev_checkpoint" | "PrevCheckpoint" => Some(PracticeAction::PrevCheckpoint),
+        "restart_checkpoint" | "RestartCheckpoint" => Some(PracticeAction::RestartCheckpoint),
         "next_checkpoint" | "NextCheckpoint" => Some(PracticeAction::NextCheckpoint),
         "metronome_toggle" | "MetronomeToggle" => Some(PracticeAction::MetronomeToggle),
         _ => None,
