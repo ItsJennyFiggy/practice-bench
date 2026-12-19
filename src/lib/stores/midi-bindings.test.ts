@@ -126,7 +126,7 @@ describe('MidiBindingsStore', () => {
     expect(store.error).toBeNull();
   });
 
-  it('ignores out-of-order binding loads and keeps backend sync ordered when switching songs rapidly', async () => {
+  it('keeps the newest song’s bindings when rapid song switches finish out of order', async () => {
     const listGate = deferred<MidiBindingRecord[]>();
     const syncEntered = deferred<void>();
     const syncGate = deferred<void>();
@@ -167,6 +167,57 @@ describe('MidiBindingsStore', () => {
     expect(store.loading).toBe(false);
     expect(store.activeSongId).toBe('s3');
     expect(store.records).toEqual(fastRecords);
+  });
+
+  it('syncs only the newest song to the MIDI engine when song switches overlap', async () => {
+    const sync1Entered = deferred<void>();
+    const sync1Gate = deferred<void>();
+    const list3Gate = deferred<MidiBindingRecord[]>();
+    const synced: (string | null | undefined)[] = [];
+    const store = createMidiBindingsStore(
+      createFakeApi({
+        listMidiBindings: async (songId) => {
+          if (songId === 's3') return list3Gate.promise;
+          return [
+            makeRecord(
+              `r-${songId}`,
+              'PlayPause',
+              '{"Note":60}',
+              songId ?? null,
+            ),
+          ];
+        },
+        syncMidiBindings: async (songId) => {
+          synced.push(songId);
+          if (songId === 's1') {
+            sync1Entered.resolve();
+            await sync1Gate.promise;
+          }
+        },
+      }),
+    );
+
+    const load1 = store.loadForSong('s1');
+    await sync1Entered.promise;
+    expect(synced).toEqual(['s1']);
+
+    // s2 finishes listing and queues its backend sync behind s1.
+    const load2 = store.loadForSong('s2');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // s3 advances the load token before s1's sync releases.
+    const load3 = store.loadForSong('s3');
+    list3Gate.resolve([
+      makeRecord('r-s3', 'NextCheckpoint', '{"Note":67}', 's3'),
+    ]);
+
+    sync1Gate.resolve();
+    await Promise.all([load1, load2, load3]);
+
+    expect(synced).toEqual(['s1', 's3']);
+    expect(store.activeSongId).toBe('s3');
+    expect(store.loading).toBe(false);
   });
 
   it('saves a global binding and refreshes backend bindings when a valid trigger is provided', async () => {
@@ -465,7 +516,14 @@ describe('MidiBindingsStore', () => {
   });
 
   it('ignores incoming MIDI triggers without saving anything when no action is listening for a MIDI binding', async () => {
-    const store = createMidiBindingsStore(createFakeApi());
+    const store = createMidiBindingsStore(
+      createFakeApi({
+        listMidiBindings: async () => [],
+        upsertGlobalMidiBinding: async (action, spec) =>
+          makeRecord('g1', action, spec),
+        syncMidiBindings: async () => undefined,
+      }),
+    );
 
     store.enterMapMode();
     expect(await store.captureTrigger({ Note: 60 })).toBeNull();
@@ -473,6 +531,12 @@ describe('MidiBindingsStore', () => {
     store.exitMapMode();
     expect(await store.captureTrigger({ Note: 60 })).toBeNull();
     expect(store.error).toBeNull();
+
+    // Positive control: with an action listening, the same trigger commits.
+    store.enterMapMode();
+    store.armGlobalAction('PlayPause');
+    const committed = await store.captureTrigger({ Note: 60 });
+    expect(committed?.action).toBe('PlayPause');
   });
 
   it('keeps listening for the newly selected action even if the previous MIDI binding is still saving', async () => {

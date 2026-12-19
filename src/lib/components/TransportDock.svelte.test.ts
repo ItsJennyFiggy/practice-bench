@@ -19,6 +19,7 @@ describe('TransportDock', () => {
       onSelectClickSound: vi.fn(),
       onSelectOutputDevice: vi.fn(),
       onRefreshOutputDevices: vi.fn(),
+      onToggleMidiMap: vi.fn(),
       onToggleTheme: vi.fn(),
     };
     mounted = mount(TransportDock, {
@@ -140,6 +141,7 @@ describe('TransportDock', () => {
       onUpdateMixer: vi.fn(),
       onSelectClickSound: vi.fn(),
       onSelectOutputDevice: vi.fn(),
+      onToggleMidiMap: vi.fn(),
       onToggleTheme: vi.fn(),
     });
     mounted = mount(TransportDock, { target, props: reactiveProps });
@@ -182,6 +184,7 @@ describe('TransportDock', () => {
       onUpdateMixer: vi.fn(),
       onSelectClickSound: vi.fn(),
       onSelectOutputDevice: vi.fn(),
+      onToggleMidiMap: vi.fn(),
       onToggleTheme: vi.fn(),
     });
     mounted = mount(TransportDock, { target, props: reactiveProps });
@@ -439,5 +442,24 @@ describe('TransportDock', () => {
     expect(darkBtn?.getAttribute('aria-label')).toBe('Switch to light theme');
     darkBtn?.click();
     expect(onToggleFromDark).toHaveBeenCalledTimes(1);
+  });
+
+  it('reflects MIDI Map Mode state on the transport toggle', () => {
+    mountDock({ midiMapOpen: true });
+    const midiBtn = target.querySelector<HTMLButtonElement>('#midi-toggle-btn');
+    expect(midiBtn?.getAttribute('aria-pressed')).toBe('true');
+    expect(midiBtn?.classList.contains('is-active')).toBe(true);
+  });
+
+  it('requests toggling MIDI Map Mode when the transport toggle is clicked', () => {
+    const { onToggleMidiMap } = mountDock({ midiMapOpen: true });
+    const midiBtn = target.querySelector<HTMLButtonElement>('#midi-toggle-btn');
+    midiBtn?.click();
+    expect(onToggleMidiMap).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides the MIDI Map toggle button when showMidiMap is false', () => {
+    mountDock({ showMidiMap: false });
+    expect(target.querySelector('#midi-toggle-btn')).toBeNull();
   });
 });

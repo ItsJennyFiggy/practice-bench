@@ -135,10 +135,6 @@ impl MidiBridgeState {
     pub fn monitor_entries(&self) -> Vec<String> {
         self.monitor_log.iter().cloned().collect()
     }
-
-    pub fn clear_monitor(&mut self) {
-        self.monitor_log.clear();
-    }
 }
 
 /// Active OS MIDI input connection held open while `LiveMidiSession` stays alive.

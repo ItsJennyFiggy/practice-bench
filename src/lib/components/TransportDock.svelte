@@ -28,6 +28,8 @@
     preferredDevice: string | null;
     activeOutput: AudioStreamInfo | null;
     initialVolumeOpen?: boolean;
+    midiMapOpen?: boolean;
+    showMidiMap?: boolean;
     onToggleSidebar: () => void;
     onTogglePlayPause: () => void;
     onPreviousCheckpoint: () => void;
@@ -37,6 +39,7 @@
     onSelectClickSound: (sound: ClickSound) => Promise<void> | void;
     onSelectOutputDevice: (deviceName: string | null) => Promise<void> | void;
     onRefreshOutputDevices?: () => Promise<void> | void;
+    onToggleMidiMap: () => void;
     onToggleTheme: () => void;
   }
 
@@ -53,6 +56,8 @@
     preferredDevice,
     activeOutput,
     initialVolumeOpen = false,
+    midiMapOpen = false,
+    showMidiMap = true,
     onToggleSidebar,
     onTogglePlayPause,
     onPreviousCheckpoint,
@@ -62,6 +67,7 @@
     onSelectClickSound,
     onSelectOutputDevice,
     onRefreshOutputDevices,
+    onToggleMidiMap,
     onToggleTheme,
   }: Props = $props();
 
@@ -432,6 +438,19 @@
           />
         </svg>
       </button>
+
+      {#if showMidiMap}
+        <button
+          id="midi-toggle-btn"
+          type="button"
+          class="midi-map-btn"
+          class:is-active={midiMapOpen}
+          aria-pressed={midiMapOpen}
+          onclick={onToggleMidiMap}
+        >
+          MIDI Map
+        </button>
+      {/if}
 
       <button
         id="theme-toggle-btn"
@@ -890,6 +909,39 @@
     );
     border-color: var(--color-accent-primary);
     color: var(--color-accent-primary);
+  }
+
+  .midi-map-btn {
+    height: 28px;
+    padding: 0 var(--space-sm);
+    border-radius: var(--radius-md);
+    border: 1px solid var(--color-border-control);
+    background: var(--color-surface-panel);
+    color: var(--color-ink-muted);
+    font-family: var(--font-sans);
+    font-size: var(--text-label-md-size);
+    font-weight: 500;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background-color var(--motion-state-change),
+      color var(--motion-state-change),
+      border-color var(--motion-state-change);
+  }
+
+  .midi-map-btn:hover {
+    background: var(--color-surface-hover);
+    color: var(--color-ink-primary);
+  }
+
+  .midi-map-btn.is-active {
+    background: color-mix(in srgb, var(--color-accent-midi) 18%, transparent);
+    border-color: var(--color-accent-midi);
+    color: var(--color-ink-primary);
   }
 
   .volume-popover {

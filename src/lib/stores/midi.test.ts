@@ -25,7 +25,6 @@ function createFakeApi(overrides: Partial<MidiStoreApi> = {}): MidiStoreApi {
     selectMidiPort: unexpected('selectMidiPort'),
     reconcileMidiPorts: unexpected('reconcileMidiPorts'),
     disconnectMidiPort: unexpected('disconnectMidiPort'),
-    clearMidiMonitor: unexpected('clearMidiMonitor'),
     setMidiChordWindow: unexpected('setMidiChordWindow'),
     pollExpiredMidiActions: unexpected('pollExpiredMidiActions'),
     listenMidiInput: unexpected('listenMidiInput'),
@@ -226,32 +225,6 @@ describe('MidiStore', () => {
     store.stopListening();
     expect(unlisten).toHaveBeenCalledTimes(1);
     expect(store.listening).toBe(false);
-  });
-
-  it('clears live monitor entries and keeps existing entries when clearing fails', async () => {
-    const clearMock = vi
-      .fn<MidiStoreApi['clearMidiMonitor']>()
-      .mockRejectedValueOnce({ code: 'midi_connect', message: 'busy' })
-      .mockResolvedValueOnce(undefined);
-    const store = createMidiStore(
-      createFakeApi({
-        getMidiStatus: async () => ({
-          status: 'Disconnected',
-          preferred_port: null,
-          monitor_entries: ['NoteOn C4'],
-        }),
-        clearMidiMonitor: clearMock,
-      }),
-    );
-
-    await store.refreshStatus();
-    await expect(store.clearMonitor()).rejects.toMatchObject({
-      code: 'midi_connect',
-    });
-    expect(store.monitorEntries).toEqual(['NoteOn C4']);
-
-    await store.clearMonitor();
-    expect(store.monitorEntries).toEqual([]);
   });
 
   it('detaches a late-resolving listener when stopListening is called before listenMidiInput finishes', async () => {

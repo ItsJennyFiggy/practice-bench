@@ -67,7 +67,6 @@ pub fn run() {
             commands::midi::select_midi_port,
             commands::midi::reconcile_midi_ports,
             commands::midi::disconnect_midi_port,
-            commands::midi::clear_midi_monitor,
             commands::midi::sync_midi_bindings,
             commands::midi::set_midi_chord_window,
             commands::midi::poll_expired_midi_actions,
