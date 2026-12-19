@@ -259,7 +259,7 @@
 
   function toggleMidiMapMode(): void {
     if (midiBindings.mapModeActive) {
-      exitMidiMapMode(false);
+      exitMidiMapMode(true);
       return;
     }
     midiBindings.enterMapMode();

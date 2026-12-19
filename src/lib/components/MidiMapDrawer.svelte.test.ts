@@ -117,7 +117,7 @@ describe('MidiMapDrawer', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows the four core practice actions and global binding pills by default', () => {
+  it('shows the four core practice actions by default', () => {
     mountDrawer();
 
     const rows = Array.from(target.querySelectorAll('.mapping-row'));
@@ -130,6 +130,11 @@ describe('MidiMapDrawer', () => {
       'Restart checkpoint',
       'Next checkpoint',
     ]);
+  });
+
+  it('shows binding pills for globally bound actions by default', () => {
+    mountDrawer();
+
     expect(target.querySelector('.bound-count')?.textContent?.trim()).toBe(
       '3 bound',
     );
@@ -137,13 +142,18 @@ describe('MidiMapDrawer', () => {
       target.querySelector('[data-midi-action="PlayPause"] .binding-pill')
         ?.textContent,
     ).toContain('Sostenuto (CC66)');
+  });
+
+  it('shows + Bind for unbound actions by default', () => {
+    mountDrawer();
+
     expect(
       target.querySelector('[data-midi-action="NextCheckpoint"] .bind-btn')
         ?.textContent,
     ).toContain('+ Bind');
   });
 
-  it('clears a global binding when Clear is clicked in Global Defaults', () => {
+  it('requests clearing a global binding when Clear is clicked in Global Defaults', () => {
     const { onClearGlobal } = mountDrawer();
 
     target
@@ -154,7 +164,7 @@ describe('MidiMapDrawer', () => {
     expect(onClearGlobal).toHaveBeenCalledWith('PlayPause');
   });
 
-  it('arms an unbound action in Global Defaults when + Bind is clicked', () => {
+  it('requests arming an unbound action in Global Defaults when + Bind is clicked', () => {
     const { onArmAction } = mountDrawer();
 
     target
@@ -189,7 +199,7 @@ describe('MidiMapDrawer', () => {
     ).toContain('Disabled for song');
   });
 
-  it('disables an inherited global binding for the active song when Disable is clicked', () => {
+  it('requests disabling an inherited global binding for the active song when Disable is clicked', () => {
     const { onDisableForSong } = mountDrawer({ scope: 'song' });
 
     target
@@ -200,7 +210,7 @@ describe('MidiMapDrawer', () => {
     expect(onDisableForSong).toHaveBeenCalledWith('PlayPause');
   });
 
-  it('resets a song override back to the global default when Reset is clicked', () => {
+  it('requests resetting a song override back to the global default when Reset is clicked', () => {
     const { onResetSongOverride } = mountDrawer({ scope: 'song' });
 
     target
@@ -211,7 +221,7 @@ describe('MidiMapDrawer', () => {
     expect(onResetSongOverride).toHaveBeenCalledWith('PrevCheckpoint');
   });
 
-  it('arms a disabled action in This Song scope when its pill is clicked', () => {
+  it('requests arming a disabled action in This Song scope when its pill is clicked', () => {
     const { onArmAction } = mountDrawer({ scope: 'song' });
 
     target
@@ -355,7 +365,7 @@ describe('MidiMapDrawer', () => {
     expect(document.activeElement).toBe(restoredTrigger);
   });
 
-  it('cancels an armed action when switching scope tabs', () => {
+  it('requests cancelling the armed action when switching scope tabs', () => {
     const { onCancelArm } = mountDrawer({
       scope: 'global',
       armedTarget: { scope: 'global', songId: null, action: 'PlayPause' },
@@ -378,7 +388,7 @@ describe('MidiMapDrawer', () => {
     expect(select.selectedOptions[0]?.textContent).toContain('Disconnected');
   });
 
-  it('selects Auto or a connected MIDI input port from the device selector', () => {
+  it('requests selecting Auto or a connected MIDI input port from the device selector', () => {
     const { onSelectPort } = mountDrawer();
 
     const select = target.querySelector<HTMLSelectElement>(

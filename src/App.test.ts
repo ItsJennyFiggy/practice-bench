@@ -184,13 +184,20 @@ describe('App studio shell behavior', () => {
     apiMocks.listMidiBindings.mockResolvedValue([]);
     apiMocks.syncMidiBindings.mockResolvedValue(undefined);
     apiMocks.deleteGlobalMidiBinding.mockResolvedValue(undefined);
-    apiMocks.upsertSongMidiOverride.mockResolvedValue({
-      id: 'ov-1',
-      song_id: 's1',
-      action: 'PlayPause',
-      trigger_spec: null,
-      disabled: true,
-    });
+    apiMocks.upsertSongMidiOverride.mockImplementation(
+      async (params: {
+        songId: string;
+        action: import('./lib/api').PracticeAction;
+        triggerSpec?: string | null;
+        disabled: boolean;
+      }) => ({
+        id: 'ov-1',
+        song_id: params.songId,
+        action: params.action,
+        trigger_spec: params.triggerSpec ?? null,
+        disabled: params.disabled,
+      }),
+    );
     apiMocks.resetSongMidiOverride.mockResolvedValue(undefined);
     apiMocks.unloadTrackAudio.mockImplementation(async () => {
       activeLoadedTrackId = null;
@@ -1212,6 +1219,44 @@ describe('App studio shell behavior', () => {
     ).toBeNull();
   });
 
+  it('when Cmd/Ctrl+M exits MIDI Map Mode with focus inside the drawer, returns focus to the MIDI Map button', async () => {
+    const song = makeSong('s1', 'Alicia', 't1');
+    const t1 = makeTrack('t1', 's1', 'Original Master');
+    apiMocks.listSongs.mockResolvedValue([song]);
+    apiMocks.listTracks.mockResolvedValue([t1]);
+
+    mounted = mount(App, { target });
+    await vi.waitFor(() => {
+      expect(target.querySelector('[aria-label="Checkpoints"]')).not.toBeNull();
+    });
+
+    const midiBtn =
+      target.querySelector<HTMLButtonElement>('#midi-toggle-btn')!;
+    midiBtn.click();
+    flushSync();
+
+    const bindBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Bind Next checkpoint"]',
+    )!;
+    bindBtn.focus();
+    expect(document.activeElement).toBe(bindBtn);
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'm',
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    flushSync();
+
+    expect(
+      target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+    ).toBeNull();
+    expect(document.activeElement).toBe(midiBtn);
+  });
+
   it('shows the connected MIDI device in the footer while MIDI Map Mode is open', async () => {
     apiMocks.getMidiStatus.mockResolvedValue({
       status: { Connected: { port_name: 'Roland FP-60X (USB)' } },
@@ -1234,7 +1279,7 @@ describe('App studio shell behavior', () => {
     });
   });
 
-  it('updates the live MIDI monitor when midi://input events arrive', async () => {
+  it('shows new MIDI input in the live monitor as it arrives', async () => {
     let emitMidiInput:
       ((payload: import('./lib/api').MidiIngestResult) => void) | null = null;
     apiMocks.listenMidiInput.mockImplementation(async (handler) => {
@@ -1332,6 +1377,78 @@ describe('App studio shell behavior', () => {
     });
   });
 
+  it('when a song is switched while a song-scoped row is listening for a binding, stops listening before the new song finishes loading', async () => {
+    const s1 = makeSong('s1', 'Alicia', 't1');
+    const s2 = makeSong('s2', 'Clair de Lune', 't2');
+    const t1 = makeTrack('t1', 's1', 'Master');
+    const t2 = makeTrack('t2', 's2', 'Studio');
+    let resolveSong2Bindings!: (
+      rows: import('./lib/api').MidiBindingRecord[],
+    ) => void;
+    const song2BindingsPromise = new Promise<
+      import('./lib/api').MidiBindingRecord[]
+    >((res) => {
+      resolveSong2Bindings = res;
+    });
+
+    apiMocks.listSongs.mockResolvedValue([s1, s2]);
+    apiMocks.listTracks.mockImplementation(async (songId: string) =>
+      songId === 's1' ? [t1] : [t2],
+    );
+    apiMocks.listMidiBindings.mockImplementation(
+      async (songId?: string | null) => {
+        if (songId === 's2') {
+          return song2BindingsPromise;
+        }
+        return [];
+      },
+    );
+
+    mounted = mount(App, { target });
+    await vi.waitFor(() => {
+      expect(apiMocks.listMidiBindings).toHaveBeenCalledWith('s1');
+    });
+
+    target.querySelector<HTMLButtonElement>('#midi-toggle-btn')?.click();
+    flushSync();
+    target.querySelector<HTMLButtonElement>('#midi-scope-tab-song')?.click();
+    flushSync();
+
+    target
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label="Bind Play / Pause for this song"]',
+      )
+      ?.click();
+    flushSync();
+
+    expect(
+      target.querySelector('.midi-map-banner-copy')?.textContent?.trim(),
+    ).toBe('Press a MIDI key, chord, or pedal to bind.');
+
+    target
+      .querySelector<HTMLButtonElement>('[data-song-toggle-id="s2"]')
+      ?.click();
+    await vi.waitFor(() => {
+      expect(apiMocks.listMidiBindings).toHaveBeenCalledWith('s2');
+    });
+
+    // The s2 load is still pending here: the listening state must already be
+    // cleared rather than waiting for the load to complete.
+    expect(target.querySelector('.mapping-status')?.textContent?.trim()).toBe(
+      'Loading bindings…',
+    );
+    expect(
+      target.querySelector('.midi-map-banner-copy')?.textContent?.trim(),
+    ).toBe(
+      'Select an action in the drawer to bind a MIDI key, chord, or pedal.',
+    );
+
+    resolveSong2Bindings([]);
+    await vi.waitFor(() => {
+      expect(target.querySelectorAll('.mapping-row')).toHaveLength(4);
+    });
+  });
+
   it('shows an error message instead of stale song bindings when switching songs fails to load bindings', async () => {
     const s1 = makeSong('s1', 'Alicia', 't1');
     const s2 = makeSong('s2', 'Clair de Lune', 't2');
@@ -1398,7 +1515,7 @@ describe('App studio shell behavior', () => {
     expect(songTab?.disabled).toBe(true);
   });
 
-  it('reloads and syncs MIDI bindings when switching to another song', async () => {
+  it('requests a reload and sync of MIDI bindings when switching to another song', async () => {
     const s1 = makeSong('s1', 'Alicia', 't1');
     const s2 = makeSong('s2', 'Clair de Lune', 't2');
     const t1 = makeTrack('t1', 's1', 'Master');

@@ -126,7 +126,7 @@ describe('MidiBindingsStore', () => {
     expect(store.error).toBeNull();
   });
 
-  it('ignores out-of-order binding loads and keeps backend sync ordered when switching songs rapidly', async () => {
+  it('keeps the newest song’s bindings when rapid song switches finish out of order', async () => {
     const listGate = deferred<MidiBindingRecord[]>();
     const syncEntered = deferred<void>();
     const syncGate = deferred<void>();
@@ -169,7 +169,7 @@ describe('MidiBindingsStore', () => {
     expect(store.records).toEqual(fastRecords);
   });
 
-  it('skips a queued stale backend sync when a newer song load supersedes it', async () => {
+  it('syncs only the newest song to the MIDI engine when song switches overlap', async () => {
     const sync1Entered = deferred<void>();
     const sync1Gate = deferred<void>();
     const list3Gate = deferred<MidiBindingRecord[]>();
@@ -516,7 +516,14 @@ describe('MidiBindingsStore', () => {
   });
 
   it('ignores incoming MIDI triggers without saving anything when no action is listening for a MIDI binding', async () => {
-    const store = createMidiBindingsStore(createFakeApi());
+    const store = createMidiBindingsStore(
+      createFakeApi({
+        listMidiBindings: async () => [],
+        upsertGlobalMidiBinding: async (action, spec) =>
+          makeRecord('g1', action, spec),
+        syncMidiBindings: async () => undefined,
+      }),
+    );
 
     store.enterMapMode();
     expect(await store.captureTrigger({ Note: 60 })).toBeNull();
@@ -524,6 +531,12 @@ describe('MidiBindingsStore', () => {
     store.exitMapMode();
     expect(await store.captureTrigger({ Note: 60 })).toBeNull();
     expect(store.error).toBeNull();
+
+    // Positive control: with an action listening, the same trigger commits.
+    store.enterMapMode();
+    store.armGlobalAction('PlayPause');
+    const committed = await store.captureTrigger({ Note: 60 });
+    expect(committed?.action).toBe('PlayPause');
   });
 
   it('keeps listening for the newly selected action even if the previous MIDI binding is still saving', async () => {

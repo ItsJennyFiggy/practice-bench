@@ -444,11 +444,16 @@ describe('TransportDock', () => {
     expect(onToggleFromDark).toHaveBeenCalledTimes(1);
   });
 
-  it('reflects MIDI Map Mode state and requests toggling when MIDI Map is clicked', () => {
-    const { onToggleMidiMap } = mountDock({ midiMapOpen: true });
+  it('reflects MIDI Map Mode state on the transport toggle', () => {
+    mountDock({ midiMapOpen: true });
     const midiBtn = target.querySelector<HTMLButtonElement>('#midi-toggle-btn');
     expect(midiBtn?.getAttribute('aria-pressed')).toBe('true');
     expect(midiBtn?.classList.contains('is-active')).toBe(true);
+  });
+
+  it('requests toggling MIDI Map Mode when the transport toggle is clicked', () => {
+    const { onToggleMidiMap } = mountDock({ midiMapOpen: true });
+    const midiBtn = target.querySelector<HTMLButtonElement>('#midi-toggle-btn');
     midiBtn?.click();
     expect(onToggleMidiMap).toHaveBeenCalledTimes(1);
   });
