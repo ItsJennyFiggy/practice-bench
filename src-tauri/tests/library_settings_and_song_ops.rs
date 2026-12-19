@@ -122,7 +122,7 @@ fn delete_song_removes_tracks_checkpoints_and_song_bindings_without_touching_dis
         .execute(
             "INSERT INTO midi_bindings (id, song_id, action, trigger_spec, disabled)
              VALUES (?1, NULL, ?2, ?3, 0)",
-            params!["global-1", "play_pause", "cc:64"],
+            params!["global-1", "PlayPause", "cc:64"],
         )
         .expect("seed global binding");
     env.store
@@ -130,7 +130,7 @@ fn delete_song_removes_tracks_checkpoints_and_song_bindings_without_touching_dis
         .execute(
             "INSERT INTO midi_bindings (id, song_id, action, trigger_spec, disabled)
              VALUES (?1, ?2, ?3, ?4, 0)",
-            params!["song-1", song.id, "next_checkpoint", "note:60"],
+            params!["song-1", song.id, "NextCheckpoint", "note:60"],
         )
         .expect("seed song override");
 

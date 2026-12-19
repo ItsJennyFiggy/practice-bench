@@ -213,17 +213,14 @@ fn resetting_song_override_restores_global_binding() {
 }
 
 #[test]
-fn restart_checkpoint_parses_from_snake_case_and_pascal_case() {
+fn restart_checkpoint_parses_from_pascal_case_and_rejects_snake_case() {
     use practice_bench_lib::midi::parse_practice_action;
 
-    assert_eq!(
-        parse_practice_action("restart_checkpoint"),
-        Some(PracticeAction::RestartCheckpoint)
-    );
     assert_eq!(
         parse_practice_action("RestartCheckpoint"),
         Some(PracticeAction::RestartCheckpoint)
     );
+    assert_eq!(parse_practice_action("restart_checkpoint"), None);
 }
 
 #[test]
@@ -234,4 +231,6 @@ fn restart_checkpoint_keeps_its_pascal_case_wire_format() {
         serde_json::to_string(&PracticeAction::RestartCheckpoint).unwrap(),
         "\"RestartCheckpoint\""
     );
+    // The write boundary rejects non-canonical casings at deserialization.
+    assert!(serde_json::from_str::<PracticeAction>("\"restart_checkpoint\"").is_err());
 }

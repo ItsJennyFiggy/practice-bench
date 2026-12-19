@@ -29,11 +29,11 @@ fn global_midi_binding_overwrites_in_place_and_deletes_by_action() {
     let mut env = TestEnv::new();
     let first = env
         .store
-        .upsert_global_midi_binding("play_pause", "cc:64")
+        .upsert_global_midi_binding("PlayPause", "cc:64")
         .expect("insert global");
     let updated = env
         .store
-        .upsert_global_midi_binding("play_pause", "note:21")
+        .upsert_global_midi_binding("PlayPause", "note:21")
         .expect("update global");
 
     assert_eq!(updated.id, first.id);
@@ -43,7 +43,7 @@ fn global_midi_binding_overwrites_in_place_and_deletes_by_action() {
     assert_eq!(env.store.list_midi_bindings(None).expect("list").len(), 1);
 
     env.store
-        .delete_global_midi_binding("play_pause")
+        .delete_global_midi_binding("PlayPause")
         .expect("delete global");
     assert!(
         env.store
@@ -63,12 +63,12 @@ fn song_midi_override_supports_bound_disabled_and_reset_without_altering_global(
         .expect("import");
     let global = env
         .store
-        .upsert_global_midi_binding("play_pause", "cc:64")
+        .upsert_global_midi_binding("PlayPause", "cc:64")
         .expect("global");
 
     let bound = env
         .store
-        .upsert_song_midi_override(&song.id, "play_pause", Some("chord:60+64"), false)
+        .upsert_song_midi_override(&song.id, "PlayPause", Some("chord:60+64"), false)
         .expect("song bound");
     assert_eq!(bound.song_id.as_deref(), Some(song.id.as_str()));
     assert_eq!(bound.trigger_spec.as_deref(), Some("chord:60+64"));
@@ -76,14 +76,14 @@ fn song_midi_override_supports_bound_disabled_and_reset_without_altering_global(
 
     let disabled = env
         .store
-        .upsert_song_midi_override(&song.id, "play_pause", None, true)
+        .upsert_song_midi_override(&song.id, "PlayPause", None, true)
         .expect("song disabled");
     assert_eq!(disabled.id, bound.id);
     assert_eq!(disabled.trigger_spec, None);
     assert!(disabled.disabled);
 
     env.store
-        .reset_song_midi_override(&song.id, "play_pause")
+        .reset_song_midi_override(&song.id, "PlayPause")
         .expect("reset");
     assert_eq!(
         env.store
@@ -109,14 +109,14 @@ fn list_midi_bindings_scopes_globals_and_per_song_overrides() {
 
     let global = env
         .store
-        .upsert_global_midi_binding("play_pause", "cc:64")
+        .upsert_global_midi_binding("PlayPause", "cc:64")
         .expect("global");
     let override_a = env
         .store
-        .upsert_song_midi_override(&song_a.id, "next_checkpoint", Some("note:60"), false)
+        .upsert_song_midi_override(&song_a.id, "NextCheckpoint", Some("note:60"), false)
         .expect("override a");
     env.store
-        .upsert_song_midi_override(&song_b.id, "next_checkpoint", Some("note:62"), false)
+        .upsert_song_midi_override(&song_b.id, "NextCheckpoint", Some("note:62"), false)
         .expect("override b");
 
     assert_eq!(
@@ -141,16 +141,16 @@ fn song_midi_override_rejects_conflicting_disabled_and_trigger_state() {
         .expect("import");
     let seeded = env
         .store
-        .upsert_song_midi_override(&song.id, "play_pause", Some("note:60"), false)
+        .upsert_song_midi_override(&song.id, "PlayPause", Some("note:60"), false)
         .expect("seed override");
 
     let disabled_with_trigger = env
         .store
-        .upsert_song_midi_override(&song.id, "next_checkpoint", Some("cc:66"), true)
+        .upsert_song_midi_override(&song.id, "NextCheckpoint", Some("cc:66"), true)
         .expect_err("disabled with trigger must fail");
     let enabled_without_trigger = env
         .store
-        .upsert_song_midi_override(&song.id, "next_checkpoint", None, false)
+        .upsert_song_midi_override(&song.id, "NextCheckpoint", None, false)
         .expect_err("enabled without trigger must fail");
 
     assert!(matches!(
@@ -177,11 +177,11 @@ fn midi_bindings_reject_blank_action_or_trigger_spec_leaving_existing_unchanged(
         .expect("import");
     let global = env
         .store
-        .upsert_global_midi_binding("play_pause", "cc:64")
+        .upsert_global_midi_binding("PlayPause", "cc:64")
         .expect("seed global");
     let override_row = env
         .store
-        .upsert_song_midi_override(&song.id, "next_checkpoint", Some("note:60"), false)
+        .upsert_song_midi_override(&song.id, "NextCheckpoint", Some("note:60"), false)
         .expect("seed override");
 
     for result in [
@@ -189,14 +189,14 @@ fn midi_bindings_reject_blank_action_or_trigger_spec_leaving_existing_unchanged(
             .upsert_global_midi_binding("  ", "cc:66")
             .map(|_| ()),
         env.store
-            .upsert_global_midi_binding("loop_toggle", "   ")
+            .upsert_global_midi_binding("LoopToggle", "   ")
             .map(|_| ()),
         env.store.delete_global_midi_binding(""),
         env.store
             .upsert_song_midi_override(&song.id, "   ", Some("cc:66"), false)
             .map(|_| ()),
         env.store
-            .upsert_song_midi_override(&song.id, "loop_toggle", Some(" \t "), false)
+            .upsert_song_midi_override(&song.id, "LoopToggle", Some(" \t "), false)
             .map(|_| ()),
         env.store.reset_song_midi_override(&song.id, ""),
     ] {
@@ -213,16 +213,16 @@ fn song_midi_bindings_reject_unknown_song_without_mutating_globals() {
     let mut env = TestEnv::new();
     let global = env
         .store
-        .upsert_global_midi_binding("play_pause", "cc:64")
+        .upsert_global_midi_binding("PlayPause", "cc:64")
         .expect("global");
 
     let upsert_err = env
         .store
-        .upsert_song_midi_override("missing-song", "play_pause", Some("note:21"), false)
+        .upsert_song_midi_override("missing-song", "PlayPause", Some("note:21"), false)
         .expect_err("unknown song upsert must fail");
     let reset_err = env
         .store
-        .reset_song_midi_override("missing-song", "play_pause")
+        .reset_song_midi_override("missing-song", "PlayPause")
         .expect_err("unknown song reset must fail");
     let list_err = env
         .store

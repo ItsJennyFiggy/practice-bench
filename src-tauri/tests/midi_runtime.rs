@@ -44,15 +44,15 @@ fn row(
 #[test]
 fn resolve_binding_specs_applies_song_overrides_and_disables_over_globals() {
     let rows = vec![
-        row(None, "play_pause", Some(note_trigger_json(21)), false),
-        row(None, "loop_toggle", Some(note_trigger_json(22)), false),
+        row(None, "PlayPause", Some(note_trigger_json(21)), false),
+        row(None, "LoopToggle", Some(note_trigger_json(22)), false),
         row(
             Some("song-1"),
             "PlayPause",
             Some(note_trigger_json(60)),
             false,
         ),
-        row(Some("song-1"), "loop_toggle", None, true),
+        row(Some("song-1"), "LoopToggle", None, true),
     ];
 
     let for_song = resolve_binding_specs(&rows, Some("song-1"));
@@ -78,21 +78,16 @@ fn resolve_binding_specs_ignores_unknown_actions_and_malformed_triggers() {
     let invalid_chord_json = serde_json::to_string(&MidiTrigger::Chord(vec![64])).expect("json");
     let out_of_range_note_json = serde_json::to_string(&MidiTrigger::Note(200)).expect("json");
     let rows = vec![
-        row(None, "play_pause", Some(note_trigger_json(21)), false),
+        row(None, "PlayPause", Some(note_trigger_json(21)), false),
         row(None, "unknown_action", Some(note_trigger_json(64)), false),
         row(
             None,
-            "next_checkpoint",
+            "NextCheckpoint",
             Some("not-valid-json".to_string()),
             false,
         ),
-        row(None, "loop_toggle", Some(invalid_chord_json), false),
-        row(
-            None,
-            "metronome_toggle",
-            Some(out_of_range_note_json),
-            false,
-        ),
+        row(None, "LoopToggle", Some(invalid_chord_json), false),
+        row(None, "MetronomeToggle", Some(out_of_range_note_json), false),
     ];
 
     let resolved = resolve_binding_specs(&rows, None);
