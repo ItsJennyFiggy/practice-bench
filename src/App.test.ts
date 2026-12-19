@@ -31,7 +31,6 @@ const apiMocks = vi.hoisted(
       listMidiPorts: vi.fn(),
       getMidiStatus: vi.fn(),
       selectMidiPort: vi.fn(),
-      clearMidiMonitor: vi.fn(),
       listenMidiInput: vi.fn(),
       listMidiBindings: vi.fn(),
       syncMidiBindings: vi.fn(),
@@ -71,7 +70,6 @@ vi.mock('./lib/api', async () => {
     listMidiPorts: apiMocks.listMidiPorts,
     getMidiStatus: apiMocks.getMidiStatus,
     selectMidiPort: apiMocks.selectMidiPort,
-    clearMidiMonitor: apiMocks.clearMidiMonitor,
     listenMidiInput: apiMocks.listenMidiInput,
     listMidiBindings: apiMocks.listMidiBindings,
     syncMidiBindings: apiMocks.syncMidiBindings,
@@ -182,7 +180,6 @@ describe('App studio shell behavior', () => {
       monitor_entries: [],
     });
     apiMocks.selectMidiPort.mockResolvedValue('Disconnected');
-    apiMocks.clearMidiMonitor.mockResolvedValue(undefined);
     apiMocks.listenMidiInput.mockResolvedValue(() => {});
     apiMocks.listMidiBindings.mockResolvedValue([]);
     apiMocks.syncMidiBindings.mockResolvedValue(undefined);

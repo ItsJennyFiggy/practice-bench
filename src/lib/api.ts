@@ -545,10 +545,6 @@ export function disconnectMidiPort(): Promise<MidiConnectionState> {
   return invoke('disconnect_midi_port');
 }
 
-export function clearMidiMonitor(): Promise<void> {
-  return invoke('clear_midi_monitor');
-}
-
 export function syncMidiBindings(songId?: string | null): Promise<void> {
   return invoke('sync_midi_bindings', { songId: songId ?? null });
 }

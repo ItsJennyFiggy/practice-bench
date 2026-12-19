@@ -37,7 +37,6 @@
     onResetSongOverride: (action: PracticeAction) => Promise<void> | void;
     onSelectPort: (portName: string | null) => Promise<void> | void;
     onRefreshPorts?: () => Promise<void> | void;
-    onClearMonitor: () => Promise<void> | void;
   }
 
   let {
@@ -59,7 +58,6 @@
     onResetSongOverride,
     onSelectPort,
     onRefreshPorts,
-    onClearMonitor,
   }: Props = $props();
 
   let internalScope = $state<MidiMapScope>('global');
@@ -502,22 +500,12 @@
 
   <section class="midi-monitor" aria-label="Live MIDI Monitor">
     <div class="monitor-header">
-      <div class="monitor-title-group">
-        <h3 class="monitor-title">LIVE MIDI MONITOR</h3>
-        <span
-          class="monitor-dot"
-          class:is-active={recentMonitorEntries.length > 0}
-          aria-hidden="true"
-        ></span>
-      </div>
-      <button
-        type="button"
-        class="monitor-clear-btn"
-        disabled={monitorEntries.length === 0}
-        onclick={() => safeInvoke(onClearMonitor)}
-      >
-        Clear
-      </button>
+      <h3 class="monitor-title">LIVE MIDI MONITOR</h3>
+      <span
+        class="monitor-dot"
+        class:is-active={recentMonitorEntries.length > 0}
+        aria-hidden="true"
+      ></span>
     </div>
 
     <div
@@ -706,6 +694,7 @@
 
   .mapping-row {
     padding: var(--space-sm);
+    border-left: 2px solid transparent;
     border-bottom: 1px solid var(--color-border-subtle);
     display: flex;
     flex-direction: column;
@@ -896,12 +885,6 @@
     gap: var(--space-xs);
   }
 
-  .monitor-title-group {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
-
   .monitor-title {
     margin: 0;
     font-family: var(--font-sans);
@@ -922,32 +905,6 @@
 
   .monitor-dot.is-active {
     background: var(--color-accent-midi);
-  }
-
-  .monitor-clear-btn {
-    border: 0;
-    background: transparent;
-    min-height: 24px;
-    min-width: 24px;
-    padding: 0 4px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-family: var(--font-sans);
-    font-size: var(--text-label-sm-size);
-    color: var(--color-ink-muted);
-    cursor: pointer;
-  }
-
-  .monitor-clear-btn:hover:not(:disabled) {
-    color: var(--color-ink-primary);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-  }
-
-  .monitor-clear-btn:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
   }
 
   .monitor-entries {

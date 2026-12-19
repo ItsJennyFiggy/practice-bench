@@ -133,10 +133,6 @@ impl MidiRuntime {
         self.matcher.set_chord_window_ms(chord_window_ms);
     }
 
-    pub fn clear_monitor(&mut self) {
-        self.bridge.clear_monitor();
-    }
-
     pub fn ingest_raw_bytes(&mut self, bytes: &[u8], now_ms: u64) -> MidiIngestResult {
         let event = parse_midi_message(bytes);
         let monitor_entry = self.bridge.record_raw_bytes(bytes);

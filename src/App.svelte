@@ -1593,10 +1593,6 @@
             onRefreshPorts={async () => {
               await midi.refreshPorts();
             }}
-            onClearMonitor={async () => {
-              clearAllErrors();
-              await midi.clearMonitor();
-            }}
           />
         {:else}
           <CheckpointsPanel
@@ -1806,7 +1802,7 @@
     font-weight: 600;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: var(--color-accent-midi);
+    color: var(--color-ink-primary);
     flex: none;
   }
 

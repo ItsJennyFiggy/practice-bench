@@ -81,7 +81,6 @@ describe('MidiMapDrawer', () => {
       onResetSongOverride: vi.fn(),
       onSelectPort: vi.fn(),
       onRefreshPorts: vi.fn(),
-      onClearMonitor: vi.fn(),
     };
     mounted = mount(MidiMapDrawer, {
       target,
@@ -324,7 +323,6 @@ describe('MidiMapDrawer', () => {
       onResetSongOverride: vi.fn(),
       onSelectPort: vi.fn(),
       onRefreshPorts: vi.fn(),
-      onClearMonitor: vi.fn(),
     });
     mounted = mount(MidiMapDrawer, { target, props: reactiveProps });
     flushSync();
@@ -429,12 +427,5 @@ describe('MidiMapDrawer', () => {
       (el) => el.textContent?.trim(),
     );
     expect(lines).toEqual(['Note A0 (Ch 1) vel 94', 'CC 66 (Ch 1) val 127']);
-  });
-
-  it('clears live MIDI monitor entries when Clear is clicked', () => {
-    const { onClearMonitor } = mountDrawer();
-
-    target.querySelector<HTMLButtonElement>('.monitor-clear-btn')?.click();
-    expect(onClearMonitor).toHaveBeenCalledTimes(1);
   });
 });

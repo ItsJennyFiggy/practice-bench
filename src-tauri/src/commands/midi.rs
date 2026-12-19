@@ -117,14 +117,6 @@ pub fn disconnect_midi_port(state: State<'_, AppState>) -> Result<MidiConnection
 }
 
 #[tauri::command(async)]
-pub fn clear_midi_monitor(state: State<'_, AppState>) -> Result<(), AppError> {
-    state.with_midi_runtime(|rt| {
-        rt.clear_monitor();
-        Ok(())
-    })
-}
-
-#[tauri::command(async)]
 pub fn sync_midi_bindings(
     state: State<'_, AppState>,
     song_id: Option<String>,

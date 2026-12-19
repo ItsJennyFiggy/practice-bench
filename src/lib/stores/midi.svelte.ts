@@ -17,7 +17,6 @@ export type MidiStoreApi = Pick<
   | 'selectMidiPort'
   | 'reconcileMidiPorts'
   | 'disconnectMidiPort'
-  | 'clearMidiMonitor'
   | 'setMidiChordWindow'
   | 'pollExpiredMidiActions'
   | 'listenMidiInput'
@@ -28,7 +27,7 @@ export interface MidiInputHandlers {
   onActions?: (actions: readonly PracticeAction[]) => void;
 }
 
-type QueueLane = 'connection' | 'monitor' | 'settings';
+type QueueLane = 'connection' | 'settings';
 
 interface RunOptions {
   clearExistingError?: boolean;
@@ -51,7 +50,6 @@ export class MidiStore {
   #unlisten: (() => void) | null = null;
   #queues: Record<QueueLane, Promise<void>> = {
     connection: Promise.resolve(),
-    monitor: Promise.resolve(),
     settings: Promise.resolve(),
   };
 
@@ -207,16 +205,6 @@ export class MidiStore {
         this.#statusToken += 1;
         this.status = nextStatus;
         return nextStatus;
-      }),
-    );
-  }
-
-  clearMonitor(): Promise<void> {
-    return this.#enqueue('monitor', () =>
-      this.#run(async () => {
-        await this.#api.clearMidiMonitor();
-        this.#monitorToken += 1;
-        this.monitorEntries = [];
       }),
     );
   }
