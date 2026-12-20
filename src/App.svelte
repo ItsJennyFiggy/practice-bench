@@ -119,7 +119,6 @@
   let lastLoadedAudioKey: string | null = null;
   let lastSyncedMidiSongId: string | null | undefined = undefined;
   let captureArmedTarget: unknown = undefined;
-  let captureSongId: string | null | undefined = undefined;
   let rafId: number | null = null;
   let lastFrameAt = 0;
   let lastPollAt = 0;
@@ -414,23 +413,17 @@
     if (songId === lastSyncedMidiSongId) {
       return;
     }
-    const songChanged = lastSyncedMidiSongId !== undefined;
     lastSyncedMidiSongId = songId;
     untrack(() => {
-      if (songChanged && midiBindings.armedTarget?.scope === 'song') {
-        midiBindings.cancelArm();
-      }
       void midiBindings.loadForSong(songId).catch(() => {});
     });
   });
 
   $effect(() => {
     const armedTarget = midiBindings.armedTarget;
-    const songId = midiBindings.activeSongId;
     untrack(() => {
-      if (armedTarget !== captureArmedTarget || songId !== captureSongId) {
+      if (armedTarget !== captureArmedTarget) {
         captureArmedTarget = armedTarget;
-        captureSongId = songId;
         midiCapture.reset();
       }
       midiCapture.setArmed(armedTarget !== null);
@@ -796,6 +789,7 @@
       if (track.song_id === library.activeSongId) {
         await library.selectTrack(track.id);
       } else {
+        cancelArmedCaptureOnSongChange();
         await api.setActiveTrack(track.song_id, track.id);
         if (seq !== trackSelectSeq) {
           return;
@@ -812,6 +806,13 @@
     }
   }
 
+  /** Cancels any armed MIDI target and abandons pending capture input the moment the song selection changes. */
+  function cancelArmedCaptureOnSongChange(): void {
+    midiBindings.cancelArm();
+    midiCapture.reset();
+    midiCapture.setArmed(false);
+  }
+
   async function handleSelectSong(songId: string): Promise<void> {
     if (previewState) {
       const song = previewState.songs.find((s) => s.id === songId);
@@ -822,6 +823,9 @@
         activeTrackId: song?.active_track_id ?? tracks[0]?.id ?? null,
       };
       return;
+    }
+    if (songId !== library.activeSongId) {
+      cancelArmedCaptureOnSongChange();
     }
     const seq = ++trackSelectSeq;
     clearAllErrors();
@@ -908,6 +912,9 @@
   async function handleDeleteSong(songId: string): Promise<void> {
     if (previewState) {
       return;
+    }
+    if (songId === library.activeSongId) {
+      cancelArmedCaptureOnSongChange();
     }
     clearAllErrors();
     try {
