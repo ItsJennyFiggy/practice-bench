@@ -27,11 +27,14 @@ const apiMocks = vi.hoisted(
       syncActiveTrackMarkers: vi.fn(),
       setPlaying: vi.fn(),
       restartCheckpoint: vi.fn(),
+      previousCheckpoint: vi.fn(),
+      nextCheckpoint: vi.fn(),
       getTransportSnapshot: vi.fn(),
       listMidiPorts: vi.fn(),
       getMidiStatus: vi.fn(),
       selectMidiPort: vi.fn(),
       listenMidiInput: vi.fn(),
+      pollExpiredMidiActions: vi.fn(),
       listMidiBindings: vi.fn(),
       syncMidiBindings: vi.fn(),
       deleteGlobalMidiBinding: vi.fn(),
@@ -67,11 +70,14 @@ vi.mock('./lib/api', async () => {
     syncActiveTrackMarkers: apiMocks.syncActiveTrackMarkers,
     setPlaying: apiMocks.setPlaying,
     restartCheckpoint: apiMocks.restartCheckpoint,
+    previousCheckpoint: apiMocks.previousCheckpoint,
+    nextCheckpoint: apiMocks.nextCheckpoint,
     getTransportSnapshot: apiMocks.getTransportSnapshot,
     listMidiPorts: apiMocks.listMidiPorts,
     getMidiStatus: apiMocks.getMidiStatus,
     selectMidiPort: apiMocks.selectMidiPort,
     listenMidiInput: apiMocks.listenMidiInput,
+    pollExpiredMidiActions: apiMocks.pollExpiredMidiActions,
     listMidiBindings: apiMocks.listMidiBindings,
     syncMidiBindings: apiMocks.syncMidiBindings,
     deleteGlobalMidiBinding: apiMocks.deleteGlobalMidiBinding,
@@ -133,6 +139,16 @@ function makeCheckpoint(
   };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 describe('App studio shell behavior', () => {
   let target: HTMLElement;
   let mounted: ReturnType<typeof mount> | null = null;
@@ -191,6 +207,7 @@ describe('App studio shell behavior', () => {
     });
     apiMocks.selectMidiPort.mockResolvedValue('Disconnected');
     apiMocks.listenMidiInput.mockResolvedValue(() => {});
+    apiMocks.pollExpiredMidiActions.mockResolvedValue([]);
     apiMocks.listMidiBindings.mockResolvedValue([]);
     apiMocks.syncMidiBindings.mockResolvedValue(undefined);
     apiMocks.deleteGlobalMidiBinding.mockResolvedValue(undefined);
@@ -269,6 +286,20 @@ describe('App studio shell behavior', () => {
       track_id: activeLoadedTrackId ?? 't1',
       is_playing: false,
       position_ms: 15_000,
+      duration_ms: 120_000,
+      active_count_in: [],
+    }));
+    apiMocks.previousCheckpoint.mockImplementation(async () => ({
+      track_id: activeLoadedTrackId ?? 't1',
+      is_playing: false,
+      position_ms: 5_000,
+      duration_ms: 120_000,
+      active_count_in: [],
+    }));
+    apiMocks.nextCheckpoint.mockImplementation(async () => ({
+      track_id: activeLoadedTrackId ?? 't1',
+      is_playing: false,
+      position_ms: 25_000,
       duration_ms: 120_000,
       active_count_in: [],
     }));
@@ -1840,6 +1871,357 @@ describe('App studio shell behavior', () => {
           '{"Note":65}',
         );
       });
+    });
+  });
+
+  describe('normal-mode MIDI action dispatch', () => {
+    let emitMidiInput: (payload: import('./lib/api').MidiIngestResult) => void;
+
+    function emitActions(actions: import('./lib/api').PracticeAction[]) {
+      emitMidiInput({
+        event: null,
+        monitor_entry: null,
+        triggered_actions: actions,
+      });
+    }
+
+    function captureMidiInput() {
+      apiMocks.listenMidiInput.mockImplementation(
+        async (
+          handler: (payload: import('./lib/api').MidiIngestResult) => void,
+        ) => {
+          emitMidiInput = handler;
+          return () => {};
+        },
+      );
+    }
+
+    async function mountWithReadyTrack() {
+      const song = makeSong('s1', 'Alicia', 't1');
+      const t1 = makeTrack('t1', 's1', 'Original Master');
+      apiMocks.listSongs.mockResolvedValue([song]);
+      apiMocks.listTracks.mockResolvedValue([t1]);
+      apiMocks.listCheckpoints.mockResolvedValue([
+        makeCheckpoint('c1', 't1', 15_000),
+        makeCheckpoint('c2', 't1', 30_000),
+      ]);
+      captureMidiInput();
+      mounted = mount(App, { target });
+      const playBtn =
+        target.querySelector<HTMLButtonElement>('#play-pause-btn')!;
+      await vi.waitFor(() => {
+        expect(apiMocks.loadTrackAudio).toHaveBeenCalledWith(
+          't1',
+          expect.any(Number),
+        );
+        expect(playBtn.disabled).toBe(false);
+      });
+      // The expiry poller starts only once the listener is live, so this also
+      // proves MIDI input is being processed.
+      await vi.waitFor(() => {
+        expect(apiMocks.pollExpiredMidiActions).toHaveBeenCalled();
+      });
+    }
+
+    function timecodeText(): string {
+      return target.querySelector('#main-timecode')?.textContent?.trim() ?? '';
+    }
+
+    it('when a Play/Pause trigger fires in normal mode, toggles playback', async () => {
+      await mountWithReadyTrack();
+
+      emitActions(['PlayPause']);
+
+      await vi.waitFor(() => {
+        expect(apiMocks.setPlaying).toHaveBeenCalledWith(true);
+      });
+    });
+
+    it('when previous, restart, and next checkpoint triggers fire in normal mode, requests each matching checkpoint navigation', async () => {
+      await mountWithReadyTrack();
+
+      emitActions(['PrevCheckpoint']);
+      await vi.waitFor(() => {
+        expect(apiMocks.previousCheckpoint).toHaveBeenCalledTimes(1);
+      });
+      emitActions(['RestartCheckpoint']);
+      await vi.waitFor(() => {
+        expect(apiMocks.restartCheckpoint).toHaveBeenCalledTimes(1);
+      });
+      emitActions(['NextCheckpoint']);
+      await vi.waitFor(() => {
+        expect(apiMocks.nextCheckpoint).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it('when track-switch, loop, or metronome triggers fire, dispatches nothing even though a Play/Pause trigger still toggles playback', async () => {
+      await mountWithReadyTrack();
+
+      emitActions([
+        'PreviousTrack',
+        'NextTrack',
+        'LoopToggle',
+        'MetronomeToggle',
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(apiMocks.setPlaying).not.toHaveBeenCalled();
+      expect(apiMocks.previousCheckpoint).not.toHaveBeenCalled();
+      expect(apiMocks.restartCheckpoint).not.toHaveBeenCalled();
+      expect(apiMocks.nextCheckpoint).not.toHaveBeenCalled();
+
+      emitActions(['PlayPause']);
+      await vi.waitFor(() => {
+        expect(apiMocks.setPlaying).toHaveBeenCalledWith(true);
+      });
+    });
+
+    it('when a trigger fires while MIDI Map Mode is active, dispatches nothing even though the same trigger toggles playback after Map Mode closes', async () => {
+      await mountWithReadyTrack();
+      target.querySelector<HTMLButtonElement>('#midi-toggle-btn')?.click();
+      flushSync();
+      await vi.waitFor(() => {
+        expect(
+          target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+        ).not.toBeNull();
+      });
+
+      emitActions([
+        'PlayPause',
+        'PrevCheckpoint',
+        'RestartCheckpoint',
+        'NextCheckpoint',
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(apiMocks.setPlaying).not.toHaveBeenCalled();
+      expect(apiMocks.previousCheckpoint).not.toHaveBeenCalled();
+      expect(apiMocks.restartCheckpoint).not.toHaveBeenCalled();
+      expect(apiMocks.nextCheckpoint).not.toHaveBeenCalled();
+
+      target.querySelector<HTMLButtonElement>('.midi-map-done-btn')?.click();
+      flushSync();
+      emitActions(['PlayPause']);
+      await vi.waitFor(() => {
+        expect(apiMocks.setPlaying).toHaveBeenCalledWith(true);
+      });
+    });
+
+    it('when a Play/Pause trigger fires while the track is still loading, dispatches nothing and toggles playback once loading finishes', async () => {
+      const song = makeSong('s1', 'Alicia', 't1');
+      const t1 = makeTrack('t1', 's1', 'Original Master');
+      apiMocks.listSongs.mockResolvedValue([song]);
+      apiMocks.listTracks.mockResolvedValue([t1]);
+      const loadGate =
+        deferred<
+          Awaited<ReturnType<typeof import('./lib/api').loadTrackAudio>>
+        >();
+      stubLoadTrackAudio(() => loadGate.promise);
+      captureMidiInput();
+      mounted = mount(App, { target });
+
+      await vi.waitFor(() => {
+        expect(apiMocks.pollExpiredMidiActions).toHaveBeenCalled();
+      });
+      emitActions(['PlayPause']);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(apiMocks.setPlaying).not.toHaveBeenCalled();
+
+      loadGate.resolve({
+        track_id: 't1',
+        duration_ms: 120_000,
+        waveform: {
+          duration_ms: 120_000,
+          sample_rate: 48_000,
+          channels: 2,
+          peaks: [0.5, 0.8],
+          rms: [0.25, 0.4],
+        },
+        snapshot: {
+          track_id: 't1',
+          is_playing: false,
+          position_ms: 0,
+          duration_ms: 120_000,
+          active_count_in: [],
+        },
+      });
+      const playBtn =
+        target.querySelector<HTMLButtonElement>('#play-pause-btn')!;
+      await vi.waitFor(() => {
+        expect(playBtn.disabled).toBe(false);
+      });
+      emitActions(['PlayPause']);
+      await vi.waitFor(() => {
+        expect(apiMocks.setPlaying).toHaveBeenCalledWith(true);
+      });
+    });
+
+    it('when a trigger fires while the active track is offline, dispatches nothing even though MIDI input is still being processed', async () => {
+      const song = makeSong('s1', 'Alicia', 't1');
+      const t1 = makeTrack('t1', 's1', 'Original Master');
+      apiMocks.listSongs.mockResolvedValue([song]);
+      apiMocks.listTracks.mockResolvedValue([t1]);
+      apiMocks.listOfflineTracks.mockResolvedValue([t1]);
+      captureMidiInput();
+      mounted = mount(App, { target });
+      await vi.waitFor(() => {
+        expect(target.querySelector('[role="alert"]')).not.toBeNull();
+      });
+      await vi.waitFor(() => {
+        expect(apiMocks.pollExpiredMidiActions).toHaveBeenCalled();
+      });
+
+      emitActions([
+        'PlayPause',
+        'PrevCheckpoint',
+        'RestartCheckpoint',
+        'NextCheckpoint',
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(apiMocks.setPlaying).not.toHaveBeenCalled();
+      expect(apiMocks.previousCheckpoint).not.toHaveBeenCalled();
+      expect(apiMocks.restartCheckpoint).not.toHaveBeenCalled();
+      expect(apiMocks.nextCheckpoint).not.toHaveBeenCalled();
+    });
+
+    it('when the window is closed, late triggers and late chord-expiry results dispatch nothing', async () => {
+      const latePoll = deferred<import('./lib/api').PracticeAction[]>();
+      apiMocks.pollExpiredMidiActions.mockImplementation(
+        () => latePoll.promise,
+      );
+      await mountWithReadyTrack();
+
+      emitActions(['PlayPause']);
+      await vi.waitFor(() => {
+        expect(apiMocks.setPlaying).toHaveBeenCalledTimes(1);
+      });
+
+      if (mounted) {
+        unmount(mounted);
+        mounted = null;
+      }
+
+      emitActions(['PlayPause']);
+      latePoll.resolve(['PlayPause']);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(apiMocks.setPlaying).toHaveBeenCalledTimes(1);
+    });
+
+    it('when a pending note’s chord window expires, dispatches the action exactly once even across later polls', async () => {
+      apiMocks.pollExpiredMidiActions
+        .mockResolvedValueOnce(['PlayPause'])
+        .mockResolvedValue([]);
+      await mountWithReadyTrack();
+
+      await vi.waitFor(() => {
+        expect(apiMocks.setPlaying).toHaveBeenCalledTimes(1);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(apiMocks.setPlaying).toHaveBeenCalledTimes(1);
+    });
+
+    it('when one trigger yields several actions, dispatches them in arrival order', async () => {
+      await mountWithReadyTrack();
+
+      emitActions(['NextCheckpoint', 'PlayPause', 'PrevCheckpoint']);
+
+      await vi.waitFor(() => {
+        expect(apiMocks.nextCheckpoint).toHaveBeenCalledTimes(1);
+        expect(apiMocks.setPlaying).toHaveBeenCalledTimes(1);
+        expect(apiMocks.previousCheckpoint).toHaveBeenCalledTimes(1);
+      });
+      const callOrder = [
+        apiMocks.nextCheckpoint.mock.invocationCallOrder[0],
+        apiMocks.setPlaying.mock.invocationCallOrder[0],
+        apiMocks.previousCheckpoint.mock.invocationCallOrder[0],
+      ];
+      expect(callOrder).toEqual([...callOrder].sort((a, b) => a - b));
+    });
+
+    it('when a chord-expiry poll overlaps the next tick, dispatches a flushed action exactly once', async () => {
+      const firstPoll = deferred<import('./lib/api').PracticeAction[]>();
+      let firstSettled = false;
+      let pollCalls = 0;
+      apiMocks.pollExpiredMidiActions.mockImplementation(async () => {
+        pollCalls += 1;
+        if (firstSettled) {
+          return [];
+        }
+        if (pollCalls === 1) {
+          const actions = await firstPoll.promise;
+          firstSettled = true;
+          return actions;
+        }
+        // Worst case: an overlapping poll still observes the pending note.
+        return ['PlayPause'];
+      });
+      await mountWithReadyTrack();
+
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(pollCalls).toBe(1);
+      expect(apiMocks.setPlaying).not.toHaveBeenCalled();
+
+      firstPoll.resolve(['PlayPause']);
+      await vi.waitFor(() => {
+        expect(apiMocks.setPlaying).toHaveBeenCalledTimes(1);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(apiMocks.setPlaying).toHaveBeenCalledTimes(1);
+    });
+
+    it('when the window is closed, stops requesting chord-expiry polls', async () => {
+      await mountWithReadyTrack();
+      await vi.waitFor(() => {
+        expect(
+          apiMocks.pollExpiredMidiActions.mock.calls.length,
+        ).toBeGreaterThanOrEqual(2);
+      });
+      const callsBeforeClose =
+        apiMocks.pollExpiredMidiActions.mock.calls.length;
+
+      if (mounted) {
+        unmount(mounted);
+        mounted = null;
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(apiMocks.pollExpiredMidiActions.mock.calls.length).toBe(
+        callsBeforeClose,
+      );
+    });
+
+    it('when checkpoint triggers overlap in flight, keeps the later navigation’s result even when the earlier one resolves last', async () => {
+      await mountWithReadyTrack();
+      const firstNav = deferred<import('./lib/api').TransportSnapshot>();
+      const secondNav = deferred<import('./lib/api').TransportSnapshot>();
+      apiMocks.previousCheckpoint.mockImplementation(() => firstNav.promise);
+      apiMocks.nextCheckpoint.mockImplementation(() => secondNav.promise);
+
+      emitActions(['PrevCheckpoint']);
+      emitActions(['NextCheckpoint']);
+      await vi.waitFor(() => {
+        expect(apiMocks.previousCheckpoint).toHaveBeenCalledTimes(1);
+        expect(apiMocks.nextCheckpoint).toHaveBeenCalledTimes(1);
+      });
+
+      secondNav.resolve({
+        track_id: 't1',
+        is_playing: false,
+        position_ms: 25_000,
+        duration_ms: 120_000,
+        active_count_in: [],
+      });
+      await vi.waitFor(() => {
+        expect(timecodeText()).toBe('00:25.0');
+      });
+
+      firstNav.resolve({
+        track_id: 't1',
+        is_playing: false,
+        position_ms: 5_000,
+        duration_ms: 120_000,
+        active_count_in: [],
+      });
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(timecodeText()).toBe('00:25.0');
     });
   });
 });
