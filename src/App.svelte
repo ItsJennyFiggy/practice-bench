@@ -20,6 +20,7 @@
   import WaveformTimeline from './lib/components/WaveformTimeline.svelte';
   import { planAudioDrop, type DropTarget } from './lib/drop-routing';
   import { formatTimecode } from './lib/format';
+  import { createMidiCaptureSession } from './lib/midi-capture';
   import type { MidiMapScope } from './lib/midi-learn';
   import {
     createPreviewFixture,
@@ -78,6 +79,12 @@
   const audioSettings = createAudioSettingsStore(api);
   const midi = createMidiStore(api);
   const midiBindings = createMidiBindingsStore(api);
+  const midiCapture = createMidiCaptureSession({
+    chordWindowMs: () => midi.chordWindowMs,
+    onCommit: (trigger) => {
+      void midiBindings.captureTrigger(trigger).catch(() => {});
+    },
+  });
 
   let sidebarOpen = $state(true);
   let theme = $state<ThemeMode>(readStoredTheme());
@@ -111,6 +118,8 @@
   let transportActionSeq = 0;
   let lastLoadedAudioKey: string | null = null;
   let lastSyncedMidiSongId: string | null | undefined = undefined;
+  let captureArmedTarget: unknown = undefined;
+  let captureSongId: string | null | undefined = undefined;
   let rafId: number | null = null;
   let lastFrameAt = 0;
   let lastPollAt = 0;
@@ -416,6 +425,19 @@
   });
 
   $effect(() => {
+    const armedTarget = midiBindings.armedTarget;
+    const songId = midiBindings.activeSongId;
+    untrack(() => {
+      if (armedTarget !== captureArmedTarget || songId !== captureSongId) {
+        captureArmedTarget = armedTarget;
+        captureSongId = songId;
+        midiCapture.reset();
+      }
+      midiCapture.setArmed(armedTarget !== null);
+    });
+  });
+
+  $effect(() => {
     if (previewState) {
       return;
     }
@@ -549,7 +571,9 @@
       audioSettings.refreshOutputDevices(),
       midi.refreshPorts(),
       midi.refreshStatus(),
-      midi.startListening(),
+      midi.startListening({
+        onInput: (result) => midiCapture.handleEvent(result.event),
+      }),
     ]);
 
     void (async () => {
@@ -690,6 +714,7 @@
       disposed = true;
       unlistenDrop?.();
       midi.stopListening();
+      midiCapture.dispose();
       window.removeEventListener('pointerdown', markPointerInteraction, {
         capture: true,
       });
