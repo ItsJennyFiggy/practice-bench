@@ -31,6 +31,7 @@
     initialVolumeOpen?: boolean;
     midiMapOpen?: boolean;
     showMidiMap?: boolean;
+    settingsOpen?: boolean;
     midiBoundActions?: readonly PracticeAction[];
     midiArmedAction?: string | null;
     onToggleSidebar: () => void;
@@ -44,6 +45,7 @@
     onRefreshOutputDevices?: () => Promise<void> | void;
     onToggleMidiMap: () => void;
     onToggleTheme: () => void;
+    onOpenSettings: () => void;
     onArmMidiAction?: (action: PracticeAction) => void;
   }
 
@@ -62,6 +64,7 @@
     initialVolumeOpen = false,
     midiMapOpen = false,
     showMidiMap = true,
+    settingsOpen = false,
     midiBoundActions = [],
     midiArmedAction = null,
     onToggleSidebar,
@@ -75,6 +78,7 @@
     onRefreshOutputDevices,
     onToggleMidiMap,
     onToggleTheme,
+    onOpenSettings,
     onArmMidiAction,
   }: Props = $props();
 
@@ -594,6 +598,42 @@
             />
           </svg>
         {/if}
+      </button>
+
+      <button
+        id="settings-btn"
+        type="button"
+        class="chrome-icon-btn"
+        class:is-active={settingsOpen}
+        aria-label="Settings"
+        aria-haspopup="dialog"
+        aria-expanded={settingsOpen}
+        title="Settings"
+        onclick={onOpenSettings}
+      >
+        <svg
+          width="15"
+          height="15"
+          viewBox="0 0 16 16"
+          fill="none"
+          aria-hidden="true"
+        >
+          <circle
+            cx="8"
+            cy="8"
+            r="5"
+            stroke="currentColor"
+            stroke-width="2.8"
+            stroke-dasharray="1.96 1.96"
+          />
+          <circle
+            cx="8"
+            cy="8"
+            r="2"
+            stroke="currentColor"
+            stroke-width="1.35"
+          />
+        </svg>
       </button>
     </div>
   </header>

@@ -21,6 +21,7 @@ describe('TransportDock', () => {
       onRefreshOutputDevices: vi.fn(),
       onToggleMidiMap: vi.fn(),
       onToggleTheme: vi.fn(),
+      onOpenSettings: vi.fn(),
       onArmMidiAction: vi.fn(),
     };
     mounted = mount(TransportDock, {
@@ -144,6 +145,7 @@ describe('TransportDock', () => {
       onSelectOutputDevice: vi.fn(),
       onToggleMidiMap: vi.fn(),
       onToggleTheme: vi.fn(),
+      onOpenSettings: vi.fn(),
     });
     mounted = mount(TransportDock, { target, props: reactiveProps });
     flushSync();
@@ -187,6 +189,7 @@ describe('TransportDock', () => {
       onSelectOutputDevice: vi.fn(),
       onToggleMidiMap: vi.fn(),
       onToggleTheme: vi.fn(),
+      onOpenSettings: vi.fn(),
     });
     mounted = mount(TransportDock, { target, props: reactiveProps });
     flushSync();
@@ -578,6 +581,7 @@ describe('TransportDock', () => {
       onSelectOutputDevice: vi.fn(),
       onToggleMidiMap: vi.fn(),
       onToggleTheme: vi.fn(),
+      onOpenSettings: vi.fn(),
       onArmMidiAction: vi.fn(),
     });
     mounted = mount(TransportDock, { target, props });

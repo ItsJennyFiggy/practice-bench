@@ -10,6 +10,10 @@ describe('resolvePreviewMode', () => {
     expect(resolvePreviewMode('?preview=midi-map')).toBe('midi-map');
   });
 
+  it('resolves the settings preview mode from the query string', () => {
+    expect(resolvePreviewMode('?preview=settings')).toBe('settings');
+  });
+
   it('keeps resolving the existing preview modes and rejects unknown values', () => {
     expect(resolvePreviewMode('?preview=workstation')).toBe('workstation');
     expect(resolvePreviewMode('?preview=empty')).toBe('empty');
@@ -69,6 +73,33 @@ describe('createPreviewFixture midi-map mode', () => {
       'popover',
     ] as const) {
       expect(createPreviewFixture(mode).midiMap).toBeNull();
+    }
+  });
+});
+
+describe('createPreviewFixture settings mode', () => {
+  it('opens the settings modal over the workstation fixture with its audio state', () => {
+    const fixture = createPreviewFixture('settings');
+
+    expect(fixture.initialSettingsOpen).toBe(true);
+    expect(fixture.songs.length).toBeGreaterThan(0);
+    expect(fixture.clickSound).toBe('Woodblock');
+    expect(fixture.outputDevices.map((device) => device.name)).toContain(
+      'Roland FP-60X (USB)',
+    );
+    expect(fixture.activeOutput?.sample_rate).toBe(48_000);
+    expect(fixture.mixer.track_volume).toBeGreaterThan(0);
+  });
+
+  it('keeps the settings modal closed for the existing preview modes', () => {
+    for (const mode of [
+      'workstation',
+      'empty',
+      'offline',
+      'popover',
+      'midi-map',
+    ] as const) {
+      expect(createPreviewFixture(mode).initialSettingsOpen).toBe(false);
     }
   });
 });

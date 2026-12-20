@@ -16,6 +16,7 @@
   import EmptyState from './lib/components/EmptyState.svelte';
   import MidiMapDrawer from './lib/components/MidiMapDrawer.svelte';
   import SongsRail from './lib/components/SongsRail.svelte';
+  import SettingsModal from './lib/components/SettingsModal.svelte';
   import StageHeader from './lib/components/StageHeader.svelte';
   import TransportDock from './lib/components/TransportDock.svelte';
   import WaveformTimeline from './lib/components/WaveformTimeline.svelte';
@@ -129,6 +130,8 @@
   let actionErrorMessage = $state<string | null>(null);
   let confirmation = $state<PendingConfirmation | null>(null);
   let confirmDialogEl = $state<HTMLDialogElement | null>(null);
+  let settingsOpen = $state(false);
+  let settingsModalEl = $state<{ open: () => void } | null>(null);
   let dialogReturnTarget: HTMLElement | null = null;
   let previewState = $state<PreviewFixture | null>(previewFixture);
   /**
@@ -305,6 +308,51 @@
       !settings.error
     ) {
       actionErrorMessage = api.toAppError(error).message;
+    }
+  }
+
+  function openSettings(): void {
+    settingsOpen = true;
+    settingsModalEl?.open();
+  }
+
+  // Audio settings handlers shared by the transport dock popover and the
+  // settings modal: preview fixtures mutate fixture state, production goes
+  // through the audio-settings store.
+  async function handleUpdateMixer(
+    patch: Partial<MixerSettings>,
+  ): Promise<void> {
+    if (previewState) {
+      previewState = {
+        ...previewState,
+        mixer: { ...previewState.mixer, ...patch },
+      };
+      return;
+    }
+    await audioSettings.updateMixer(patch);
+  }
+
+  async function handleSelectClickSound(sound: ClickSound): Promise<void> {
+    if (previewState) {
+      previewState = { ...previewState, clickSound: sound };
+      return;
+    }
+    await audioSettings.setClickSound(sound);
+  }
+
+  async function handleSelectOutputDevice(
+    deviceName: string | null,
+  ): Promise<void> {
+    if (previewState) {
+      previewState = { ...previewState, preferredDevice: deviceName };
+      return;
+    }
+    await audioSettings.selectOutputDevice(deviceName);
+  }
+
+  async function handleRefreshOutputDevices(): Promise<void> {
+    if (!previewState) {
+      await audioSettings.refreshOutputDevices();
     }
   }
 
@@ -1007,6 +1055,9 @@
     if (!previewState) {
       return;
     }
+    if (previewState.initialSettingsOpen) {
+      openSettings();
+    }
     // The production onMount above skips preview fixtures entirely, so the
     // Map Mode keys are registered here with the same guard clauses and the
     // shared preview-aware handler; every other shortcut stays
@@ -1573,6 +1624,7 @@
       previewState.mode === 'midi-map'}
     {midiBoundActions}
     midiArmedAction={midiArmedTarget?.action ?? null}
+    {settingsOpen}
     initialVolumeOpen={previewState?.initialVolumeOpen ?? false}
     onToggleSidebar={() => {
       sidebarOpen = !sidebarOpen;
@@ -1582,37 +1634,13 @@
     onRestartCheckpoint={() =>
       void handleTransportNav('restart').catch(() => {})}
     onNextCheckpoint={() => void handleTransportNav('next').catch(() => {})}
-    onUpdateMixer={async (patch) => {
-      if (previewState) {
-        previewState = {
-          ...previewState,
-          mixer: { ...previewState.mixer, ...patch },
-        };
-        return;
-      }
-      await audioSettings.updateMixer(patch);
-    }}
-    onSelectClickSound={async (sound) => {
-      if (previewState) {
-        previewState = { ...previewState, clickSound: sound };
-        return;
-      }
-      await audioSettings.setClickSound(sound);
-    }}
-    onSelectOutputDevice={async (deviceName) => {
-      if (previewState) {
-        previewState = { ...previewState, preferredDevice: deviceName };
-        return;
-      }
-      await audioSettings.selectOutputDevice(deviceName);
-    }}
-    onRefreshOutputDevices={async () => {
-      if (!previewState) {
-        await audioSettings.refreshOutputDevices();
-      }
-    }}
+    onUpdateMixer={handleUpdateMixer}
+    onSelectClickSound={handleSelectClickSound}
+    onSelectOutputDevice={handleSelectOutputDevice}
+    onRefreshOutputDevices={handleRefreshOutputDevices}
     onToggleMidiMap={toggleMidiMapMode}
     onToggleTheme={toggleTheme}
+    onOpenSettings={openSettings}
     onArmMidiAction={handleDockArmMidiAction}
   />
 
@@ -2053,6 +2081,23 @@
       </div>
     </div>
   </footer>
+
+  <SettingsModal
+    bind:this={settingsModalEl}
+    {mixer}
+    {clickSound}
+    {outputDevices}
+    {preferredDevice}
+    {activeOutput}
+    loadingDevices={previewState === null && audioSettings.loadingDevices}
+    onUpdateMixer={handleUpdateMixer}
+    onSelectClickSound={handleSelectClickSound}
+    onSelectOutputDevice={handleSelectOutputDevice}
+    onRefreshOutputDevices={handleRefreshOutputDevices}
+    onClose={() => {
+      settingsOpen = false;
+    }}
+  />
 
   <dialog
     bind:this={confirmDialogEl}

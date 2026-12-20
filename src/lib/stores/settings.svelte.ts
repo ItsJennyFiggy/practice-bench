@@ -37,6 +37,7 @@ export class SettingsStore {
   #api: SettingsStoreApi;
   #opSeq = 0;
   #errorEpoch = 0;
+  #appliedWriteSeq = 0;
   #writeQueues = new Map<string, Promise<void>>();
 
   chordWindowMs = $state(DEFAULT_CHORD_WINDOW_MS);
@@ -91,17 +92,23 @@ export class SettingsStore {
    * documented fallbacks. Never throws and never sets `error`: startup must
    * stay quiet and functional even when storage is unreadable.
    *
-   * Mount-time only: the single call site is App startup, before any
-   * interactive write can land, so the silent fallback and the unconditional
-   * in-memory overwrite cannot clobber a newer value mid-session. Any future
-   * second call site must re-examine both policies first.
+   * Overwrite guard: the read can outlive the caller's startup bound (a hung
+   * `list_settings` that only resolves mid-session), so the applied-write
+   * sequence is captured before the read and the in-memory overwrite is
+   * skipped when a write landed meanwhile. A late read must never clobber an
+   * interactive choice with stale persisted data; a write that lands after
+   * the overwrite simply applies its own value afterwards.
    */
   async hydrate(): Promise<void> {
+    const appliedWriteSeq = this.#appliedWriteSeq;
     let saved: Record<string, string> = {};
     try {
       saved = await this.#api.listSettings();
     } catch {
       // Best-effort startup: defaults apply silently.
+    }
+    if (this.#appliedWriteSeq !== appliedWriteSeq) {
+      return;
     }
     this.chordWindowMs =
       parseChordWindowMs(saved[SETTINGS_KEYS.midiChordWindowMs]) ??
@@ -126,6 +133,7 @@ export class SettingsStore {
           await this.#api.setSetting(SETTINGS_KEYS.midiPreferredPort, target);
         }
         this.preferredPort = target;
+        this.#appliedWriteSeq += 1;
       }),
     );
   }
