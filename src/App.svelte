@@ -569,10 +569,11 @@
     // Normal-mode dispatch: only the four actions with existing transport
     // semantics route to the shared App handlers (which own the track-ready
     // and offline guards); the rest stay wire-format-pinned. Gated at callback
-    // time so Map Mode capture owns the input and nothing dispatches after
-    // teardown.
+    // time so Map Mode capture owns the input, an open confirmation dialog
+    // keeps transport actions inert (matching the keyboard shortcut gate at
+    // handleGlobalKeydown), and nothing dispatches after teardown.
     const dispatchMidiActions = (actions: readonly PracticeAction[]): void => {
-      if (disposed || midiBindings.mapModeActive) {
+      if (disposed || midiBindings.mapModeActive || confirmation) {
         return;
       }
       for (const action of actions) {
@@ -593,7 +594,16 @@
           case 'NextTrack':
           case 'LoopToggle':
           case 'MetronomeToggle':
+            // Wire-format-pinned: semantics do not exist yet, intentionally
+            // not dispatched.
             break;
+          default: {
+            // Fail-closed exhaustiveness check: a future PracticeAction
+            // variant not handled above fails compilation here rather than
+            // being silently dropped at runtime.
+            const exhaustive: never = action;
+            void exhaustive;
+          }
         }
       }
     };
