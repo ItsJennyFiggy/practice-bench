@@ -593,6 +593,38 @@ describe('TransportDock', () => {
     expect(prev.classList.contains('is-midi-mappable')).toBe(true);
   });
 
+  it('in Map Mode, includes bound and armed state in the mappable controls’ accessible names', () => {
+    mountDock({
+      midiMapOpen: true,
+      midiBoundActions: ['PlayPause', 'NextCheckpoint'],
+      midiArmedAction: 'PrevCheckpoint',
+    });
+    const { play, prev, restart, next } = mappableButtons();
+
+    expect(play.getAttribute('aria-label')).toBe('Play — bound to MIDI');
+    expect(prev.getAttribute('aria-label')).toBe(
+      'Previous checkpoint — armed for MIDI learn',
+    );
+    expect(restart.getAttribute('aria-label')).toBe('Restart checkpoint');
+    expect(next.getAttribute('aria-label')).toBe(
+      'Next checkpoint — bound to MIDI',
+    );
+  });
+
+  it('outside Map Mode, keeps the plain accessible names even when controls are bound or armed', () => {
+    mountDock({
+      midiMapOpen: false,
+      midiBoundActions: ['PlayPause', 'NextCheckpoint'],
+      midiArmedAction: 'PrevCheckpoint',
+    });
+    const { play, prev, restart, next } = mappableButtons();
+
+    expect(play.getAttribute('aria-label')).toBe('Play');
+    expect(prev.getAttribute('aria-label')).toBe('Previous checkpoint');
+    expect(restart.getAttribute('aria-label')).toBe('Restart checkpoint');
+    expect(next.getAttribute('aria-label')).toBe('Next checkpoint');
+  });
+
   it('when MIDI Map Mode is active, clicking a mappable control requests arming that action instead of its transport action', () => {
     const {
       onArmMidiAction,

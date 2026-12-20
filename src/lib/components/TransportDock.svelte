@@ -112,6 +112,37 @@
   }
 
   /**
+   * Map Mode exposes bound/armed state in the accessible name, matching the
+   * midi-map-v2 export's "— armed for MIDI learn" modeling; normal-mode
+   * labels are unchanged.
+   */
+  function midiStateLabel(baseLabel: string, action: PracticeAction): string {
+    if (!midiMapOpen) {
+      return baseLabel;
+    }
+    if (isMidiArmed(action)) {
+      return `${baseLabel} — armed for MIDI learn`;
+    }
+    if (isMidiBound(action)) {
+      return `${baseLabel} — bound to MIDI`;
+    }
+    return baseLabel;
+  }
+
+  let playPauseLabel = $derived(
+    midiStateLabel(isPlaying ? 'Pause playback' : 'Play', 'PlayPause'),
+  );
+  let prevCheckpointLabel = $derived(
+    midiStateLabel('Previous checkpoint', 'PrevCheckpoint'),
+  );
+  let restartCheckpointLabel = $derived(
+    midiStateLabel('Restart checkpoint', 'RestartCheckpoint'),
+  );
+  let nextCheckpointLabel = $derived(
+    midiStateLabel('Next checkpoint', 'NextCheckpoint'),
+  );
+
+  /**
    * Map Mode reroutes clicks on the four mappable transport controls to MIDI
    * arming for the current scope; normal-mode clicks keep their transport
    * behavior. Map Mode never falls through to a transport action, so an
@@ -330,7 +361,7 @@
         class:is-midi-armed={isMidiArmed('PlayPause')}
         data-midi-action="PlayPause"
         disabled={!hasTrack && !midiMapOpen}
-        aria-label={isPlaying ? 'Pause playback' : 'Play'}
+        aria-label={playPauseLabel}
         onclick={() => handleMappableClick('PlayPause', onTogglePlayPause)}
       >
         {#if isPlaying}
@@ -370,8 +401,8 @@
           class:is-midi-bound={midiMapOpen && isMidiBound('PrevCheckpoint')}
           class:is-midi-armed={isMidiArmed('PrevCheckpoint')}
           data-midi-action="PrevCheckpoint"
-          aria-label="Previous checkpoint"
-          title="Previous checkpoint"
+          aria-label={prevCheckpointLabel}
+          title={prevCheckpointLabel}
           disabled={navDisabled && !midiMapOpen}
           onclick={() =>
             handleMappableClick('PrevCheckpoint', onPreviousCheckpoint)}
@@ -398,8 +429,8 @@
           class:is-midi-bound={midiMapOpen && isMidiBound('RestartCheckpoint')}
           class:is-midi-armed={isMidiArmed('RestartCheckpoint')}
           data-midi-action="RestartCheckpoint"
-          aria-label="Restart checkpoint"
-          title="Restart checkpoint"
+          aria-label={restartCheckpointLabel}
+          title={restartCheckpointLabel}
           disabled={navDisabled && !midiMapOpen}
           onclick={() =>
             handleMappableClick('RestartCheckpoint', onRestartCheckpoint)}
@@ -437,8 +468,8 @@
           class:is-midi-bound={midiMapOpen && isMidiBound('NextCheckpoint')}
           class:is-midi-armed={isMidiArmed('NextCheckpoint')}
           data-midi-action="NextCheckpoint"
-          aria-label="Next checkpoint"
-          title="Next checkpoint"
+          aria-label={nextCheckpointLabel}
+          title={nextCheckpointLabel}
           disabled={navDisabled && !midiMapOpen}
           onclick={() =>
             handleMappableClick('NextCheckpoint', onNextCheckpoint)}

@@ -10,6 +10,15 @@ import type {
 export const DEFAULT_CHORD_WINDOW_MS = 80;
 export const MAX_MONITOR_ENTRIES = 50;
 
+/** Extracts the connected port name from a connection state snapshot. */
+export function midiConnectedPortName(
+  status: MidiConnectionState,
+): string | null {
+  return typeof status === 'object' && status !== null && 'Connected' in status
+    ? status.Connected.port_name
+    : null;
+}
+
 export type MidiStoreApi = Pick<
   typeof api,
   | 'listMidiPorts'
@@ -62,13 +71,7 @@ export class MidiStore {
   listening = $state(false);
   error = $state<AppError | null>(null);
 
-  connectedPort = $derived(
-    typeof this.status === 'object' &&
-      this.status !== null &&
-      'Connected' in this.status
-      ? this.status.Connected.port_name
-      : null,
-  );
+  connectedPort = $derived(midiConnectedPortName(this.status));
 
   constructor(client: MidiStoreApi = api) {
     this.#api = client;

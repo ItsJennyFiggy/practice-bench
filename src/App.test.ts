@@ -1497,9 +1497,7 @@ describe('App studio shell behavior', () => {
     );
     expect(
       target.querySelector('.midi-map-banner-copy')?.textContent?.trim(),
-    ).toBe(
-      'Select an action in the drawer to bind a MIDI key, chord, or pedal.',
-    );
+    ).toBe('Click any highlighted control or action row to bind');
 
     resolveSong2Bindings([]);
     await vi.waitFor(() => {
@@ -1791,7 +1789,7 @@ describe('App studio shell behavior', () => {
 
       // Cancelled synchronously at selection-change time…
       expect(bannerCopy()).toBe(
-        'Select an action in the drawer to bind a MIDI key, chord, or pedal.',
+        'Click any highlighted control or action row to bind',
       );
 
       // …while the new song’s bindings are still loading.
@@ -1800,7 +1798,7 @@ describe('App studio shell behavior', () => {
       });
       expect(apiMocks.syncMidiBindings).not.toHaveBeenCalledWith('s2');
       expect(bannerCopy()).toBe(
-        'Select an action in the drawer to bind a MIDI key, chord, or pedal.',
+        'Click any highlighted control or action row to bind',
       );
 
       // Positive control: once loading finishes, a fresh arm sticks.
@@ -2431,11 +2429,13 @@ describe('App studio shell behavior', () => {
         ?.click();
       flushSync();
 
-      await vi.waitFor(() => {
-        expect(
-          dockButton('PlayPause').classList.contains('is-midi-armed'),
-        ).toBe(false);
-      });
+      // Asserted synchronously in the same task as the click: the arm clears
+      // at selection-change time, before the new song’s bindings finish
+      // loading. Polling cannot prove this ordering.
+      expect(dockButton('PlayPause').classList.contains('is-midi-armed')).toBe(
+        false,
+      );
+
       await vi.waitFor(() => {
         expect(drawerRow('PlayPause')).not.toBeNull();
       });
@@ -2463,6 +2463,9 @@ describe('App studio shell behavior', () => {
         expect(
           dockButton('PrevCheckpoint').classList.contains('is-midi-armed'),
         ).toBe(true);
+        expect(dockButton('PrevCheckpoint').getAttribute('aria-label')).toBe(
+          'Previous checkpoint — armed for MIDI learn',
+        );
         expect(
           drawerRow('PrevCheckpoint')?.querySelector('.listening-pill'),
         ).not.toBeNull();
@@ -2477,6 +2480,160 @@ describe('App studio shell behavior', () => {
         // Preview mode never touches the backend.
         expect(apiMocks.listSongs).not.toHaveBeenCalled();
         expect(apiMocks.listMidiBindings).not.toHaveBeenCalled();
+      } finally {
+        window.history.replaceState({}, '', '/');
+      }
+    });
+
+    it('when Escape is pressed in the midi-map preview, the first press cancels the armed control and the second press exits Map Mode', async () => {
+      window.history.replaceState({}, '', '/?preview=midi-map');
+      try {
+        mounted = mount(App, { target });
+        flushSync();
+        await vi.waitFor(() => {
+          expect(
+            target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+          ).not.toBeNull();
+        });
+        // The fixture arms Previous checkpoint.
+        expect(
+          dockButton('PrevCheckpoint').classList.contains('is-midi-armed'),
+        ).toBe(true);
+
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        flushSync();
+
+        expect(
+          dockButton('PrevCheckpoint').classList.contains('is-midi-armed'),
+        ).toBe(false);
+        expect(
+          target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+        ).not.toBeNull();
+
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        flushSync();
+
+        expect(
+          target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+        ).toBeNull();
+        expect(target.querySelector('[aria-label="MIDI Map Mode"]')).toBeNull();
+      } finally {
+        window.history.replaceState({}, '', '/');
+      }
+    });
+
+    it('when Map Mode is exited and re-entered in the midi-map preview, retains the showcase bindings and clears the armed control', async () => {
+      window.history.replaceState({}, '', '/?preview=midi-map');
+      try {
+        mounted = mount(App, { target });
+        flushSync();
+        await vi.waitFor(() => {
+          expect(
+            target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+          ).not.toBeNull();
+        });
+
+        target.querySelector<HTMLButtonElement>('.midi-map-done-btn')?.click();
+        flushSync();
+
+        expect(
+          target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+        ).toBeNull();
+        // The dock MIDI toggle stays available for mouse re-entry.
+        expect(target.querySelector('#midi-toggle-btn')).not.toBeNull();
+
+        // Re-enter with the keyboard shortcut.
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'm',
+            metaKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        flushSync();
+        await vi.waitFor(() => {
+          expect(
+            target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+          ).not.toBeNull();
+        });
+
+        // The showcase fixture bindings survive the round trip instead of
+        // rebuilding an empty map, and the exit cleared the fixture arm.
+        expect(target.textContent).toContain('Sostenuto (CC66)');
+        expect(
+          dockButton('NextCheckpoint').querySelector('.midi-bound-dot'),
+        ).not.toBeNull();
+        expect(
+          dockButton('PrevCheckpoint').classList.contains('is-midi-armed'),
+        ).toBe(false);
+      } finally {
+        window.history.replaceState({}, '', '/');
+      }
+    });
+
+    it('when the midi-map preview is requested, shows the fixture’s connected MIDI input in the bottom bar', async () => {
+      window.history.replaceState({}, '', '/?preview=midi-map');
+      try {
+        mounted = mount(App, { target });
+        flushSync();
+        await vi.waitFor(() => {
+          expect(
+            target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+          ).not.toBeNull();
+        });
+
+        const bottomOutput = target.querySelector('.bottom-output');
+        expect(bottomOutput?.textContent).toContain('Roland FP-60X (USB)');
+        expect(
+          bottomOutput
+            ?.querySelector('.bottom-output-dot')
+            ?.classList.contains('is-midi-connected'),
+        ).toBe(true);
+        // The port comes from the fixture, never the backend.
+        expect(apiMocks.getMidiStatus).not.toHaveBeenCalled();
+      } finally {
+        window.history.replaceState({}, '', '/');
+      }
+    });
+
+    it('when the song selection changes in the midi-map preview, clears the armed dock control', async () => {
+      window.history.replaceState({}, '', '/?preview=midi-map');
+      try {
+        mounted = mount(App, { target });
+        flushSync();
+        await vi.waitFor(() => {
+          expect(
+            target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+          ).not.toBeNull();
+        });
+        expect(
+          dockButton('PrevCheckpoint').classList.contains('is-midi-armed'),
+        ).toBe(true);
+
+        target
+          .querySelector<HTMLButtonElement>('[data-song-toggle-id="s2"]')
+          ?.click();
+        flushSync();
+
+        expect(
+          dockButton('PrevCheckpoint').classList.contains('is-midi-armed'),
+        ).toBe(false);
+        expect(
+          target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+        ).not.toBeNull();
       } finally {
         window.history.replaceState({}, '', '/');
       }
