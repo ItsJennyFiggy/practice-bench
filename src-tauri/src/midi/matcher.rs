@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
@@ -6,6 +7,45 @@ use super::parser::{MidiEvent, parse_midi_message};
 
 /// Default chord simultaneity window in milliseconds (`80ms`).
 pub const DEFAULT_CHORD_WINDOW_MS: u64 = 80;
+
+/// Minimum accepted chord simultaneity window in milliseconds.
+///
+/// `0` is valid: only notes arriving within the same millisecond chord together.
+pub const MIN_CHORD_WINDOW_MS: u64 = 0;
+
+/// Maximum accepted chord simultaneity window in milliseconds.
+///
+/// The settings design export specifies no bound; `500ms` is the documented
+/// product range so deliberate extreme-register clusters stay bindable while
+/// accidental chord triggers during normal repertoire remain impossible.
+pub const MAX_CHORD_WINDOW_MS: u64 = 500;
+
+/// Error returned when a chord window falls outside `MIN_CHORD_WINDOW_MS..=MAX_CHORD_WINDOW_MS`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidChordWindow {
+    window_ms: u64,
+}
+
+impl fmt::Display for InvalidChordWindow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "MIDI chord window {} ms is outside the supported range {}..={} ms",
+            self.window_ms, MIN_CHORD_WINDOW_MS, MAX_CHORD_WINDOW_MS
+        )
+    }
+}
+
+impl std::error::Error for InvalidChordWindow {}
+
+/// Validates a chord window against the documented inclusive range, returning
+/// the value unchanged when it is accepted.
+pub fn validate_chord_window_ms(window_ms: u64) -> Result<u64, InvalidChordWindow> {
+    (MIN_CHORD_WINDOW_MS..=MAX_CHORD_WINDOW_MS)
+        .contains(&window_ms)
+        .then_some(window_ms)
+        .ok_or(InvalidChordWindow { window_ms })
+}
 
 /// Default momentary rising-edge CC pedal trigger threshold.
 pub const DEFAULT_CC_THRESHOLD: u8 = 64;

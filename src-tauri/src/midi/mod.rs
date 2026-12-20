@@ -8,8 +8,9 @@ pub use bridge::{
     MidiConnectionState, PortReconcileAction, list_midi_input_ports, open_midi_input,
 };
 pub use matcher::{
-    BindingResolver, DEFAULT_CC_THRESHOLD, DEFAULT_CHORD_WINDOW_MS, MidiMatcher, MidiTrigger,
-    PracticeAction, SongOverride, parse_practice_action,
+    BindingResolver, DEFAULT_CC_THRESHOLD, DEFAULT_CHORD_WINDOW_MS, InvalidChordWindow,
+    MAX_CHORD_WINDOW_MS, MIN_CHORD_WINDOW_MS, MidiMatcher, MidiTrigger, PracticeAction,
+    SongOverride, parse_practice_action, validate_chord_window_ms,
 };
 pub use parser::{
     MidiEvent, format_cc_name, format_live_monitor_event, format_note_name, parse_midi_message,

@@ -264,4 +264,36 @@ describe('MidiStore', () => {
     expect(onActions).toHaveBeenCalledWith(['PrevCheckpoint']);
     expect(store.error?.code).toBe('invalid_input');
   });
+
+  it('when a saved chord window is applied at startup, requests the backend update and remembers the new value', async () => {
+    const setWindow = vi
+      .fn<MidiStoreApi['setMidiChordWindow']>()
+      .mockResolvedValue(undefined);
+    const store = createMidiStore(
+      createFakeApi({ setMidiChordWindow: setWindow }),
+    );
+
+    const applied = await store.applyHydratedChordWindow(150);
+
+    expect(applied).toBe(true);
+    expect(setWindow).toHaveBeenCalledWith(150);
+    expect(store.chordWindowMs).toBe(150);
+  });
+
+  it('keeps the current chord window and stays quiet when applying a saved value fails', async () => {
+    const setWindow = vi
+      .fn<MidiStoreApi['setMidiChordWindow']>()
+      .mockRejectedValue({ code: 'invalid_input', message: 'out of range' });
+    const store = createMidiStore(
+      createFakeApi({ setMidiChordWindow: setWindow }),
+    );
+
+    const applied = await store.applyHydratedChordWindow(500);
+
+    expect(applied).toBe(false);
+    expect(store.chordWindowMs).toBe(80);
+    // Silence here is paired with the existing failing-setChordWindow tests,
+    // which prove store errors do surface for interactive writes.
+    expect(store.error).toBeNull();
+  });
 });

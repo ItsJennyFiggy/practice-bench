@@ -37,6 +37,7 @@
     createMidiStore,
     midiConnectedPortName,
   } from './lib/stores/midi.svelte';
+  import { createSettingsStore } from './lib/stores/settings.svelte';
   import { createTransportStore } from './lib/stores/transport.svelte';
   import {
     applyTheme,
@@ -89,6 +90,7 @@
   const audioSettings = createAudioSettingsStore(api);
   const midi = createMidiStore(api);
   const midiBindings = createMidiBindingsStore(api);
+  const settings = createSettingsStore(api);
   const midiCapture = createMidiCaptureSession({
     chordWindowMs: () => midi.chordWindowMs,
     onCommit: (trigger) => {
@@ -273,6 +275,7 @@
           audioSettings.error?.message ??
           midi.error?.message ??
           midiBindings.error?.message ??
+          settings.error?.message ??
           null),
   );
 
@@ -283,6 +286,7 @@
     audioSettings.clearError();
     midi.clearError();
     midiBindings.clearError();
+    settings.clearError();
   }
 
   function recordUnexpectedError(error: unknown): void {
@@ -291,7 +295,8 @@
       !transport.error &&
       !audioSettings.error &&
       !midi.error &&
-      !midiBindings.error
+      !midiBindings.error &&
+      !settings.error
     ) {
       actionErrorMessage = api.toAppError(error).message;
     }
@@ -313,6 +318,19 @@
     }
   }
 
+  /**
+   * Hot-plug policy: every port-list refresh re-reconciles the runtime
+   * connection against the preferred port — the preferred port auto-reconnects
+   * when it appears, and the connection is marked disconnected when the active
+   * port vanishes (Rust `PortReconcileAction` semantics). Store errors surface
+   * through the midi store's own error state; each step continues regardless.
+   */
+  async function refreshMidiConnection(): Promise<void> {
+    await midi.refreshPorts().catch(() => {});
+    await midi.reconcilePorts().catch(() => {});
+    await midi.refreshStatus().catch(() => {});
+  }
+
   function toggleMidiMapMode(): void {
     if (previewState) {
       if (previewState.midiMap) {
@@ -331,7 +349,7 @@
       return;
     }
     midiBindings.enterMapMode();
-    void Promise.allSettled([midi.refreshPorts(), midi.refreshStatus()]);
+    void refreshMidiConnection();
   }
 
   /** Enters Map Mode from the empty-state Configure MIDI button (never toggles it closed). */
@@ -772,27 +790,49 @@
       }
     };
 
-    const listening = midi.startListening({
-      onInput: (result) => midiCapture.handleEvent(result.event),
-      onActions: dispatchMidiActions,
-    });
+    // Hydration-independent startup loads fire immediately, exactly as before
+    // settings existed, so their error handling never races user actions.
     void Promise.allSettled([
       refreshWorkspace(),
       audioSettings.refreshOutputDevices(),
-      midi.refreshPorts(),
-      midi.refreshStatus(),
-      listening,
     ]);
-    void listening
-      .then(() => {
-        if (disposed || !midi.listening) {
-          return;
-        }
-        expiryPollTimer = setInterval(() => {
-          void pollExpiredActions();
-        }, MIDI_EXPIRY_POLL_INTERVAL_MS);
-      })
-      .catch(() => {});
+
+    // Startup ordering: persisted settings hydrate before the MIDI listener
+    // starts, so the capture and dispatch paths never run on defaults when a
+    // saved value exists. Hydration is best-effort — missing or corrupt values
+    // fall back to defaults silently, and a rejected runtime update leaves the
+    // default window in place without surfacing an error.
+    void (async () => {
+      await settings.hydrate();
+      if (disposed) {
+        return;
+      }
+      await midi.applyHydratedChordWindow(settings.chordWindowMs);
+      if (settings.preferredPort !== null) {
+        // Pushing the saved preference through port selection sets the runtime
+        // preference and immediately reconciles (connecting when the port is
+        // present); a failure here must not abort startup.
+        await midi.selectPort(settings.preferredPort).catch(() => {});
+      }
+      if (disposed) {
+        return;
+      }
+      const listening = midi.startListening({
+        onInput: (result) => midiCapture.handleEvent(result.event),
+        onActions: dispatchMidiActions,
+      });
+      void Promise.allSettled([refreshMidiConnection(), listening]);
+      void listening
+        .then(() => {
+          if (disposed || !midi.listening) {
+            return;
+          }
+          expiryPollTimer = setInterval(() => {
+            void pollExpiredActions();
+          }, MIDI_EXPIRY_POLL_INTERVAL_MS);
+        })
+        .catch(() => {});
+    })();
 
     void (async () => {
       try {
@@ -1871,9 +1911,13 @@
             onSelectPort={async (portName) => {
               clearAllErrors();
               await midi.selectPort(portName);
+              // Persist the preference only after the runtime accepts the
+              // selection; a failed persist surfaces via the settings store
+              // error state and leaves the active connection untouched.
+              await settings.setPreferredPort(portName);
             }}
             onRefreshPorts={async () => {
-              await midi.refreshPorts();
+              await refreshMidiConnection();
             }}
           />
         {:else}

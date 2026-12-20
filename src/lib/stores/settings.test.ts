@@ -1,0 +1,193 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createSettingsStore, type SettingsStoreApi } from './settings.svelte';
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+/** Flushes every pending microtask so immediately-issued writes have landed. */
+function flushMicrotasks(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function unexpected<K extends keyof SettingsStoreApi>(
+  name: K,
+): SettingsStoreApi[K] {
+  return vi.fn(async () => {
+    throw new Error(`Unexpected ${name} call`);
+  }) as unknown as SettingsStoreApi[K];
+}
+
+function createFakeApi(
+  overrides: Partial<SettingsStoreApi> = {},
+): SettingsStoreApi {
+  return {
+    listSettings: unexpected('listSettings'),
+    setSetting: unexpected('setSetting'),
+    deleteSetting: unexpected('deleteSetting'),
+    ...overrides,
+  };
+}
+
+describe('SettingsStore', () => {
+  interface SavedRow {
+    saved: Record<string, string>;
+    chord: number;
+    port: string | null;
+  }
+
+  it.each<SavedRow>([
+    { saved: {}, chord: 80, port: null },
+    { saved: { 'midi.chordWindowMs': 'abc' }, chord: 80, port: null },
+    { saved: { 'midi.chordWindowMs': '80.5' }, chord: 80, port: null },
+    { saved: { 'midi.chordWindowMs': '-5' }, chord: 80, port: null },
+    { saved: { 'midi.chordWindowMs': '501' }, chord: 80, port: null },
+    { saved: { 'midi.chordWindowMs': '' }, chord: 80, port: null },
+    { saved: { 'midi.preferredPort': '   ' }, chord: 80, port: null },
+  ])(
+    'falls back to defaults on startup when a saved value is missing, corrupt, or out of range (%#)',
+    async ({ saved, chord, port }) => {
+      const store = createSettingsStore(
+        createFakeApi({ listSettings: async () => saved }),
+      );
+
+      await store.hydrate();
+
+      expect(store.chordWindowMs).toBe(chord);
+      expect(store.preferredPort).toBe(port);
+      // Silence here is paired with the failed-write test below, which proves
+      // store errors do surface when a write fails.
+      expect(store.error).toBeNull();
+    },
+  );
+
+  it.each<SavedRow>([
+    {
+      saved: {
+        'midi.chordWindowMs': '150',
+        'midi.preferredPort': 'Nord Stage',
+      },
+      chord: 150,
+      port: 'Nord Stage',
+    },
+    {
+      saved: { 'midi.preferredPort': '  Nord Stage  ' },
+      chord: 80,
+      port: 'Nord Stage',
+    },
+  ])(
+    'uses saved values on startup when they are valid (%#)',
+    async ({ saved, chord, port }) => {
+      const store = createSettingsStore(
+        createFakeApi({ listSettings: async () => saved }),
+      );
+
+      await store.hydrate();
+
+      expect(store.chordWindowMs).toBe(chord);
+      expect(store.preferredPort).toBe(port);
+    },
+  );
+
+  it('keeps defaults and stays quiet when saved settings cannot be read', async () => {
+    const store = createSettingsStore(
+      createFakeApi({
+        listSettings: async () => {
+          throw { code: 'db', message: 'db unavailable' };
+        },
+      }),
+    );
+
+    await store.hydrate();
+
+    expect(store.chordWindowMs).toBe(80);
+    expect(store.preferredPort).toBeNull();
+    expect(store.error).toBeNull();
+  });
+
+  it('when saving a preferred port fails, shows the error and keeps the last saved value', async () => {
+    const setSetting = vi
+      .fn<SettingsStoreApi['setSetting']>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce({ code: 'db', message: 'write failed' });
+    const store = createSettingsStore(createFakeApi({ setSetting }));
+    await store.setPreferredPort('Port A');
+    expect(store.preferredPort).toBe('Port A');
+
+    await expect(store.setPreferredPort('Port B')).rejects.toMatchObject({
+      code: 'db',
+    });
+
+    expect(store.error?.code).toBe('db');
+    expect(store.error?.message).toBe('write failed');
+    expect(store.preferredPort).toBe('Port A');
+  });
+
+  it('when a second port is saved while the first save is still pending, the persisted preference ends as the second port', async () => {
+    const gates: Array<ReturnType<typeof deferred<void>>> = [];
+    const persisted = new Map<string, string>();
+    const setSetting = vi.fn<SettingsStoreApi['setSetting']>((key, value) => {
+      const gate = deferred<void>();
+      gates.push(gate);
+      // The mock backend records the value when the write resolves, so
+      // resolution order — not call order — decides the persisted value.
+      return gate.promise.then(() => {
+        persisted.set(key, value);
+      });
+    });
+    const store = createSettingsStore(createFakeApi({ setSetting }));
+
+    const first = store.setPreferredPort('Port A');
+    const second = store.setPreferredPort('Port B');
+    await flushMicrotasks();
+
+    // The second write must not reach the backend until the first settles.
+    expect(setSetting).toHaveBeenCalledTimes(1);
+    expect(setSetting).toHaveBeenNthCalledWith(
+      1,
+      'midi.preferredPort',
+      'Port A',
+    );
+
+    gates[0].resolve();
+    await first;
+    await flushMicrotasks();
+    expect(setSetting).toHaveBeenCalledTimes(2);
+    expect(setSetting).toHaveBeenNthCalledWith(
+      2,
+      'midi.preferredPort',
+      'Port B',
+    );
+
+    gates[1].resolve();
+    await second;
+    expect(persisted.get('midi.preferredPort')).toBe('Port B');
+    expect(store.preferredPort).toBe('Port B');
+  });
+
+  it('when the port preference is cleared, requests deleting the saved value', async () => {
+    const setSetting = vi
+      .fn<SettingsStoreApi['setSetting']>()
+      .mockResolvedValue(undefined);
+    const deleteSetting = vi
+      .fn<SettingsStoreApi['deleteSetting']>()
+      .mockResolvedValue(undefined);
+    const store = createSettingsStore(
+      createFakeApi({ setSetting, deleteSetting }),
+    );
+    await store.setPreferredPort('Port A');
+    expect(setSetting).toHaveBeenCalledTimes(1);
+
+    await store.setPreferredPort(null);
+
+    expect(deleteSetting).toHaveBeenCalledWith('midi.preferredPort');
+    expect(setSetting).toHaveBeenCalledTimes(1);
+    expect(store.preferredPort).toBeNull();
+  });
+});
