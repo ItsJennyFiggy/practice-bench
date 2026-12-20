@@ -1177,7 +1177,9 @@ describe('App studio shell behavior', () => {
 
     expect(
       target
-        .querySelector('[data-midi-action="NextCheckpoint"]')
+        .querySelector(
+          '[aria-label="MIDI Mappings Inspector"] [data-midi-action="NextCheckpoint"]',
+        )
         ?.classList.contains('is-armed'),
     ).toBe(false);
     expect(
@@ -2296,6 +2298,188 @@ describe('App studio shell behavior', () => {
       });
       await waitOutMidiHazardWindow();
       expect(timecodeText()).toBe('00:25.0');
+    });
+  });
+
+  describe('MIDI Map Mode dock mapping', () => {
+    async function mountWithReadyTrack(withSecondSong = false) {
+      const song = makeSong('s1', 'Alicia', 't1');
+      const t1 = makeTrack('t1', 's1', 'Original Master');
+      apiMocks.listSongs.mockResolvedValue(
+        withSecondSong ? [song, makeSong('s2', 'Clair de Lune', 't2')] : [song],
+      );
+      apiMocks.listTracks.mockImplementation(async (songId: string) =>
+        songId === 's1' ? [t1] : [makeTrack('t2', 's2', 'Studio')],
+      );
+      apiMocks.listCheckpoints.mockResolvedValue([
+        makeCheckpoint('c1', 't1', 15_000),
+        makeCheckpoint('c2', 't1', 30_000),
+      ]);
+      mounted = mount(App, { target });
+      const playBtn =
+        target.querySelector<HTMLButtonElement>('#play-pause-btn')!;
+      await vi.waitFor(() => {
+        expect(apiMocks.loadTrackAudio).toHaveBeenCalledWith(
+          't1',
+          expect.any(Number),
+        );
+        expect(playBtn.disabled).toBe(false);
+      });
+      await vi.waitFor(() => {
+        expect(apiMocks.listMidiBindings).toHaveBeenCalledWith('s1');
+      });
+    }
+
+    async function openMapMode() {
+      target.querySelector<HTMLButtonElement>('#midi-toggle-btn')?.click();
+      flushSync();
+      await vi.waitFor(() => {
+        expect(
+          target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+        ).not.toBeNull();
+      });
+    }
+
+    function dockButton(action: string): HTMLButtonElement {
+      const el = target.querySelector<HTMLButtonElement>(
+        `.transport-cluster [data-midi-action="${action}"]`,
+      );
+      if (!el) {
+        throw new Error(`dock button ${action} not found`);
+      }
+      return el;
+    }
+
+    function drawerRow(action: string): HTMLElement | null {
+      return target.querySelector<HTMLElement>(
+        `[aria-label="MIDI Mappings Inspector"] [data-midi-action="${action}"]`,
+      );
+    }
+
+    it('when a song is selected, clicking a dock transport control in Map Mode arms that action for the song scope instead of performing it', async () => {
+      await mountWithReadyTrack();
+      await openMapMode();
+      target.querySelector<HTMLButtonElement>('#midi-scope-tab-song')?.click();
+      flushSync();
+
+      dockButton('PlayPause').click();
+      flushSync();
+
+      await vi.waitFor(() => {
+        expect(
+          dockButton('PlayPause').classList.contains('is-midi-armed'),
+        ).toBe(true);
+      });
+      // The song tab is already active, so the armed row proves song scope.
+      await vi.waitFor(() => {
+        expect(
+          drawerRow('PlayPause')?.querySelector('.listening-pill'),
+        ).not.toBeNull();
+      });
+      expect(apiMocks.setPlaying).not.toHaveBeenCalled();
+    });
+
+    it('when no song is selected, Configure MIDI enters Map Mode and clicking a dock control arms the action globally', async () => {
+      mounted = mount(App, { target });
+      await vi.waitFor(() => {
+        expect(target.querySelector('.midi-secondary-btn')).not.toBeNull();
+      });
+
+      target.querySelector<HTMLButtonElement>('.midi-secondary-btn')?.click();
+      flushSync();
+      await vi.waitFor(() => {
+        expect(
+          target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+        ).not.toBeNull();
+      });
+
+      const play = dockButton('PlayPause');
+      expect(play.disabled).toBe(false);
+      play.click();
+      flushSync();
+
+      await vi.waitFor(() => {
+        expect(play.classList.contains('is-midi-armed')).toBe(true);
+      });
+      // With no song the drawer is forced to global scope, so the armed row
+      // proves the dock click armed globally.
+      await vi.waitFor(() => {
+        expect(
+          drawerRow('PlayPause')?.querySelector('.listening-pill'),
+        ).not.toBeNull();
+      });
+      expect(target.querySelector('.error-strip')).toBeNull();
+      expect(apiMocks.setPlaying).not.toHaveBeenCalled();
+    });
+
+    it('when the song selection changes, clears the armed dock control immediately', async () => {
+      await mountWithReadyTrack(true);
+      await openMapMode();
+      target.querySelector<HTMLButtonElement>('#midi-scope-tab-song')?.click();
+      flushSync();
+
+      dockButton('PlayPause').click();
+      flushSync();
+      await vi.waitFor(() => {
+        expect(
+          dockButton('PlayPause').classList.contains('is-midi-armed'),
+        ).toBe(true);
+      });
+
+      target
+        .querySelector<HTMLButtonElement>('[data-song-toggle-id="s2"]')
+        ?.click();
+      flushSync();
+
+      await vi.waitFor(() => {
+        expect(
+          dockButton('PlayPause').classList.contains('is-midi-armed'),
+        ).toBe(false);
+      });
+      await vi.waitFor(() => {
+        expect(drawerRow('PlayPause')).not.toBeNull();
+      });
+      expect(
+        drawerRow('PlayPause')?.querySelector('.listening-pill'),
+      ).toBeNull();
+    });
+
+    it('when the midi-map preview is requested, renders the Map Mode screen without a backend', async () => {
+      window.history.replaceState({}, '', '/?preview=midi-map');
+      try {
+        mounted = mount(App, { target });
+        flushSync();
+
+        await vi.waitFor(() => {
+          expect(
+            target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+          ).not.toBeNull();
+        });
+        expect(
+          target.querySelector('[aria-label="MIDI Map Mode"]')?.textContent,
+        ).toContain('MIDI MAP MODE');
+        expect(target.textContent).toContain('Sostenuto (CC66)');
+        // The fixture arms Previous checkpoint for the song scope.
+        expect(
+          dockButton('PrevCheckpoint').classList.contains('is-midi-armed'),
+        ).toBe(true);
+        expect(
+          drawerRow('PrevCheckpoint')?.querySelector('.listening-pill'),
+        ).not.toBeNull();
+        // The fixture binds Next checkpoint globally: corner dot on the nav
+        // button, never on the solid amber Play/Pause.
+        expect(
+          dockButton('NextCheckpoint').querySelector('.midi-bound-dot'),
+        ).not.toBeNull();
+        expect(
+          dockButton('PlayPause').querySelector('.midi-bound-dot'),
+        ).toBeNull();
+        // Preview mode never touches the backend.
+        expect(apiMocks.listSongs).not.toHaveBeenCalled();
+        expect(apiMocks.listMidiBindings).not.toHaveBeenCalled();
+      } finally {
+        window.history.replaceState({}, '', '/');
+      }
     });
   });
 });

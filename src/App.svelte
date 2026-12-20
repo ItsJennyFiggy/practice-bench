@@ -24,6 +24,7 @@
   import { createMidiCaptureSession } from './lib/midi-capture';
   import type { MidiMapScope } from './lib/midi-learn';
   import {
+    createEmptyPreviewMidiMapState,
     createPreviewFixture,
     resolvePreviewMode,
     type PreviewFixture,
@@ -93,7 +94,9 @@
 
   let sidebarOpen = $state(true);
   let theme = $state<ThemeMode>(readStoredTheme());
-  let midiMapScope = $state<MidiMapScope>('global');
+  let midiMapScope = $state<MidiMapScope>(
+    previewFixture?.midiMap?.scope ?? 'global',
+  );
   let tracksBySongId = $state<Record<string, Track[]>>(
     previewFixture ? previewFixture.tracksBySongId : {},
   );
@@ -217,17 +220,33 @@
   let activeOutput = $derived(
     previewState ? previewState.activeOutput : audioSettings.activeOutput,
   );
-  let midiMapOpen = $derived(midiBindings.mapModeActive);
+  let previewMidiMap = $derived(previewState?.midiMap ?? null);
+  let midiMapOpen = $derived(
+    previewMidiMap !== null || midiBindings.mapModeActive,
+  );
+  let midiEffectiveBindings = $derived(
+    previewMidiMap?.bindings ?? midiBindings.effectiveBindings,
+  );
+  let midiArmedTarget = $derived(
+    previewMidiMap ? previewMidiMap.armedTarget : midiBindings.armedTarget,
+  );
+  let midiBoundActions = $derived(
+    midiEffectiveBindings
+      .filter((binding) => binding.trigger !== null)
+      .map((binding) => binding.action),
+  );
   let midiBindingsSynced = $derived(
     !midiBindings.loading &&
       midiBindings.activeSongId === (activeSong?.id ?? null),
   );
   let midiBindingsStatus = $derived<'ready' | 'loading' | 'error'>(
-    midiBindingsSynced
+    previewMidiMap !== null
       ? 'ready'
-      : !midiBindings.loading && midiBindings.error !== null
-        ? 'error'
-        : 'loading',
+      : midiBindingsSynced
+        ? 'ready'
+        : !midiBindings.loading && midiBindings.error !== null
+          ? 'error'
+          : 'loading',
   );
   let showInspector = $derived(songs.length > 0 || midiMapOpen);
   let activeErrorMessage = $derived(
@@ -264,6 +283,10 @@
   }
 
   function exitMidiMapMode(restoreFocus = false): void {
+    if (previewState) {
+      previewState = { ...previewState, midiMap: null };
+      return;
+    }
     midiBindings.exitMapMode();
     if (restoreFocus) {
       document.getElementById('midi-toggle-btn')?.focus();
@@ -271,14 +294,80 @@
   }
 
   function toggleMidiMapMode(): void {
+    if (previewState) {
+      previewState = previewState.midiMap
+        ? { ...previewState, midiMap: null }
+        : { ...previewState, midiMap: createEmptyPreviewMidiMapState() };
+      return;
+    }
     if (midiBindings.mapModeActive) {
       exitMidiMapMode(true);
       return;
     }
     midiBindings.enterMapMode();
-    if (!previewState) {
-      void Promise.allSettled([midi.refreshPorts(), midi.refreshStatus()]);
+    void Promise.allSettled([midi.refreshPorts(), midi.refreshStatus()]);
+  }
+
+  /** Enters Map Mode from the empty-state Configure MIDI button (never toggles it closed). */
+  function handleConfigureMidi(): void {
+    if (midiMapOpen) {
+      return;
     }
+    toggleMidiMapMode();
+  }
+
+  /**
+   * Arms an action for an explicit scope, mirroring the fixture state in
+   * previews and delegating to the store otherwise so the store's own
+   * validation (e.g. song-scope arming with no song selected) still surfaces.
+   */
+  function armMidiActionInScope(
+    action: PracticeAction,
+    scope: MidiMapScope,
+  ): void {
+    if (previewState) {
+      if (!previewState.midiMap) {
+        return;
+      }
+      previewState = {
+        ...previewState,
+        midiMap: {
+          ...previewState.midiMap,
+          armedTarget:
+            scope === 'song' && activeSong
+              ? { scope: 'song', songId: activeSong.id, action }
+              : { scope: 'global', songId: null, action },
+        },
+      };
+      return;
+    }
+    if (scope === 'song') {
+      midiBindings.armSongAction(action);
+    } else {
+      midiBindings.armGlobalAction(action);
+    }
+  }
+
+  /**
+   * Dock click-to-arm rule: the current scope is song scope when a song is
+   * selected, otherwise global scope.
+   */
+  function handleDockArmMidiAction(action: PracticeAction): void {
+    armMidiActionInScope(action, activeSong ? 'song' : 'global');
+  }
+
+  function handleCancelMidiArm(): void {
+    if (previewState) {
+      if (!previewState.midiMap) {
+        return;
+      }
+      previewState = {
+        ...previewState,
+        midiMap: { ...previewState.midiMap, armedTarget: null },
+      };
+      return;
+    }
+    midiBindings.cancelArm();
   }
 
   async function syncAllSongTracks(): Promise<void> {
@@ -900,10 +989,16 @@
     if (previewState) {
       const song = previewState.songs.find((s) => s.id === songId);
       const tracks = previewState.tracksBySongId[songId] ?? [];
+      const songChanged = songId !== previewState.activeSongId;
       previewState = {
         ...previewState,
         activeSongId: songId,
         activeTrackId: song?.active_track_id ?? tracks[0]?.id ?? null,
+        // Product decision: armed bindings cancel immediately on song switch.
+        midiMap:
+          songChanged && previewState.midiMap
+            ? { ...previewState.midiMap, armedTarget: null }
+            : previewState.midiMap,
       };
       return;
     }
@@ -1327,7 +1422,9 @@
     {preferredDevice}
     {activeOutput}
     {midiMapOpen}
-    showMidiMap={previewState === null}
+    showMidiMap={previewState === null || previewMidiMap !== null}
+    {midiBoundActions}
+    midiArmedAction={midiArmedTarget?.action ?? null}
     initialVolumeOpen={previewState?.initialVolumeOpen ?? false}
     onToggleSidebar={() => {
       sidebarOpen = !sidebarOpen;
@@ -1368,6 +1465,7 @@
     }}
     onToggleMidiMap={toggleMidiMapMode}
     onToggleTheme={toggleTheme}
+    onArmMidiAction={handleDockArmMidiAction}
   />
 
   {#if midiMapOpen}
@@ -1376,7 +1474,7 @@
         <span class="midi-map-banner-dot" aria-hidden="true"></span>
         <span class="midi-map-banner-title">MIDI MAP MODE</span>
         <span class="midi-map-banner-copy">
-          {#if midiBindings.armedTarget}
+          {#if midiArmedTarget}
             Press a MIDI key, chord, or pedal to bind.
           {:else}
             Select an action in the drawer to bind a MIDI key, chord, or pedal.
@@ -1477,6 +1575,7 @@
         <EmptyState
           isDragOver={isExternalDragOverStage}
           onImportAudio={() => void handleImportAudioDialog().catch(() => {})}
+          onConfigureMidi={handleConfigureMidi}
         />
       {:else}
         <StageHeader
@@ -1660,25 +1759,20 @@
           <MidiMapDrawer
             activeSongId={activeSong?.id ?? null}
             activeSongTitle={activeSong?.title ?? null}
-            effectiveBindings={midiBindings.effectiveBindings}
+            effectiveBindings={midiEffectiveBindings}
             bindingsStatus={midiBindingsStatus}
-            armedTarget={midiBindings.armedTarget}
-            ports={midi.ports}
-            connectionState={midi.status}
-            preferredPort={midi.preferredPort}
-            monitorEntries={midi.monitorEntries}
+            armedTarget={midiArmedTarget}
+            ports={previewMidiMap?.ports ?? midi.ports}
+            connectionState={previewMidiMap?.connectionState ?? midi.status}
+            preferredPort={previewMidiMap?.preferredPort ?? midi.preferredPort}
+            monitorEntries={previewMidiMap?.monitorEntries ??
+              midi.monitorEntries}
             scope={midiMapScope}
             onScopeChange={(next) => {
               midiMapScope = next;
             }}
-            onArmAction={(action, scope) => {
-              if (scope === 'song') {
-                midiBindings.armSongAction(action);
-              } else {
-                midiBindings.armGlobalAction(action);
-              }
-            }}
-            onCancelArm={() => midiBindings.cancelArm()}
+            onArmAction={armMidiActionInScope}
+            onCancelArm={handleCancelMidiArm}
             onClearGlobal={async (action) => {
               clearAllErrors();
               await midiBindings.removeGlobalBinding(action);
@@ -1732,7 +1826,7 @@
         <span class="midi-mode-status">
           <span class="midi-mode-status-dot" aria-hidden="true"></span>
           <span>
-            {#if midiBindings.armedTarget}
+            {#if midiArmedTarget}
               Listening for MIDI input — press Esc to cancel
             {:else}
               MIDI Map Mode — press Esc to exit

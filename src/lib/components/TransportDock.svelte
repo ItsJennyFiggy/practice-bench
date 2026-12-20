@@ -5,6 +5,7 @@
     AudioStreamInfo,
     ClickSound,
     MixerSettings,
+    PracticeAction,
   } from '../api';
   import { formatTimecode } from '../format';
   import type { ThemeMode } from '../theme';
@@ -30,6 +31,8 @@
     initialVolumeOpen?: boolean;
     midiMapOpen?: boolean;
     showMidiMap?: boolean;
+    midiBoundActions?: readonly PracticeAction[];
+    midiArmedAction?: string | null;
     onToggleSidebar: () => void;
     onTogglePlayPause: () => void;
     onPreviousCheckpoint: () => void;
@@ -41,6 +44,7 @@
     onRefreshOutputDevices?: () => Promise<void> | void;
     onToggleMidiMap: () => void;
     onToggleTheme: () => void;
+    onArmMidiAction?: (action: PracticeAction) => void;
   }
 
   let {
@@ -58,6 +62,8 @@
     initialVolumeOpen = false,
     midiMapOpen = false,
     showMidiMap = true,
+    midiBoundActions = [],
+    midiArmedAction = null,
     onToggleSidebar,
     onTogglePlayPause,
     onPreviousCheckpoint,
@@ -69,6 +75,7 @@
     onRefreshOutputDevices,
     onToggleMidiMap,
     onToggleTheme,
+    onArmMidiAction,
   }: Props = $props();
 
   let volumeOpen = $state(false);
@@ -93,6 +100,33 @@
     hasTrack ? formatTimecode(positionMs) : '00:00.0',
   );
   let navDisabled = $derived(!hasTrack || !hasCheckpoints);
+
+  let midiBoundActionSet = $derived(new Set(midiBoundActions));
+
+  function isMidiBound(action: PracticeAction): boolean {
+    return midiBoundActionSet.has(action);
+  }
+
+  function isMidiArmed(action: PracticeAction): boolean {
+    return midiMapOpen && midiArmedAction === action;
+  }
+
+  /**
+   * Map Mode reroutes clicks on the four mappable transport controls to MIDI
+   * arming for the current scope; normal-mode clicks keep their transport
+   * behavior. Map Mode never falls through to a transport action, so an
+   * absent arm callback leaves the click inert rather than triggering playback.
+   */
+  function handleMappableClick(
+    action: PracticeAction,
+    transportAction: () => void,
+  ): void {
+    if (midiMapOpen) {
+      onArmMidiAction?.(action);
+      return;
+    }
+    transportAction();
+  }
 
   let uniqueOutputDevices = $derived.by(() => {
     const seen = new Set<string>();
@@ -291,10 +325,13 @@
         id="play-pause-btn"
         type="button"
         class="play-pause-btn"
-        class:is-dimmed={!hasTrack}
-        disabled={!hasTrack}
+        class:is-dimmed={!hasTrack && !midiMapOpen}
+        class:is-midi-mappable={midiMapOpen}
+        class:is-midi-armed={isMidiArmed('PlayPause')}
+        data-midi-action="PlayPause"
+        disabled={!hasTrack && !midiMapOpen}
         aria-label={isPlaying ? 'Pause playback' : 'Play'}
-        onclick={onTogglePlayPause}
+        onclick={() => handleMappableClick('PlayPause', onTogglePlayPause)}
       >
         {#if isPlaying}
           <svg
@@ -322,17 +359,22 @@
 
       <div
         class="checkpoint-nav-group"
-        class:is-dimmed={navDisabled}
+        class:is-dimmed={navDisabled && !midiMapOpen}
         role="group"
         aria-label="Checkpoint navigation"
       >
         <button
           type="button"
           class="seg-nav-btn"
+          class:is-midi-mappable={midiMapOpen}
+          class:is-midi-bound={midiMapOpen && isMidiBound('PrevCheckpoint')}
+          class:is-midi-armed={isMidiArmed('PrevCheckpoint')}
+          data-midi-action="PrevCheckpoint"
           aria-label="Previous checkpoint"
           title="Previous checkpoint"
-          disabled={navDisabled}
-          onclick={onPreviousCheckpoint}
+          disabled={navDisabled && !midiMapOpen}
+          onclick={() =>
+            handleMappableClick('PrevCheckpoint', onPreviousCheckpoint)}
         >
           <svg
             width="13"
@@ -344,15 +386,23 @@
             <rect x="3" y="3" width="1.75" height="10" rx="0.5" />
             <path d="M12.5 3.25L6 8L12.5 12.75V3.25Z" />
           </svg>
+          {#if midiMapOpen && isMidiBound('PrevCheckpoint')}
+            <span class="midi-bound-dot" aria-hidden="true"></span>
+          {/if}
         </button>
 
         <button
           type="button"
           class="seg-nav-btn"
+          class:is-midi-mappable={midiMapOpen}
+          class:is-midi-bound={midiMapOpen && isMidiBound('RestartCheckpoint')}
+          class:is-midi-armed={isMidiArmed('RestartCheckpoint')}
+          data-midi-action="RestartCheckpoint"
           aria-label="Restart checkpoint"
           title="Restart checkpoint"
-          disabled={navDisabled}
-          onclick={onRestartCheckpoint}
+          disabled={navDisabled && !midiMapOpen}
+          onclick={() =>
+            handleMappableClick('RestartCheckpoint', onRestartCheckpoint)}
         >
           <svg
             width="13"
@@ -375,15 +425,23 @@
               stroke-linejoin="round"
             />
           </svg>
+          {#if midiMapOpen && isMidiBound('RestartCheckpoint')}
+            <span class="midi-bound-dot" aria-hidden="true"></span>
+          {/if}
         </button>
 
         <button
           type="button"
           class="seg-nav-btn"
+          class:is-midi-mappable={midiMapOpen}
+          class:is-midi-bound={midiMapOpen && isMidiBound('NextCheckpoint')}
+          class:is-midi-armed={isMidiArmed('NextCheckpoint')}
+          data-midi-action="NextCheckpoint"
           aria-label="Next checkpoint"
           title="Next checkpoint"
-          disabled={navDisabled}
-          onclick={onNextCheckpoint}
+          disabled={navDisabled && !midiMapOpen}
+          onclick={() =>
+            handleMappableClick('NextCheckpoint', onNextCheckpoint)}
         >
           <svg
             width="13"
@@ -395,6 +453,9 @@
             <path d="M3.5 3.25L10 8L3.5 12.75V3.25Z" />
             <rect x="11.25" y="3" width="1.75" height="10" rx="0.5" />
           </svg>
+          {#if midiMapOpen && isMidiBound('NextCheckpoint')}
+            <span class="midi-bound-dot" aria-hidden="true"></span>
+          {/if}
         </button>
       </div>
 
@@ -812,6 +873,7 @@
   }
 
   .seg-nav-btn {
+    position: relative;
     width: 28px;
     height: 100%;
     border: 0;
@@ -854,6 +916,86 @@
 
   .seg-nav-btn:disabled {
     cursor: not-allowed;
+  }
+
+  /*
+   * MIDI Map Mode states on the four mappable transport controls. Rings are
+   * drawn with box-shadow (never border/outline) so state changes cause zero
+   * layout shift and never collide with the :focus-visible outline.
+   * Play/Pause keeps its solid amber fill (no tint, no bound dot per
+   * DESIGN_DELTAS.md); the checkpoint nav buttons take a 15% violet tint.
+   */
+  .play-pause-btn.is-midi-mappable {
+    box-shadow: 0 0 0 1px var(--color-accent-midi);
+  }
+
+  .play-pause-btn.is-midi-armed {
+    box-shadow: 0 0 0 2px var(--color-accent-midi);
+    animation: midi-armed-pulse-outset 1.2s ease-in-out infinite;
+  }
+
+  .seg-nav-btn.is-midi-mappable {
+    background-color: color-mix(
+      in srgb,
+      var(--color-accent-midi) 15%,
+      transparent
+    );
+    box-shadow: inset 0 0 0 1px var(--color-accent-midi);
+  }
+
+  .seg-nav-btn.is-midi-mappable:hover:not(:disabled) {
+    background-color: color-mix(
+      in srgb,
+      var(--color-accent-midi) 25%,
+      transparent
+    );
+    color: var(--color-ink-primary);
+  }
+
+  .seg-nav-btn.is-midi-armed {
+    box-shadow: inset 0 0 0 2px var(--color-accent-midi);
+    animation: midi-armed-pulse-inset 1.2s ease-in-out infinite;
+  }
+
+  .midi-bound-dot {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 4px;
+    height: 4px;
+    border-radius: var(--radius-full);
+    background: var(--color-accent-midi);
+    box-shadow: 0 0 0 1px var(--color-surface-canvas);
+    pointer-events: none;
+  }
+
+  @keyframes midi-armed-pulse-outset {
+    0%,
+    100% {
+      box-shadow: 0 0 0 2px var(--color-accent-midi);
+    }
+    50% {
+      box-shadow: 0 0 0 2px
+        color-mix(in srgb, var(--color-accent-midi) 35%, transparent);
+    }
+  }
+
+  @keyframes midi-armed-pulse-inset {
+    0%,
+    100% {
+      box-shadow: inset 0 0 0 2px var(--color-accent-midi);
+    }
+    50% {
+      box-shadow: inset 0 0 0 2px
+        color-mix(in srgb, var(--color-accent-midi) 35%, transparent);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .play-pause-btn.is-midi-armed,
+    .seg-nav-btn.is-midi-armed {
+      animation: none;
+    }
   }
 
   .timecode-well {
