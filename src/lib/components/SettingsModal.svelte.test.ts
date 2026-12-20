@@ -82,6 +82,38 @@ describe('SettingsModal', () => {
     ].find((button) => button.textContent?.trim() === label)!;
   }
 
+  /**
+   * happy-dom has no layout engine, so scroll-spy tests stub the pane's
+   * scroll metrics and every section's bounding rect explicitly.
+   */
+  function stubPaneLayout(options: {
+    scrollTop: number;
+    clientHeight: number;
+    scrollHeight: number;
+    sectionTops: Record<string, number>;
+  }): HTMLElement {
+    const pane = target.querySelector<HTMLElement>('.detail-pane')!;
+    for (const [key, value] of Object.entries({
+      scrollTop: options.scrollTop,
+      clientHeight: options.clientHeight,
+      scrollHeight: options.scrollHeight,
+    })) {
+      Object.defineProperty(pane, key, { value, configurable: true });
+    }
+    vi.spyOn(pane, 'getBoundingClientRect').mockReturnValue({
+      top: 0,
+    } as unknown as DOMRect);
+    for (const section of pane.querySelectorAll<HTMLElement>(
+      '[data-section]',
+    )) {
+      const top = options.sectionTops[section.dataset.section ?? ''];
+      vi.spyOn(section, 'getBoundingClientRect').mockReturnValue({
+        top,
+      } as unknown as DOMRect);
+    }
+    return pane;
+  }
+
   beforeEach(() => {
     target = document.createElement('div');
     document.body.appendChild(target);
@@ -240,6 +272,111 @@ describe('SettingsModal', () => {
       expect(section.hasAttribute('hidden')).toBe(false);
     }
     expect(pane.querySelector('#settings-output-select')).not.toBeNull();
+  });
+
+  it('when the detail pane is scrolled manually, highlights the section crossing the upper trigger line', () => {
+    const { instance } = mountModal();
+    instance.open();
+    flushSync();
+
+    // Layout mirroring the measured 1280×800 pane (474px client, 530px
+    // content, 56px overflow) scrolled to the bottom: the quarter trigger
+    // line (118.5px) falls inside the MIDI section.
+    const pane = stubPaneLayout({
+      scrollTop: 56,
+      clientHeight: 474,
+      scrollHeight: 530,
+      sectionTops: {
+        audio: -56,
+        midi: 96.6,
+        practice: 275.9,
+        appearance: 372.3,
+        library: 446.7,
+      },
+    });
+    pane.dispatchEvent(new Event('scroll'));
+    flushSync();
+
+    expect(categoryButton('MIDI controller').getAttribute('aria-current')).toBe(
+      'page',
+    );
+    expect(
+      categoryButton('Audio & output').getAttribute('aria-current'),
+    ).toBeNull();
+    expect(
+      categoryButton('Practice defaults').getAttribute('aria-current'),
+    ).toBeNull();
+  });
+
+  it('when a rail category is clicked, keeps the clicked highlight even when the pane scroll event follows', () => {
+    const { instance } = mountModal();
+    instance.open();
+    flushSync();
+
+    categoryButton('Practice defaults').click();
+    flushSync();
+    expect(
+      categoryButton('Practice defaults').getAttribute('aria-current'),
+    ).toBe('page');
+
+    // The click's programmatic scroll lands at the pane bottom (short
+    // overflow), where the position-derived section would be MIDI; the
+    // suppression window must keep the clicked highlight.
+    const pane = stubPaneLayout({
+      scrollTop: 56,
+      clientHeight: 474,
+      scrollHeight: 530,
+      sectionTops: {
+        audio: -56,
+        midi: 96.6,
+        practice: 275.9,
+        appearance: 372.3,
+        library: 446.7,
+      },
+    });
+    pane.dispatchEvent(new Event('scroll'));
+    flushSync();
+
+    expect(
+      categoryButton('Practice defaults').getAttribute('aria-current'),
+    ).toBe('page');
+    expect(
+      categoryButton('MIDI controller').getAttribute('aria-current'),
+    ).toBeNull();
+  });
+
+  it('when the user scrolls after a rail click, the highlight follows the scroll position again', () => {
+    const { instance } = mountModal();
+    instance.open();
+    flushSync();
+
+    categoryButton('Practice defaults').click();
+    flushSync();
+
+    // A wheel interaction inside the pane re-enables the scroll-spy
+    // handler immediately, ahead of the scroll it causes.
+    const pane = stubPaneLayout({
+      scrollTop: 0,
+      clientHeight: 474,
+      scrollHeight: 530,
+      sectionTops: {
+        audio: 0,
+        midi: 152.6,
+        practice: 331.9,
+        appearance: 428.3,
+        library: 502.7,
+      },
+    });
+    pane.dispatchEvent(new Event('wheel', { bubbles: true }));
+    pane.dispatchEvent(new Event('scroll'));
+    flushSync();
+
+    expect(categoryButton('Audio & output').getAttribute('aria-current')).toBe(
+      'page',
+    );
+    expect(
+      categoryButton('Practice defaults').getAttribute('aria-current'),
+    ).toBeNull();
   });
 
   it('shows the current audio settings and persisted default volumes when the dialog is opened', () => {
