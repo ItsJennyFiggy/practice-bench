@@ -89,14 +89,21 @@ describe('LibrarySection', () => {
   });
 
   it('when the export picker is dismissed, leaves no status and no error', async () => {
+    const gate = deferred<string | null>();
     const { callbacks } = mountSection();
-    callbacks.onExportLibrary.mockResolvedValue(null);
+    callbacks.onExportLibrary.mockReturnValue(gate.promise);
 
     button('Export library JSON…').click();
-    await vi.waitFor(() => {
-      expect(callbacks.onExportLibrary).toHaveBeenCalledTimes(1);
-    });
+    flushSync();
+    expect(callbacks.onExportLibrary).toHaveBeenCalledTimes(1);
+
+    // Resolve the dismissal and let the handler's continuation (attached
+    // before this await) run to completion before asserting absence.
+    gate.resolve(null);
+    await gate.promise;
+    flushSync();
     expect(status()).toBeNull();
+    expect(button('Export library JSON…').disabled).toBe(false);
   });
 
   it('when an export fails, surfaces the failure message as an alert', async () => {
@@ -143,14 +150,19 @@ describe('LibrarySection', () => {
   });
 
   it('when the import picker is dismissed, leaves no status and no error', async () => {
+    const gate = deferred<LibraryImportSummary | null>();
     const { callbacks } = mountSection();
-    callbacks.onImportLibrary.mockResolvedValue(null);
+    callbacks.onImportLibrary.mockReturnValue(gate.promise);
 
     button('Import…').click();
-    await vi.waitFor(() => {
-      expect(callbacks.onImportLibrary).toHaveBeenCalledTimes(1);
-    });
+    flushSync();
+    expect(callbacks.onImportLibrary).toHaveBeenCalledTimes(1);
+
+    gate.resolve(null);
+    await gate.promise;
+    flushSync();
     expect(status()).toBeNull();
+    expect(button('Import…').disabled).toBe(false);
   });
 
   it('when an import fails, surfaces the failure message as an alert', async () => {

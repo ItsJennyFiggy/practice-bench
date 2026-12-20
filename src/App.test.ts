@@ -3403,29 +3403,37 @@ describe('App studio shell behavior', () => {
         expect(apiMocks.exportLibraryToFile).toHaveBeenCalledWith(
           '/tmp/backup.json',
         );
+        const status = settingsDialog().querySelector(
+          '[data-section="library"] [role="status"]',
+        );
+        expect(status?.textContent?.trim()).toBe('Exported to backup.json');
       });
       expect(apiMocks.pickJsonSavePath).toHaveBeenCalledTimes(1);
-      const status = settingsDialog().querySelector(
-        '[data-section="library"] [role="status"]',
-      );
-      expect(status?.textContent?.trim()).toBe('Exported to backup.json');
     });
 
     it('when the export picker is dismissed, skips the export IPC without an error surface', async () => {
-      apiMocks.pickJsonSavePath.mockResolvedValue(null);
+      const gate = deferred<string | null>();
+      apiMocks.pickJsonSavePath.mockReturnValue(gate.promise);
       mounted = mount(App, { target });
       flushSync();
       openSettingsModal();
 
       libraryButton('Export library JSON…').click();
+      flushSync();
+      expect(apiMocks.pickJsonSavePath).toHaveBeenCalledTimes(1);
+      expect(libraryButton('Export library JSON…').disabled).toBe(true);
 
-      // Quiescence first (the picker was consulted), then absence.
+      // Dismiss the picker; the re-enabled controls signal the flow has
+      // fully settled, so the absence assertions below are quiescent.
+      gate.resolve(null);
       await vi.waitFor(() => {
-        expect(apiMocks.pickJsonSavePath).toHaveBeenCalledTimes(1);
+        expect(libraryButton('Export library JSON…').disabled).toBe(false);
       });
       expect(apiMocks.exportLibraryToFile).not.toHaveBeenCalled();
       expect(
-        settingsDialog().querySelector('[data-section="library"] .backup-status'),
+        settingsDialog().querySelector(
+          '[data-section="library"] .backup-status',
+        ),
       ).toBeNull();
       expect(target.querySelector('.error-strip')).toBeNull();
     });
@@ -3454,35 +3462,40 @@ describe('App studio shell behavior', () => {
         expect(apiMocks.importLibraryFromFile).toHaveBeenCalledWith(
           '/tmp/backup.json',
         );
-      });
-      const status = settingsDialog().querySelector(
-        '[data-section="library"] [role="status"]',
-      );
-      expect(status?.textContent?.trim()).toBe(
-        'Imported 2 songs · skipped 1 already in library',
-      );
-      // Post-import refreshes: the store re-syncs songs/offline tracks and
-      // the app-level offline refresh runs again.
-      await vi.waitFor(() => {
+        const status = settingsDialog().querySelector(
+          '[data-section="library"] [role="status"]',
+        );
+        expect(status?.textContent?.trim()).toBe(
+          'Imported 2 songs · skipped 1 already in library',
+        );
+        // Post-import refreshes: the store re-syncs songs/offline tracks
+        // and the app-level offline refresh runs again.
         expect(apiMocks.listSongs).toHaveBeenCalled();
         expect(apiMocks.listOfflineTracks).toHaveBeenCalled();
       });
     });
 
     it('when the import picker is dismissed, skips the import IPC without an error surface', async () => {
-      apiMocks.pickJsonOpenPath.mockResolvedValue(null);
+      const gate = deferred<string | null>();
+      apiMocks.pickJsonOpenPath.mockReturnValue(gate.promise);
       mounted = mount(App, { target });
       flushSync();
       openSettingsModal();
 
       libraryButton('Import…').click();
+      flushSync();
+      expect(apiMocks.pickJsonOpenPath).toHaveBeenCalledTimes(1);
+      expect(libraryButton('Import…').disabled).toBe(true);
 
+      gate.resolve(null);
       await vi.waitFor(() => {
-        expect(apiMocks.pickJsonOpenPath).toHaveBeenCalledTimes(1);
+        expect(libraryButton('Import…').disabled).toBe(false);
       });
       expect(apiMocks.importLibraryFromFile).not.toHaveBeenCalled();
       expect(
-        settingsDialog().querySelector('[data-section="library"] .backup-status'),
+        settingsDialog().querySelector(
+          '[data-section="library"] .backup-status',
+        ),
       ).toBeNull();
       expect(target.querySelector('.error-strip')).toBeNull();
     });
