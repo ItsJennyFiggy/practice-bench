@@ -146,6 +146,9 @@
     if (disabled || editing || event.button !== 0) {
       return;
     }
+    // A new gesture disarms any stale trailing-click guard (a drag released
+    // outside the button never produced a click to consume it).
+    ignoreNextClick = false;
     const startX = event.clientX;
     const startY = event.clientY;
     let prevX = startX;
@@ -211,10 +214,12 @@
     const onUp = (upEvent: PointerEvent) => {
       const wasDragged = moved;
       cleanup();
-      ignoreNextClick = true;
-      queueMicrotask(() => {
-        ignoreNextClick = false;
-      });
+      // Guard only the trailing click that follows a drag-scrub; a plain
+      // press must still open the editor from its click. The flag is
+      // consumed by handleButtonClick or disarmed by the next pointerdown —
+      // a microtask reset would clear it before the click task dispatches,
+      // leaving the scrubber in edit mode after a drag.
+      ignoreNextClick = wasDragged;
       if (wasDragged || disabled) {
         return;
       }
@@ -244,7 +249,13 @@
   }
 
   function handleButtonClick(): void {
-    if (ignoreNextClick || disabled) {
+    if (ignoreNextClick) {
+      // Trailing click after a drag-scrub: consume the guard instead of
+      // opening the editor.
+      ignoreNextClick = false;
+      return;
+    }
+    if (disabled) {
       return;
     }
     openEdit();
