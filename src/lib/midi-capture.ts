@@ -4,9 +4,9 @@ import type { MidiEvent, MidiTrigger } from './api';
  * Fixed CC value that counts as "pressed" for live learn capture, matching the
  * Rust matcher's `DEFAULT_CC_THRESHOLD`.
  */
-export const CAPTURE_CC_THRESHOLD = 64;
+const CAPTURE_CC_THRESHOLD = 64;
 
-export interface MidiCaptureSessionOptions {
+interface MidiCaptureSessionOptions {
   /** Current chord simultaneity window; read lazily so live changes apply. */
   readonly chordWindowMs: () => number;
   /** Invoked at most once per arming with the captured trigger. */
@@ -35,7 +35,7 @@ export interface MidiCaptureSessionOptions {
  *   an epoch token, so an abandoned timer fires into a stale epoch and commits
  *   nothing — not even into a newer capture's buffer.
  */
-export class MidiCaptureSession {
+class MidiCaptureSession {
   readonly #chordWindowMs: () => number;
   readonly #onCommit: (trigger: MidiTrigger) => void;
   readonly #ccValues = new Map<number, number>();

@@ -14,7 +14,7 @@ const VALID_SPECS: [&str; 7] = [
     r#"{"ControlChange":{"controller":0,"threshold":1}}"#,
 ];
 
-const INVALID_SPECS: [&str; 16] = [
+const INVALID_SPECS: [&str; 17] = [
     "",
     "   ",
     "not-json",
@@ -31,6 +31,7 @@ const INVALID_SPECS: [&str; 16] = [
     r#"{"Chord":[60,128]}"#,
     r#"{"ControlChange":{"controller":64,"threshold":0}}"#,
     r#"{"ControlChange":{"controller":64,"threshold":128}}"#,
+    r#"{"ControlChange":{"controller":128,"threshold":64}}"#,
 ];
 
 #[test]

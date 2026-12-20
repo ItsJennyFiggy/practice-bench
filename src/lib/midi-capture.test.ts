@@ -113,6 +113,21 @@ describe('MidiCaptureSession', () => {
     ]);
   });
 
+  it('when a pedal crosses the threshold again after a capture without re-arming, no second trigger is captured', () => {
+    const { session, commits } = createSession();
+    session.setArmed(true);
+
+    session.handleEvent(cc(64, 0));
+    session.handleEvent(cc(64, 127));
+    expect(commits).toEqual([
+      { ControlChange: { controller: 64, threshold: 64 } },
+    ]);
+
+    session.handleEvent(cc(64, 0));
+    session.handleEvent(cc(64, 127));
+    expect(commits).toHaveLength(1);
+  });
+
   it('when a note-off or a zero-velocity key press arrives while armed, captures nothing', async () => {
     const { session, commits } = createSession();
     session.setArmed(true);
