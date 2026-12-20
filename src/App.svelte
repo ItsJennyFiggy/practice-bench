@@ -20,6 +20,7 @@
   import WaveformTimeline from './lib/components/WaveformTimeline.svelte';
   import { planAudioDrop, type DropTarget } from './lib/drop-routing';
   import { formatTimecode } from './lib/format';
+  import { createMidiCaptureSession } from './lib/midi-capture';
   import type { MidiMapScope } from './lib/midi-learn';
   import {
     createPreviewFixture,
@@ -78,6 +79,12 @@
   const audioSettings = createAudioSettingsStore(api);
   const midi = createMidiStore(api);
   const midiBindings = createMidiBindingsStore(api);
+  const midiCapture = createMidiCaptureSession({
+    chordWindowMs: () => midi.chordWindowMs,
+    onCommit: (trigger) => {
+      void midiBindings.captureTrigger(trigger).catch(() => {});
+    },
+  });
 
   let sidebarOpen = $state(true);
   let theme = $state<ThemeMode>(readStoredTheme());
@@ -111,6 +118,7 @@
   let transportActionSeq = 0;
   let lastLoadedAudioKey: string | null = null;
   let lastSyncedMidiSongId: string | null | undefined = undefined;
+  let captureArmedTarget: unknown = undefined;
   let rafId: number | null = null;
   let lastFrameAt = 0;
   let lastPollAt = 0;
@@ -405,13 +413,20 @@
     if (songId === lastSyncedMidiSongId) {
       return;
     }
-    const songChanged = lastSyncedMidiSongId !== undefined;
     lastSyncedMidiSongId = songId;
     untrack(() => {
-      if (songChanged && midiBindings.armedTarget?.scope === 'song') {
-        midiBindings.cancelArm();
-      }
       void midiBindings.loadForSong(songId).catch(() => {});
+    });
+  });
+
+  $effect(() => {
+    const armedTarget = midiBindings.armedTarget;
+    untrack(() => {
+      if (armedTarget !== captureArmedTarget) {
+        captureArmedTarget = armedTarget;
+        midiCapture.reset();
+      }
+      midiCapture.setArmed(armedTarget !== null);
     });
   });
 
@@ -549,7 +564,9 @@
       audioSettings.refreshOutputDevices(),
       midi.refreshPorts(),
       midi.refreshStatus(),
-      midi.startListening(),
+      midi.startListening({
+        onInput: (result) => midiCapture.handleEvent(result.event),
+      }),
     ]);
 
     void (async () => {
@@ -690,6 +707,7 @@
       disposed = true;
       unlistenDrop?.();
       midi.stopListening();
+      midiCapture.dispose();
       window.removeEventListener('pointerdown', markPointerInteraction, {
         capture: true,
       });
@@ -771,6 +789,7 @@
       if (track.song_id === library.activeSongId) {
         await library.selectTrack(track.id);
       } else {
+        cancelArmedCaptureOnSongChange();
         await api.setActiveTrack(track.song_id, track.id);
         if (seq !== trackSelectSeq) {
           return;
@@ -787,6 +806,13 @@
     }
   }
 
+  /** Cancels any armed MIDI target and abandons pending capture input the moment the song selection changes. */
+  function cancelArmedCaptureOnSongChange(): void {
+    midiBindings.cancelArm();
+    midiCapture.reset();
+    midiCapture.setArmed(false);
+  }
+
   async function handleSelectSong(songId: string): Promise<void> {
     if (previewState) {
       const song = previewState.songs.find((s) => s.id === songId);
@@ -797,6 +823,9 @@
         activeTrackId: song?.active_track_id ?? tracks[0]?.id ?? null,
       };
       return;
+    }
+    if (songId !== library.activeSongId) {
+      cancelArmedCaptureOnSongChange();
     }
     const seq = ++trackSelectSeq;
     clearAllErrors();
@@ -883,6 +912,9 @@
   async function handleDeleteSong(songId: string): Promise<void> {
     if (previewState) {
       return;
+    }
+    if (songId === library.activeSongId) {
+      cancelArmedCaptureOnSongChange();
     }
     clearAllErrors();
     try {

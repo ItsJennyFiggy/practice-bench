@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
@@ -36,6 +37,32 @@ pub struct BindingSpecRow {
     pub disabled: bool,
 }
 
+/// Error returned when a JSON `trigger_spec` string fails validation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidTriggerSpec {
+    spec: String,
+}
+
+impl fmt::Display for InvalidTriggerSpec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "invalid MIDI trigger spec: {}", self.spec)
+    }
+}
+
+impl std::error::Error for InvalidTriggerSpec {}
+
+/// Parses and validates a JSON `trigger_spec` string, reusing the exact same
+/// normalization rules as live binding resolution so malformed specs are
+/// rejected at the IPC boundary instead of being persisted.
+pub fn parse_trigger_spec(spec: &str) -> Result<MidiTrigger, InvalidTriggerSpec> {
+    serde_json::from_str::<MidiTrigger>(spec)
+        .ok()
+        .and_then(normalize_trigger)
+        .ok_or_else(|| InvalidTriggerSpec {
+            spec: spec.to_string(),
+        })
+}
+
 /// Resolves effective bindings from persisted rows for an optional active song.
 pub fn resolve_binding_specs(
     rows: &[BindingSpecRow],
@@ -49,8 +76,7 @@ pub fn resolve_binding_specs(
         let parsed_trigger = row
             .trigger_spec
             .as_deref()
-            .and_then(|spec| serde_json::from_str::<MidiTrigger>(spec).ok())
-            .and_then(normalize_trigger);
+            .and_then(|spec| parse_trigger_spec(spec).ok());
 
         match &row.song_id {
             None => {

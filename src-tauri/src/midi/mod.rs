@@ -15,5 +15,6 @@ pub use parser::{
     MidiEvent, format_cc_name, format_live_monitor_event, format_note_name, parse_midi_message,
 };
 pub use runtime::{
-    BindingSpecRow, MidiIngestResult, MidiRuntime, MidiStatusSnapshot, resolve_binding_specs,
+    BindingSpecRow, InvalidTriggerSpec, MidiIngestResult, MidiRuntime, MidiStatusSnapshot,
+    parse_trigger_spec, resolve_binding_specs,
 };

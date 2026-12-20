@@ -1,6 +1,6 @@
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Checkpoint, Song, Track } from './lib/api';
+import type { Checkpoint, MidiBindingRecord, Song, Track } from './lib/api';
 import { THEME_STORAGE_KEY } from './lib/theme';
 import * as waveformMath from './lib/waveform-math';
 
@@ -37,6 +37,7 @@ const apiMocks = vi.hoisted(
       deleteGlobalMidiBinding: vi.fn(),
       upsertSongMidiOverride: vi.fn(),
       resetSongMidiOverride: vi.fn(),
+      upsertGlobalMidiBinding: vi.fn(),
     }) satisfies Partial<
       Record<keyof typeof import('./lib/api'), ReturnType<typeof vi.fn>>
     >,
@@ -76,10 +77,19 @@ vi.mock('./lib/api', async () => {
     deleteGlobalMidiBinding: apiMocks.deleteGlobalMidiBinding,
     upsertSongMidiOverride: apiMocks.upsertSongMidiOverride,
     resetSongMidiOverride: apiMocks.resetSongMidiOverride,
+    upsertGlobalMidiBinding: apiMocks.upsertGlobalMidiBinding,
   };
 });
 
 import App from './App.svelte';
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
 
 function makeSong(id: string, title: string, activeTrackId: string): Song {
   return {
@@ -199,6 +209,18 @@ describe('App studio shell behavior', () => {
       }),
     );
     apiMocks.resetSongMidiOverride.mockResolvedValue(undefined);
+    apiMocks.upsertGlobalMidiBinding.mockImplementation(
+      async (
+        action: import('./lib/api').PracticeAction,
+        triggerSpec: string,
+      ) => ({
+        id: 'g-1',
+        song_id: null,
+        action,
+        trigger_spec: triggerSpec,
+        disabled: false,
+      }),
+    );
     apiMocks.unloadTrackAudio.mockImplementation(async () => {
       activeLoadedTrackId = null;
       activeIsPlaying = false;
@@ -278,6 +300,7 @@ describe('App studio shell behavior', () => {
       unmount(mounted);
       mounted = null;
     }
+    vi.useRealTimers();
     vi.clearAllMocks();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -1537,6 +1560,286 @@ describe('App studio shell behavior', () => {
     await vi.waitFor(() => {
       expect(apiMocks.listMidiBindings).toHaveBeenCalledWith('s2');
       expect(apiMocks.syncMidiBindings).toHaveBeenCalledWith('s2');
+    });
+  });
+
+  describe('live MIDI learn capture', () => {
+    let emitMidiInput: (payload: import('./lib/api').MidiIngestResult) => void;
+
+    function emit(event: import('./lib/api').MidiEvent) {
+      emitMidiInput({ event, monitor_entry: null, triggered_actions: [] });
+    }
+
+    async function mountWithSong(withSecondSong = false) {
+      const song = makeSong('s1', 'Alicia', 't1');
+      const t1 = makeTrack('t1', 's1', 'Original Master');
+      apiMocks.listSongs.mockResolvedValue(
+        withSecondSong ? [song, makeSong('s2', 'Clair de Lune', 't2')] : [song],
+      );
+      apiMocks.listTracks.mockImplementation(async (songId: string) =>
+        songId === 's1' ? [t1] : [makeTrack('t2', 's2', 'Studio')],
+      );
+      apiMocks.listenMidiInput.mockImplementation(
+        async (
+          handler: (payload: import('./lib/api').MidiIngestResult) => void,
+        ) => {
+          emitMidiInput = handler;
+          return () => {};
+        },
+      );
+      mounted = mount(App, { target });
+      await vi.waitFor(() => {
+        expect(apiMocks.listMidiBindings).toHaveBeenCalledWith('s1');
+      });
+    }
+
+    async function openMapMode() {
+      target.querySelector<HTMLButtonElement>('#midi-toggle-btn')?.click();
+      flushSync();
+      await vi.waitFor(() => {
+        expect(
+          target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+        ).not.toBeNull();
+      });
+    }
+
+    async function armAction(label: string) {
+      await vi.waitFor(() => {
+        expect(
+          target.querySelector(`button[aria-label="Bind ${label}"]`),
+        ).not.toBeNull();
+      });
+      target
+        .querySelector<HTMLButtonElement>(`button[aria-label="Bind ${label}"]`)
+        ?.click();
+      flushSync();
+      await vi.waitFor(() => {
+        expect(
+          target.querySelector('.midi-map-banner-copy')?.textContent?.trim(),
+        ).toBe('Press a MIDI key, chord, or pedal to bind.');
+      });
+    }
+
+    it('when a key is pressed while an action is armed in MIDI Map Mode, requests saving the captured note binding', async () => {
+      await mountWithSong();
+      await openMapMode();
+      await armAction('Play / Pause');
+
+      emit({ NoteOn: { channel: 0, note: 60, velocity: 90 } });
+
+      await vi.waitFor(() => {
+        expect(apiMocks.upsertGlobalMidiBinding).toHaveBeenCalledWith(
+          'PlayPause',
+          '{"Note":60}',
+        );
+      });
+    });
+
+    it('when saving a captured trigger fails, shows the error and saves on the next capture after re-arming', async () => {
+      await mountWithSong();
+      apiMocks.upsertGlobalMidiBinding
+        .mockRejectedValueOnce({ code: 'db', message: 'write failed' })
+        .mockImplementation(
+          async (
+            action: import('./lib/api').PracticeAction,
+            triggerSpec: string,
+          ) => ({
+            id: 'g-1',
+            song_id: null,
+            action,
+            trigger_spec: triggerSpec,
+            disabled: false,
+          }),
+        );
+      await openMapMode();
+      await armAction('Next checkpoint');
+
+      emit({ ControlChange: { channel: 0, controller: 64, value: 127 } });
+      await vi.waitFor(() => {
+        expect(target.querySelector('.error-strip')?.textContent).toContain(
+          'write failed',
+        );
+      });
+      expect(apiMocks.upsertGlobalMidiBinding).toHaveBeenCalledTimes(1);
+
+      await armAction('Next checkpoint');
+      emit({ ControlChange: { channel: 0, controller: 64, value: 0 } });
+      emit({ ControlChange: { channel: 0, controller: 64, value: 127 } });
+
+      await vi.waitFor(() => {
+        expect(apiMocks.upsertGlobalMidiBinding).toHaveBeenCalledTimes(2);
+      });
+      expect(apiMocks.upsertGlobalMidiBinding).toHaveBeenLastCalledWith(
+        'NextCheckpoint',
+        '{"ControlChange":{"controller":64,"threshold":64}}',
+      );
+      await vi.waitFor(() => {
+        expect(target.querySelector('.error-strip')).toBeNull();
+      });
+    });
+
+    it('when MIDI Map Mode is inactive or no action is armed, playing keys and pedals saves nothing', async () => {
+      vi.useFakeTimers();
+      await mountWithSong();
+
+      emit({ NoteOn: { channel: 0, note: 60, velocity: 90 } });
+      emit({ ControlChange: { channel: 0, controller: 64, value: 127 } });
+      await vi.advanceTimersByTimeAsync(200);
+      expect(apiMocks.upsertGlobalMidiBinding).not.toHaveBeenCalled();
+
+      await openMapMode();
+      emit({ NoteOn: { channel: 0, note: 62, velocity: 90 } });
+      emit({ ControlChange: { channel: 0, controller: 64, value: 0 } });
+      await vi.advanceTimersByTimeAsync(200);
+      expect(apiMocks.upsertGlobalMidiBinding).not.toHaveBeenCalled();
+
+      await armAction('Play / Pause');
+      emit({ ControlChange: { channel: 0, controller: 64, value: 127 } });
+      await vi.waitFor(() => {
+        expect(apiMocks.upsertGlobalMidiBinding).toHaveBeenCalledWith(
+          'PlayPause',
+          '{"ControlChange":{"controller":64,"threshold":64}}',
+        );
+      });
+    });
+
+    it('when MIDI Map Mode is exited with a capture pending, the expired window saves nothing', async () => {
+      vi.useFakeTimers();
+      await mountWithSong();
+      await openMapMode();
+      await armAction('Play / Pause');
+
+      emit({ NoteOn: { channel: 0, note: 60, velocity: 90 } });
+      target.querySelector<HTMLButtonElement>('.midi-map-done-btn')?.click();
+      flushSync();
+
+      await vi.advanceTimersByTimeAsync(200);
+      expect(apiMocks.upsertGlobalMidiBinding).not.toHaveBeenCalled();
+
+      await openMapMode();
+      await armAction('Play / Pause');
+      emit({ NoteOn: { channel: 0, note: 61, velocity: 90 } });
+      await vi.waitFor(() => {
+        expect(apiMocks.upsertGlobalMidiBinding).toHaveBeenCalledWith(
+          'PlayPause',
+          '{"Note":61}',
+        );
+      });
+    });
+
+    function holdSong2BindingsLoad() {
+      const gate = deferred<readonly MidiBindingRecord[]>();
+      apiMocks.listMidiBindings.mockImplementation((songId) =>
+        songId === 's2' ? gate.promise : Promise.resolve([]),
+      );
+      return gate;
+    }
+
+    function clickSong2Toggle() {
+      target
+        .querySelector<HTMLButtonElement>('[data-song-toggle-id="s2"]')
+        ?.click();
+      flushSync();
+    }
+
+    function bannerCopy() {
+      return target.querySelector('.midi-map-banner-copy')?.textContent?.trim();
+    }
+
+    it('when a different song is selected while an action is armed, the arm is cancelled before the new song’s bindings finish loading', async () => {
+      await mountWithSong(true);
+      await openMapMode();
+      await armAction('Play / Pause');
+      const song2Load = holdSong2BindingsLoad();
+
+      clickSong2Toggle();
+
+      // Cancelled synchronously at selection-change time…
+      expect(bannerCopy()).toBe(
+        'Select an action in the drawer to bind a MIDI key, chord, or pedal.',
+      );
+
+      // …while the new song’s bindings are still loading.
+      await vi.waitFor(() => {
+        expect(apiMocks.listMidiBindings).toHaveBeenCalledWith('s2');
+      });
+      expect(apiMocks.syncMidiBindings).not.toHaveBeenCalledWith('s2');
+      expect(bannerCopy()).toBe(
+        'Select an action in the drawer to bind a MIDI key, chord, or pedal.',
+      );
+
+      // Positive control: once loading finishes, a fresh arm sticks.
+      song2Load.resolve([]);
+      await vi.waitFor(() => {
+        expect(apiMocks.syncMidiBindings).toHaveBeenCalledWith('s2');
+      });
+      await armAction('Play / Pause');
+    });
+
+    it('when a different song is selected with a keypress still pending, the pending keypress saves nothing even while the new song’s bindings are loading', async () => {
+      vi.useFakeTimers();
+      await mountWithSong(true);
+      await openMapMode();
+      await armAction('Play / Pause');
+      const song2Load = holdSong2BindingsLoad();
+
+      emit({ NoteOn: { channel: 0, note: 60, velocity: 90 } });
+      clickSong2Toggle();
+
+      await vi.waitFor(() => {
+        expect(apiMocks.listMidiBindings).toHaveBeenCalledWith('s2');
+      });
+      await vi.advanceTimersByTimeAsync(200);
+      expect(apiMocks.upsertGlobalMidiBinding).not.toHaveBeenCalled();
+      expect(apiMocks.upsertSongMidiOverride).not.toHaveBeenCalled();
+
+      // Positive control: after loading finishes and a fresh arm, a keypress saves.
+      song2Load.resolve([]);
+      await vi.waitFor(() => {
+        expect(apiMocks.syncMidiBindings).toHaveBeenCalledWith('s2');
+      });
+      await armAction('Play / Pause');
+      emit({ NoteOn: { channel: 0, note: 61, velocity: 90 } });
+      await vi.waitFor(() => {
+        expect(apiMocks.upsertGlobalMidiBinding).toHaveBeenCalledWith(
+          'PlayPause',
+          '{"Note":61}',
+        );
+      });
+    });
+
+    it('when a key is pressed while a newly selected song’s bindings are still loading, the keypress saves nothing', async () => {
+      vi.useFakeTimers();
+      await mountWithSong(true);
+      await openMapMode();
+      await armAction('Play / Pause');
+      const song2Load = holdSong2BindingsLoad();
+
+      clickSong2Toggle();
+
+      await vi.waitFor(() => {
+        expect(apiMocks.listMidiBindings).toHaveBeenCalledWith('s2');
+      });
+      expect(apiMocks.syncMidiBindings).not.toHaveBeenCalledWith('s2');
+
+      emit({ NoteOn: { channel: 0, note: 64, velocity: 90 } });
+      await vi.advanceTimersByTimeAsync(200);
+      expect(apiMocks.upsertGlobalMidiBinding).not.toHaveBeenCalled();
+      expect(apiMocks.upsertSongMidiOverride).not.toHaveBeenCalled();
+
+      // Positive control: after loading finishes and a fresh arm, a keypress saves.
+      song2Load.resolve([]);
+      await vi.waitFor(() => {
+        expect(apiMocks.syncMidiBindings).toHaveBeenCalledWith('s2');
+      });
+      await armAction('Play / Pause');
+      emit({ NoteOn: { channel: 0, note: 65, velocity: 90 } });
+      await vi.waitFor(() => {
+        expect(apiMocks.upsertGlobalMidiBinding).toHaveBeenCalledWith(
+          'PlayPause',
+          '{"Note":65}',
+        );
+      });
     });
   });
 });
