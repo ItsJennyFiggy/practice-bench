@@ -2407,6 +2407,35 @@ describe('App studio shell behavior', () => {
       });
     });
 
+    it('when saved default volumes exist, applies them to the mixer at startup', async () => {
+      apiMocks.listSettings.mockResolvedValue({
+        'practice.defaultTrackVolume': '0.4',
+        'practice.defaultCueVolume': '0.25',
+      });
+      mounted = mount(App, { target });
+      flushSync();
+
+      await vi.waitFor(() => {
+        expect(apiMocks.setMixer).toHaveBeenCalledWith(
+          expect.objectContaining({ track_volume: 0.4, cue_volume: 0.25 }),
+        );
+      });
+    });
+
+    it('when a saved default volume is corrupt, applies the factory default to the mixer at startup', async () => {
+      apiMocks.listSettings.mockResolvedValue({
+        'practice.defaultTrackVolume': 'not-a-number',
+      });
+      mounted = mount(App, { target });
+      flushSync();
+
+      await vi.waitFor(() => {
+        expect(apiMocks.setMixer).toHaveBeenCalledWith(
+          expect.objectContaining({ track_volume: 1, cue_volume: 0.8 }),
+        );
+      });
+    });
+
     it('when loading the saved settings hangs past the startup wait, still starts listening on the default window', async () => {
       vi.useFakeTimers();
       const settingsRead = deferred<Record<string, string>>();
@@ -2949,10 +2978,18 @@ describe('App studio shell behavior', () => {
       });
     });
 
-    it('when the track volume slider moves in the settings modal, requests the mixer update', async () => {
+    it('when the default track volume slider moves in the settings modal, persists the default before applying it to the mixer', async () => {
       mounted = mount(App, { target });
       flushSync();
       openSettingsModal();
+
+      // Let the startup hydration apply land, then ignore it: only the
+      // interactive write's ordering is under test.
+      await vi.waitFor(() => {
+        expect(apiMocks.setMixer).toHaveBeenCalled();
+      });
+      apiMocks.setMixer.mockClear();
+      apiMocks.setSetting.mockClear();
 
       const slider = settingsDialog().querySelector<HTMLInputElement>(
         '#settings-track-volume',
@@ -2961,10 +2998,17 @@ describe('App studio shell behavior', () => {
       slider.dispatchEvent(new Event('input', { bubbles: true }));
 
       await vi.waitFor(() => {
+        expect(apiMocks.setSetting).toHaveBeenCalledWith(
+          'practice.defaultTrackVolume',
+          '0.5',
+        );
         expect(apiMocks.setMixer).toHaveBeenCalledWith(
           expect.objectContaining({ track_volume: 0.5 }),
         );
       });
+      const persistOrder = apiMocks.setSetting.mock.invocationCallOrder[0];
+      const applyOrder = apiMocks.setMixer.mock.invocationCallOrder[0];
+      expect(persistOrder).toBeLessThan(applyOrder);
     });
 
     it('when the track mute control is clicked in the settings modal, requests the muted mixer update', async () => {
@@ -3239,7 +3283,7 @@ describe('App studio shell behavior', () => {
       expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
     });
 
-    it('when the settings preview is requested, renders the MIDI controller and appearance sections from the fixture without backend calls', async () => {
+    it('when the settings preview is requested, renders the MIDI controller, practice defaults, and appearance sections from the fixture without backend calls', async () => {
       window.history.replaceState({}, '', '/?preview=settings');
       try {
         mounted = mount(App, { target });
@@ -3262,19 +3306,63 @@ describe('App studio shell behavior', () => {
         )!;
         expect(scrubber.textContent?.trim()).toBe('80 ms');
 
+        const practiceSection = dialog.querySelector<HTMLElement>(
+          '[data-section="practice"]',
+        )!;
+        expect(practiceSection.textContent).toContain('Default track volume');
+        const pcts = [
+          ...practiceSection.querySelectorAll<HTMLElement>('.pct'),
+        ].map((pct) => pct.textContent?.trim());
+        expect(pcts).toEqual(['82%', '65%']);
+
         const segmentLabels = [
           ...dialog.querySelectorAll<HTMLButtonElement>('.segment-btn'),
         ].map((button) => button.textContent?.trim());
         expect(segmentLabels).toContain('Dark Studio');
         expect(segmentLabels).toContain('Warm Paper Light');
 
-        // Preview mode never touches the backend, including the new MIDI
-        // and chord-window IPCs.
+        // Preview mode never touches the backend, including the new MIDI,
+        // chord-window, and default-volume IPCs.
         expect(apiMocks.listMidiPorts).not.toHaveBeenCalled();
         expect(apiMocks.selectMidiPort).not.toHaveBeenCalled();
         expect(apiMocks.disconnectMidiPort).not.toHaveBeenCalled();
         expect(apiMocks.setMidiChordWindow).not.toHaveBeenCalled();
         expect(apiMocks.setSetting).not.toHaveBeenCalled();
+        expect(apiMocks.setMixer).not.toHaveBeenCalled();
+      } finally {
+        window.history.replaceState({}, '', '/');
+      }
+    });
+
+    it('when a default volume slider moves in the settings preview, updates the fixture without backend calls', async () => {
+      window.history.replaceState({}, '', '/?preview=settings');
+      try {
+        mounted = mount(App, { target });
+        flushSync();
+
+        const dialog = settingsDialog();
+        await vi.waitFor(() => {
+          expect(dialog.hasAttribute('open')).toBe(true);
+        });
+
+        const slider = dialog.querySelector<HTMLInputElement>(
+          '#settings-track-volume',
+        )!;
+        slider.value = '0.5';
+        slider.dispatchEvent(new Event('input', { bubbles: true }));
+
+        const practiceSection = dialog.querySelector<HTMLElement>(
+          '[data-section="practice"]',
+        )!;
+        // The absence assertions ride inside the same waitFor so they are
+        // only evaluated once the fixture update has landed.
+        await vi.waitFor(() => {
+          expect(
+            practiceSection.querySelector('.pct')?.textContent?.trim(),
+          ).toBe('50%');
+          expect(apiMocks.setSetting).not.toHaveBeenCalled();
+          expect(apiMocks.setMixer).not.toHaveBeenCalled();
+        });
       } finally {
         window.history.replaceState({}, '', '/');
       }

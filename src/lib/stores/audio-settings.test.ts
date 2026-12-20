@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AudioOutputDeviceInfo, MixerSettings } from '../api';
 import {
+  DEFAULT_MIXER_SETTINGS,
   createAudioSettingsStore,
   type AudioSettingsApi,
 } from './audio-settings.svelte';
@@ -433,5 +434,52 @@ describe('AudioSettingsStore', () => {
 
     store.clearError();
     expect(store.error).toBeNull();
+  });
+
+  it('applies hydrated default volumes over the current mixer without touching mutes', async () => {
+    const payloads: MixerSettings[] = [];
+    const store = createAudioSettingsStore(
+      createFakeApi({
+        setMixer: async (mixer) => {
+          payloads.push(mixer);
+        },
+      }),
+    );
+    await store.updateMixer({ track_muted: true });
+
+    const applied = await store.applyHydratedDefaultVolumes(0.4, 0.25);
+
+    expect(applied).toBe(true);
+    expect(payloads[1]).toEqual<MixerSettings>({
+      track_volume: 0.4,
+      cue_volume: 0.25,
+      track_muted: true,
+      cue_muted: false,
+    });
+    expect(store.mixer).toEqual(payloads[1]);
+    expect(store.error).toBeNull();
+  });
+
+  it('keeps the current mixer and stays quiet when the hydrated default volume apply fails', async () => {
+    const store = createAudioSettingsStore(
+      createFakeApi({
+        setMixer: async () => {
+          throw { code: 'audio_output', message: 'stream busy' };
+        },
+      }),
+    );
+
+    const applied = await store.applyHydratedDefaultVolumes(0.4, 0.25);
+
+    expect(applied).toBe(false);
+    expect(store.mixer).toEqual(DEFAULT_MIXER_SETTINGS);
+    expect(store.error).toBeNull();
+
+    // Positive control: the same store surfaces interactive write failures,
+    // so the quiet apply above is not vacuous silence.
+    await expect(store.updateMixer({ cue_volume: 0.5 })).rejects.toMatchObject({
+      code: 'audio_output',
+    });
+    expect(store.error?.code).toBe('audio_output');
   });
 });

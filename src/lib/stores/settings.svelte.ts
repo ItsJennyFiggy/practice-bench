@@ -2,11 +2,14 @@ import * as api from '../api';
 import type { AppError } from '../api';
 import {
   DEFAULT_CHORD_WINDOW_MS,
+  DEFAULT_CUE_VOLUME,
+  DEFAULT_TRACK_VOLUME,
   MAX_CHORD_WINDOW_MS,
   MIN_CHORD_WINDOW_MS,
   SETTINGS_KEYS,
   parseChordWindowMs,
   parsePreferredPort,
+  parseVolume01,
 } from '../settings-contract';
 
 export type SettingsStoreApi = Pick<
@@ -36,10 +39,11 @@ interface RunOptions {
  *   back to defaults without throwing and without setting `error`.
  * - Write-sequence invariant: ANY write method that mutates in-memory state
  *   MUST increment #appliedWriteSeq once its persistence IPC succeeds (see
- *   the field below). Today `setPreferredPort` and `setChordWindowMs` are the
- *   write paths, so the invariant is complete — but a future write method
- *   that forgets the increment silently re-opens the stale-clobber hazard
- *   `hydrate()` guards against.
+ *   the field below). Today `setPreferredPort`, `setChordWindowMs`,
+ *   `setDefaultTrackVolume`, and `setDefaultCueVolume` are the write paths,
+ *   so the invariant is complete — but a future write method that forgets
+ *   the increment silently re-opens the stale-clobber hazard `hydrate()`
+ *   guards against.
  */
 export class SettingsStore {
   #api: SettingsStoreApi;
@@ -54,6 +58,8 @@ export class SettingsStore {
 
   chordWindowMs = $state(DEFAULT_CHORD_WINDOW_MS);
   preferredPort = $state<string | null>(null);
+  defaultTrackVolume = $state(DEFAULT_TRACK_VOLUME);
+  defaultCueVolume = $state(DEFAULT_CUE_VOLUME);
   error = $state<AppError | null>(null);
 
   constructor(client: SettingsStoreApi = api) {
@@ -133,6 +139,12 @@ export class SettingsStore {
     this.preferredPort = parsePreferredPort(
       saved[SETTINGS_KEYS.midiPreferredPort],
     );
+    this.defaultTrackVolume =
+      parseVolume01(saved[SETTINGS_KEYS.practiceDefaultTrackVolume]) ??
+      DEFAULT_TRACK_VOLUME;
+    this.defaultCueVolume =
+      parseVolume01(saved[SETTINGS_KEYS.practiceDefaultCueVolume]) ??
+      DEFAULT_CUE_VOLUME;
   }
 
   /**
@@ -185,6 +197,61 @@ export class SettingsStore {
           String(parsed),
         );
         this.chordWindowMs = parsed;
+        this.#appliedWriteSeq += 1;
+      }),
+    );
+  }
+
+  /**
+   * Persists the default track volume (`practice.defaultTrackVolume`).
+   * Serialized per key and last-known-good, per the store write policy above;
+   * the value is validated against the 0–1 gain contract before anything is
+   * written. Dual-write policy mirrors `setChordWindowMs`: this method only
+   * persists — applying the volume to the live mixer is the caller's job and
+   * must happen AFTER this write succeeds.
+   */
+  setDefaultTrackVolume(volume: number): Promise<void> {
+    const target = volume;
+    return this.#enqueueWrite(SETTINGS_KEYS.practiceDefaultTrackVolume, () =>
+      this.#run(async () => {
+        const parsed = parseVolume01(String(target));
+        if (parsed === null) {
+          throw {
+            code: 'invalid_input',
+            message: `Default track volume ${target} is outside the 0–1 gain contract`,
+          };
+        }
+        await this.#api.setSetting(
+          SETTINGS_KEYS.practiceDefaultTrackVolume,
+          String(parsed),
+        );
+        this.defaultTrackVolume = parsed;
+        this.#appliedWriteSeq += 1;
+      }),
+    );
+  }
+
+  /**
+   * Persists the default cue volume (`practice.defaultCueVolume`). Same
+   * serialization, validation, and dual-write policy as
+   * `setDefaultTrackVolume`.
+   */
+  setDefaultCueVolume(volume: number): Promise<void> {
+    const target = volume;
+    return this.#enqueueWrite(SETTINGS_KEYS.practiceDefaultCueVolume, () =>
+      this.#run(async () => {
+        const parsed = parseVolume01(String(target));
+        if (parsed === null) {
+          throw {
+            code: 'invalid_input',
+            message: `Default cue volume ${target} is outside the 0–1 gain contract`,
+          };
+        }
+        await this.#api.setSetting(
+          SETTINGS_KEYS.practiceDefaultCueVolume,
+          String(parsed),
+        );
+        this.defaultCueVolume = parsed;
         this.#appliedWriteSeq += 1;
       }),
     );

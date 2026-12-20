@@ -42,6 +42,12 @@ describe('SettingsStore', () => {
     port: string | null;
   }
 
+  interface SavedVolumeRow {
+    saved: Record<string, string>;
+    track: number;
+    cue: number;
+  }
+
   it.each<SavedRow>([
     { saved: {}, chord: 80, port: null },
     { saved: { 'midi.chordWindowMs': 'abc' }, chord: 80, port: null },
@@ -331,5 +337,165 @@ describe('SettingsStore', () => {
     await hydration;
 
     expect(store.chordWindowMs).toBe(200);
+  });
+
+  it.each<SavedVolumeRow>([
+    { saved: {}, track: 1, cue: 0.8 },
+    { saved: { 'practice.defaultTrackVolume': 'abc' }, track: 1, cue: 0.8 },
+    { saved: { 'practice.defaultTrackVolume': '1.5' }, track: 1, cue: 0.8 },
+    { saved: { 'practice.defaultTrackVolume': '-0.2' }, track: 1, cue: 0.8 },
+    { saved: { 'practice.defaultCueVolume': '' }, track: 1, cue: 0.8 },
+    { saved: { 'practice.defaultCueVolume': '2' }, track: 1, cue: 0.8 },
+  ])(
+    'falls back to the factory default volumes on startup when a saved volume is missing, corrupt, or out of range (%#)',
+    async ({ saved, track, cue }) => {
+      const store = createSettingsStore(
+        createFakeApi({ listSettings: async () => saved }),
+      );
+
+      await store.hydrate();
+
+      expect(store.defaultTrackVolume).toBe(track);
+      expect(store.defaultCueVolume).toBe(cue);
+      expect(store.error).toBeNull();
+    },
+  );
+
+  it.each<SavedVolumeRow>([
+    {
+      saved: {
+        'practice.defaultTrackVolume': '0.42',
+        'practice.defaultCueVolume': '0',
+      },
+      track: 0.42,
+      cue: 0,
+    },
+    {
+      saved: {
+        'practice.defaultTrackVolume': '1',
+        'practice.defaultCueVolume': '1',
+      },
+      track: 1,
+      cue: 1,
+    },
+  ])(
+    'uses saved default volumes on startup when they are valid (%#)',
+    async ({ saved, track, cue }) => {
+      const store = createSettingsStore(
+        createFakeApi({ listSettings: async () => saved }),
+      );
+
+      await store.hydrate();
+
+      expect(store.defaultTrackVolume).toBe(track);
+      expect(store.defaultCueVolume).toBe(cue);
+    },
+  );
+
+  it.each([0, 0.42, 1])(
+    'when the default track volume save is in range, persists it and updates the current default (%#)',
+    async (input) => {
+      const setSetting = vi
+        .fn<SettingsStoreApi['setSetting']>()
+        .mockResolvedValue(undefined);
+      const store = createSettingsStore(createFakeApi({ setSetting }));
+
+      await store.setDefaultTrackVolume(input);
+
+      expect(setSetting).toHaveBeenCalledWith(
+        'practice.defaultTrackVolume',
+        String(input),
+      );
+      expect(store.defaultTrackVolume).toBe(input);
+      expect(store.error).toBeNull();
+    },
+  );
+
+  it.each([-0.1, 1.5, Number.NaN])(
+    'when the default track volume save is out of range or not a number, rejects it without persisting (%#)',
+    async (input) => {
+      const setSetting = vi
+        .fn<SettingsStoreApi['setSetting']>()
+        .mockResolvedValue(undefined);
+      const store = createSettingsStore(createFakeApi({ setSetting }));
+
+      await expect(store.setDefaultTrackVolume(input)).rejects.toMatchObject({
+        code: 'invalid_input',
+      });
+
+      expect(setSetting).not.toHaveBeenCalled();
+      expect(store.defaultTrackVolume).toBe(1);
+      expect(store.error?.code).toBe('invalid_input');
+    },
+  );
+
+  it('when the default cue volume save is in range, persists it and updates the current default', async () => {
+    const setSetting = vi
+      .fn<SettingsStoreApi['setSetting']>()
+      .mockResolvedValue(undefined);
+    const store = createSettingsStore(createFakeApi({ setSetting }));
+
+    await store.setDefaultCueVolume(0.35);
+
+    expect(setSetting).toHaveBeenCalledWith(
+      'practice.defaultCueVolume',
+      '0.35',
+    );
+    expect(store.defaultCueVolume).toBe(0.35);
+  });
+
+  it('when the default cue volume save is out of range, rejects it without persisting', async () => {
+    const setSetting = vi
+      .fn<SettingsStoreApi['setSetting']>()
+      .mockResolvedValue(undefined);
+    const store = createSettingsStore(createFakeApi({ setSetting }));
+
+    await expect(store.setDefaultCueVolume(1.5)).rejects.toMatchObject({
+      code: 'invalid_input',
+    });
+
+    expect(setSetting).not.toHaveBeenCalled();
+    expect(store.defaultCueVolume).toBe(0.8);
+  });
+
+  it('when saving a default volume fails, shows the error and keeps the last saved value', async () => {
+    const setSetting = vi
+      .fn<SettingsStoreApi['setSetting']>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce({ code: 'db', message: 'write failed' });
+    const store = createSettingsStore(createFakeApi({ setSetting }));
+    await store.setDefaultTrackVolume(0.5);
+    expect(store.defaultTrackVolume).toBe(0.5);
+
+    await expect(store.setDefaultTrackVolume(0.7)).rejects.toMatchObject({
+      code: 'db',
+    });
+
+    expect(store.error?.code).toBe('db');
+    expect(store.error?.message).toBe('write failed');
+    expect(store.defaultTrackVolume).toBe(0.5);
+  });
+
+  it('keeps an interactive default volume change that lands while the startup read is still pending', async () => {
+    const read = deferred<Record<string, string>>();
+    const setSetting = vi
+      .fn<SettingsStoreApi['setSetting']>()
+      .mockResolvedValue(undefined);
+    const store = createSettingsStore(
+      createFakeApi({ listSettings: () => read.promise, setSetting }),
+    );
+
+    // The startup read hangs past the caller's bound; the session proceeds
+    // and the user changes the default volume before the read ever resolves.
+    const hydration = store.hydrate();
+    await store.setDefaultTrackVolume(0.3);
+    expect(store.defaultTrackVolume).toBe(0.3);
+
+    // The hung read finally resolves with the pre-write persisted value; the
+    // late overwrite must not clobber the interactive choice.
+    read.resolve({ 'practice.defaultTrackVolume': '0.9' });
+    await hydration;
+
+    expect(store.defaultTrackVolume).toBe(0.3);
   });
 });

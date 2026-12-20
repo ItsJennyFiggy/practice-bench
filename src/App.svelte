@@ -271,6 +271,16 @@
   let settingsChordWindowMs = $derived(
     previewState ? previewState.chordWindowMs : midi.chordWindowMs,
   );
+  // Settings-modal practice defaults: preview fixtures carry their own
+  // persisted-default fixture, production reads the settings store.
+  let settingsDefaultTrackVolume = $derived(
+    previewState
+      ? previewState.defaultTrackVolume
+      : settings.defaultTrackVolume,
+  );
+  let settingsDefaultCueVolume = $derived(
+    previewState ? previewState.defaultCueVolume : settings.defaultCueVolume,
+  );
   let midiBoundActions = $derived(
     midiEffectiveBindings
       .filter((binding) => binding.trigger !== null)
@@ -331,9 +341,11 @@
     settingsModalEl?.open();
   }
 
-  // Audio settings handlers shared by the transport dock popover and the
-  // settings modal: preview fixtures mutate fixture state, production goes
-  // through the audio-settings store.
+  // Live-session mixer handler: used by the transport dock popover sliders
+  // and by the settings modal's mute toggles. The modal's default-volume
+  // sliders do NOT come through here — they use handleDefaultVolumeChange
+  // below (persisted defaults), so the dock stays session-only and the modal
+  // sliders never silently act as a live-mixer control.
   async function handleUpdateMixer(
     patch: Partial<MixerSettings>,
   ): Promise<void> {
@@ -343,6 +355,35 @@
         mixer: { ...previewState.mixer, ...patch },
       };
       return;
+    }
+    await audioSettings.updateMixer(patch);
+  }
+
+  /**
+   * Practice-defaults dual-write: persist first via the settings store, then
+   * live-apply to the session mixer (mirroring the chord-window ordering and
+   * the startup apply). A failed persist leaves the mixer untouched; a mixer
+   * failure after a successful persist leaves the saved value in place to
+   * apply on the next launch and surfaces via the audio-settings error state.
+   */
+  async function handleDefaultVolumeChange(
+    patch: Partial<Pick<MixerSettings, 'track_volume' | 'cue_volume'>>,
+  ): Promise<void> {
+    if (previewState) {
+      previewState = {
+        ...previewState,
+        defaultTrackVolume:
+          patch.track_volume ?? previewState.defaultTrackVolume,
+        defaultCueVolume: patch.cue_volume ?? previewState.defaultCueVolume,
+        mixer: { ...previewState.mixer, ...patch },
+      };
+      return;
+    }
+    if (patch.track_volume !== undefined) {
+      await settings.setDefaultTrackVolume(patch.track_volume);
+    }
+    if (patch.cue_volume !== undefined) {
+      await settings.setDefaultCueVolume(patch.cue_volume);
     }
     await audioSettings.updateMixer(patch);
   }
@@ -941,14 +982,15 @@
     // Startup ordering: persisted settings hydrate before the MIDI listener
     // starts, so the capture and dispatch paths never run on defaults when a
     // saved value exists and the read completes within the startup bound
-    // (SETTINGS_HYDRATION_STARTUP_TIMEOUT_MS). Hydration is best-effort —
-    // missing or corrupt values fall back to defaults silently, and a rejected
-    // runtime update leaves the default window in place without surfacing an
-    // error. The wait is bounded so a hung settings read cannot keep the
-    // listener from starting: when the bound elapses first, the listener
-    // starts on defaults and the persisted values apply on the next launch —
-    // applying them late could override an interactive choice made while the
-    // read was hung.
+    // (SETTINGS_HYDRATION_STARTUP_TIMEOUT_MS). The hydrated chord window
+    // applies to the runtime and the hydrated default volumes apply over the
+    // factory mixer. Hydration is best-effort — missing or corrupt values
+    // fall back to defaults silently, and a rejected runtime update leaves
+    // the default in place without surfacing an error. The wait is bounded so
+    // a hung settings read cannot keep the listener from starting: when the
+    // bound elapses first, the listener starts on defaults and the persisted
+    // values apply on the next launch — applying them late could override an
+    // interactive choice made while the read was hung.
     void (async () => {
       const hydration = settings.hydrate();
       const hydrationTimedOut = await Promise.race([
@@ -969,6 +1011,15 @@
       }
       if (!hydrationTimedOut) {
         await midi.applyHydratedChordWindow(settings.chordWindowMs);
+        if (disposed) {
+          return;
+        }
+        // Persisted practice defaults apply over the factory mixer at
+        // startup, best-effort like the chord window above.
+        await audioSettings.applyHydratedDefaultVolumes(
+          settings.defaultTrackVolume,
+          settings.defaultCueVolume,
+        );
         if (disposed) {
           return;
         }
@@ -2181,8 +2232,11 @@
     midiPreferredPort={settingsMidiPreferredPort}
     chordWindowMs={settingsChordWindowMs}
     loadingMidiPorts={previewState === null && midi.loadingPorts}
+    defaultTrackVolume={settingsDefaultTrackVolume}
+    defaultCueVolume={settingsDefaultCueVolume}
     {theme}
     onUpdateMixer={handleUpdateMixer}
+    onDefaultVolumeChange={handleDefaultVolumeChange}
     onSelectClickSound={handleSelectClickSound}
     onSelectOutputDevice={handleSelectOutputDevice}
     onRefreshOutputDevices={handleRefreshOutputDevices}

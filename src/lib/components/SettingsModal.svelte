@@ -9,6 +9,7 @@
   import AppearanceSection from './AppearanceSection.svelte';
   import AudioOutputSection from './AudioOutputSection.svelte';
   import MidiControllerSection from './MidiControllerSection.svelte';
+  import PracticeDefaultsSection from './PracticeDefaultsSection.svelte';
 
   // Rail categories follow the settings-v1 export; Tablet Companion is
   // omitted because no companion client exists. The stacked pane mounts a
@@ -36,8 +37,13 @@
     midiPreferredPort: string | null;
     chordWindowMs: number;
     loadingMidiPorts?: boolean;
+    defaultTrackVolume: number;
+    defaultCueVolume: number;
     theme: ThemeMode;
     onUpdateMixer: (patch: Partial<MixerSettings>) => Promise<void> | void;
+    onDefaultVolumeChange: (
+      patch: Partial<Pick<MixerSettings, 'track_volume' | 'cue_volume'>>,
+    ) => Promise<void> | void;
     onSelectClickSound: (sound: ClickSound) => Promise<void> | void;
     onSelectOutputDevice: (deviceName: string | null) => Promise<void> | void;
     onRefreshOutputDevices: () => Promise<void> | void;
@@ -61,8 +67,11 @@
     midiPreferredPort,
     chordWindowMs,
     loadingMidiPorts = false,
+    defaultTrackVolume,
+    defaultCueVolume,
     theme,
     onUpdateMixer,
+    onDefaultVolumeChange,
     onSelectClickSound,
     onSelectOutputDevice,
     onRefreshOutputDevices,
@@ -186,13 +195,11 @@
       {#each CATEGORIES as category (category.id)}
         {#if category.id === 'audio'}
           <AudioOutputSection
-            {mixer}
             {clickSound}
             {outputDevices}
             {preferredDevice}
             {activeOutput}
             {loadingDevices}
-            {onUpdateMixer}
             {onSelectClickSound}
             {onSelectOutputDevice}
             {onRefreshOutputDevices}
@@ -208,6 +215,15 @@
             onDisconnectPort={onDisconnectMidiPort}
             onRefreshPorts={onRefreshMidiPorts}
             {onChordWindowChange}
+          />
+        {:else if category.id === 'practice'}
+          <PracticeDefaultsSection
+            {defaultTrackVolume}
+            {defaultCueVolume}
+            trackMuted={mixer.track_muted}
+            cueMuted={mixer.cue_muted}
+            {onDefaultVolumeChange}
+            {onUpdateMixer}
           />
         {:else if category.id === 'appearance'}
           <AppearanceSection {theme} {onSelectTheme} />

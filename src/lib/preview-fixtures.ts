@@ -63,6 +63,9 @@ export interface PreviewFixture {
   midiConnectionState: MidiConnectionState;
   midiPreferredPort: string | null;
   chordWindowMs: number;
+  /** Persisted practice default volumes, rendered without a backend. */
+  defaultTrackVolume: number;
+  defaultCueVolume: number;
 }
 
 export function resolvePreviewMode(search: string): PreviewMode | null {
@@ -226,6 +229,8 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
       midiConnectionState: 'Disconnected',
       midiPreferredPort: null,
       chordWindowMs: DEFAULT_CHORD_WINDOW_MS,
+      defaultTrackVolume: 0.82,
+      defaultCueVolume: 0.65,
     };
   }
 
@@ -478,5 +483,7 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
     midiMap,
     ...settingsMidi,
     chordWindowMs: DEFAULT_CHORD_WINDOW_MS,
+    defaultTrackVolume: 0.82,
+    defaultCueVolume: 0.65,
   };
 }

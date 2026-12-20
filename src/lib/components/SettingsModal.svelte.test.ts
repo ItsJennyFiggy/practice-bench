@@ -30,6 +30,7 @@ describe('SettingsModal', () => {
   ) {
     const callbacks = {
       onUpdateMixer: vi.fn(),
+      onDefaultVolumeChange: vi.fn(),
       onSelectClickSound: vi.fn(),
       onSelectOutputDevice: vi.fn(),
       onRefreshOutputDevices: vi.fn(),
@@ -59,6 +60,8 @@ describe('SettingsModal', () => {
         midiConnectedPort: 'Roland FP-60X (USB)',
         midiPreferredPort: 'Roland FP-60X (USB)',
         chordWindowMs: 80,
+        defaultTrackVolume: 0.82,
+        defaultCueVolume: 0.65,
         theme: 'dark',
         ...callbacks,
         ...props,
@@ -239,7 +242,7 @@ describe('SettingsModal', () => {
     expect(pane.querySelector('#settings-output-select')).not.toBeNull();
   });
 
-  it('shows the current audio settings when the dialog is opened', () => {
+  it('shows the current audio settings and persisted default volumes when the dialog is opened', () => {
     const { instance } = mountModal({
       mixer: { ...baseMixer, cue_muted: true },
       clickSound: 'Soft',
@@ -259,11 +262,6 @@ describe('SettingsModal', () => {
     expect(pressed.length).toBe(1);
     expect(pressed[0].textContent?.trim()).toBe('Soft');
 
-    const pcts = [...target.querySelectorAll<HTMLElement>('.pct')].map((pct) =>
-      pct.textContent?.trim(),
-    );
-    expect(pcts).toEqual(['82%', '65%']);
-
     expect(target.querySelector('.row-value')?.textContent?.trim()).toBe(
       '48,000 Hz',
     );
@@ -281,26 +279,50 @@ describe('SettingsModal', () => {
       'MacBook Pro Speakers',
     ]);
 
-    const muteButtons = [
-      ...target.querySelectorAll<HTMLButtonElement>('.mute-btn'),
-    ];
-    expect(muteButtons[0].getAttribute('aria-pressed')).toBe('false');
-    expect(muteButtons[1].getAttribute('aria-pressed')).toBe('true');
     expect(
       target.querySelector('.status-dot')?.classList.contains('is-connected'),
     ).toBe(true);
+
+    // The default-volume sliders live in the Practice defaults section and
+    // render the persisted defaults, not the live mixer values.
+    const practiceSection = target.querySelector<HTMLElement>(
+      '[data-section="practice"]',
+    )!;
+    const pcts = [...practiceSection.querySelectorAll<HTMLElement>('.pct')].map(
+      (pct) => pct.textContent?.trim(),
+    );
+    expect(pcts).toEqual(['82%', '65%']);
+
+    const muteButtons = [
+      ...practiceSection.querySelectorAll<HTMLButtonElement>('.mute-btn'),
+    ];
+    expect(muteButtons[0].getAttribute('aria-pressed')).toBe('false');
+    expect(muteButtons[1].getAttribute('aria-pressed')).toBe('true');
+
+    // The audio section no longer carries the volume sliders (positive
+    // control above: the same ids render inside the practice section).
+    expect(
+      practiceSection.querySelector('#settings-track-volume'),
+    ).not.toBeNull();
+    expect(
+      practiceSection.querySelector('#settings-cue-volume'),
+    ).not.toBeNull();
+    expect(audioSection.querySelector('#settings-track-volume')).toBeNull();
+    expect(audioSection.querySelector('#settings-cue-volume')).toBeNull();
   });
 
-  it('preserves a second track volume edit even if the first save resolves before the second', async () => {
+  it('preserves a second default track volume edit even if the first save resolves before the second', async () => {
     const saves: Array<ReturnType<typeof deferred<void>>> = [];
-    const onUpdateMixer = vi.fn<
-      (patch: Partial<MixerSettings>) => Promise<void>
+    const onDefaultVolumeChange = vi.fn<
+      (
+        patch: Partial<Pick<MixerSettings, 'track_volume' | 'cue_volume'>>,
+      ) => Promise<void>
     >(() => {
       const gate = deferred<void>();
       saves.push(gate);
       return gate.promise;
     });
-    const { instance } = mountModal({ onUpdateMixer });
+    const { instance } = mountModal({ onDefaultVolumeChange });
     instance.open();
     flushSync();
 
@@ -311,41 +333,44 @@ describe('SettingsModal', () => {
     slider.value = '0.5';
     slider.dispatchEvent(new Event('input', { bubbles: true }));
     flushSync();
-    expect(onUpdateMixer).toHaveBeenCalledTimes(1);
+    expect(onDefaultVolumeChange).toHaveBeenCalledTimes(1);
+    expect(onDefaultVolumeChange).toHaveBeenCalledWith({ track_volume: 0.5 });
     expect(slider.getAttribute('aria-valuetext')).toBe('50%');
 
     // A second drag while the first save is still in flight.
     slider.value = '0.9';
     slider.dispatchEvent(new Event('input', { bubbles: true }));
     flushSync();
-    expect(onUpdateMixer).toHaveBeenCalledTimes(2);
+    expect(onDefaultVolumeChange).toHaveBeenCalledTimes(2);
     expect(slider.getAttribute('aria-valuetext')).toBe('90%');
 
     // The earlier save resolves first; the newer edit must not snap back to
-    // the persisted mixer value.
+    // the persisted default value.
     saves[0].resolve();
     await saves[0].promise;
     flushSync();
     expect(slider.getAttribute('aria-valuetext')).toBe('90%');
 
     // Positive control: once the newer save itself resolves, the slider
-    // falls back to the mixer value prop.
+    // falls back to the default volume prop.
     saves[1].resolve();
     await saves[1].promise;
     flushSync();
     expect(slider.getAttribute('aria-valuetext')).toBe('82%');
   });
 
-  it('preserves a second metronome and cue volume edit even if the first save resolves before the second', async () => {
+  it('preserves a second default cue volume edit even if the first save resolves before the second', async () => {
     const saves: Array<ReturnType<typeof deferred<void>>> = [];
-    const onUpdateMixer = vi.fn<
-      (patch: Partial<MixerSettings>) => Promise<void>
+    const onDefaultVolumeChange = vi.fn<
+      (
+        patch: Partial<Pick<MixerSettings, 'track_volume' | 'cue_volume'>>,
+      ) => Promise<void>
     >(() => {
       const gate = deferred<void>();
       saves.push(gate);
       return gate.promise;
     });
-    const { instance } = mountModal({ onUpdateMixer });
+    const { instance } = mountModal({ onDefaultVolumeChange });
     instance.open();
     flushSync();
 
@@ -356,25 +381,26 @@ describe('SettingsModal', () => {
     slider.value = '0.3';
     slider.dispatchEvent(new Event('input', { bubbles: true }));
     flushSync();
-    expect(onUpdateMixer).toHaveBeenCalledTimes(1);
+    expect(onDefaultVolumeChange).toHaveBeenCalledTimes(1);
+    expect(onDefaultVolumeChange).toHaveBeenCalledWith({ cue_volume: 0.3 });
     expect(slider.getAttribute('aria-valuetext')).toBe('30%');
 
     // A second drag while the first save is still in flight.
     slider.value = '0.7';
     slider.dispatchEvent(new Event('input', { bubbles: true }));
     flushSync();
-    expect(onUpdateMixer).toHaveBeenCalledTimes(2);
+    expect(onDefaultVolumeChange).toHaveBeenCalledTimes(2);
     expect(slider.getAttribute('aria-valuetext')).toBe('70%');
 
     // The earlier save resolves first; the newer edit must not snap back to
-    // the persisted mixer value.
+    // the persisted default value.
     saves[0].resolve();
     await saves[0].promise;
     flushSync();
     expect(slider.getAttribute('aria-valuetext')).toBe('70%');
 
     // Positive control: once the newer save itself resolves, the slider
-    // falls back to the mixer value prop.
+    // falls back to the default volume prop.
     saves[1].resolve();
     await saves[1].promise;
     flushSync();
