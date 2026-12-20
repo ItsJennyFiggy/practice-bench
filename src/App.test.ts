@@ -89,14 +89,6 @@ vi.mock('./lib/api', async () => {
 
 import App from './App.svelte';
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((res) => {
-    resolve = res;
-  });
-  return { promise, resolve };
-}
-
 function makeSong(id: string, title: string, activeTrackId: string): Song {
   return {
     id,
@@ -147,6 +139,16 @@ function deferred<T>() {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+// Negative assertions after MIDI input must outlast the hazard window — the
+// 80ms chord simultaneity window plus one 50ms chord-expiry poll tick —
+// before claiming nothing was saved or dispatched. vi.waitFor is deliberately
+// not used for these waits: it resolves on the first passing poll, which can
+// happen before the hazard window has fully elapsed, letting a late side
+// effect slip through undetected.
+function waitOutMidiHazardWindow(ms = 150): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 describe('App studio shell behavior', () => {
@@ -1927,7 +1929,7 @@ describe('App studio shell behavior', () => {
       return target.querySelector('#main-timecode')?.textContent?.trim() ?? '';
     }
 
-    it('when a Play/Pause trigger fires in normal mode, toggles playback', async () => {
+    it('when a Play/Pause trigger fires in normal mode, requests toggling playback', async () => {
       await mountWithReadyTrack();
 
       emitActions(['PlayPause']);
@@ -1963,7 +1965,7 @@ describe('App studio shell behavior', () => {
         'LoopToggle',
         'MetronomeToggle',
       ]);
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      await waitOutMidiHazardWindow();
       expect(apiMocks.setPlaying).not.toHaveBeenCalled();
       expect(apiMocks.previousCheckpoint).not.toHaveBeenCalled();
       expect(apiMocks.restartCheckpoint).not.toHaveBeenCalled();
@@ -1991,7 +1993,7 @@ describe('App studio shell behavior', () => {
         'RestartCheckpoint',
         'NextCheckpoint',
       ]);
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      await waitOutMidiHazardWindow();
       expect(apiMocks.setPlaying).not.toHaveBeenCalled();
       expect(apiMocks.previousCheckpoint).not.toHaveBeenCalled();
       expect(apiMocks.restartCheckpoint).not.toHaveBeenCalled();
@@ -2022,7 +2024,7 @@ describe('App studio shell behavior', () => {
         expect(apiMocks.pollExpiredMidiActions).toHaveBeenCalled();
       });
       emitActions(['PlayPause']);
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      await waitOutMidiHazardWindow();
       expect(apiMocks.setPlaying).not.toHaveBeenCalled();
 
       loadGate.resolve({
@@ -2075,11 +2077,83 @@ describe('App studio shell behavior', () => {
         'RestartCheckpoint',
         'NextCheckpoint',
       ]);
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      await waitOutMidiHazardWindow();
       expect(apiMocks.setPlaying).not.toHaveBeenCalled();
       expect(apiMocks.previousCheckpoint).not.toHaveBeenCalled();
       expect(apiMocks.restartCheckpoint).not.toHaveBeenCalled();
       expect(apiMocks.nextCheckpoint).not.toHaveBeenCalled();
+    });
+
+    it('when a trigger fires while a confirmation dialog is open, dispatches nothing even though the same trigger requests playback after the dialog closes', async () => {
+      await mountWithReadyTrack();
+      apiMocks.deleteTrack.mockRejectedValueOnce({
+        code: 'last_track_guard',
+        message: 'last',
+      });
+
+      target.querySelector<HTMLButtonElement>('.version-menu-btn')?.click();
+      await tick();
+      const removeItem = Array.from(
+        target.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]'),
+      ).find((el) => el.textContent?.trim() === 'Remove version');
+      removeItem?.click();
+
+      await vi.waitFor(() => {
+        expect(target.querySelector('#confirm-dialog-title')).not.toBeNull();
+      });
+
+      emitActions(['PlayPause']);
+      await waitOutMidiHazardWindow();
+      expect(apiMocks.setPlaying).not.toHaveBeenCalled();
+
+      target.querySelector<HTMLButtonElement>('.dialog-cancel-btn')?.click();
+      flushSync();
+      await vi.waitFor(() => {
+        expect(target.querySelector('#confirm-dialog-title')).toBeNull();
+      });
+
+      emitActions(['PlayPause']);
+      await vi.waitFor(() => {
+        expect(apiMocks.setPlaying).toHaveBeenCalledWith(true);
+      });
+    });
+
+    it('when a trigger fires with no active track at all, dispatches nothing even though the same trigger requests playback once a track is ready', async () => {
+      const s1 = makeSong('s1', 'Alicia', 't1');
+      const s2 = makeSong('s2', 'Clair de Lune', 't2');
+      const t2 = makeTrack('t2', 's2', 'Studio');
+      apiMocks.listSongs.mockResolvedValue([s1, s2]);
+      apiMocks.listTracks.mockImplementation(async (songId: string) =>
+        songId === 's1' ? [] : [t2],
+      );
+      apiMocks.listCheckpoints.mockResolvedValue([
+        makeCheckpoint('c1', 't2', 15_000),
+      ]);
+      captureMidiInput();
+      mounted = mount(App, { target });
+
+      // s1 is the active song but has no tracks, so no track is active.
+      await vi.waitFor(() => {
+        expect(apiMocks.pollExpiredMidiActions).toHaveBeenCalled();
+      });
+
+      emitActions(['PlayPause']);
+      await waitOutMidiHazardWindow();
+      expect(apiMocks.setPlaying).not.toHaveBeenCalled();
+
+      target
+        .querySelector<HTMLButtonElement>('[data-song-toggle-id="s2"]')
+        ?.click();
+      const playBtn =
+        target.querySelector<HTMLButtonElement>('#play-pause-btn')!;
+      await vi.waitFor(() => {
+        expect(playBtn.disabled).toBe(false);
+      });
+
+      emitActions(['PlayPause']);
+      await vi.waitFor(() => {
+        expect(apiMocks.setPlaying).toHaveBeenCalledWith(true);
+      });
     });
 
     it('when the window is closed, late triggers and late chord-expiry results dispatch nothing', async () => {
@@ -2101,7 +2175,7 @@ describe('App studio shell behavior', () => {
 
       emitActions(['PlayPause']);
       latePoll.resolve(['PlayPause']);
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      await waitOutMidiHazardWindow();
       expect(apiMocks.setPlaying).toHaveBeenCalledTimes(1);
     });
 
@@ -2114,7 +2188,7 @@ describe('App studio shell behavior', () => {
       await vi.waitFor(() => {
         expect(apiMocks.setPlaying).toHaveBeenCalledTimes(1);
       });
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      await waitOutMidiHazardWindow(200);
       expect(apiMocks.setPlaying).toHaveBeenCalledTimes(1);
     });
 
@@ -2155,7 +2229,7 @@ describe('App studio shell behavior', () => {
       });
       await mountWithReadyTrack();
 
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      await waitOutMidiHazardWindow();
       expect(pollCalls).toBe(1);
       expect(apiMocks.setPlaying).not.toHaveBeenCalled();
 
@@ -2163,7 +2237,7 @@ describe('App studio shell behavior', () => {
       await vi.waitFor(() => {
         expect(apiMocks.setPlaying).toHaveBeenCalledTimes(1);
       });
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      await waitOutMidiHazardWindow();
       expect(apiMocks.setPlaying).toHaveBeenCalledTimes(1);
     });
 
@@ -2182,7 +2256,7 @@ describe('App studio shell behavior', () => {
         mounted = null;
       }
 
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      await waitOutMidiHazardWindow();
       expect(apiMocks.pollExpiredMidiActions.mock.calls.length).toBe(
         callsBeforeClose,
       );
@@ -2220,7 +2294,7 @@ describe('App studio shell behavior', () => {
         duration_ms: 120_000,
         active_count_in: [],
       });
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      await waitOutMidiHazardWindow();
       expect(timecodeText()).toBe('00:25.0');
     });
   });
