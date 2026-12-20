@@ -36,9 +36,9 @@ describe('LibrarySection', () => {
   }
 
   function button(label: string): HTMLButtonElement {
-    return [
-      ...target.querySelectorAll<HTMLButtonElement>('button'),
-    ].find((b) => b.textContent?.trim() === label)!;
+    return [...target.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === label,
+    )!;
   }
 
   function status(): HTMLElement | null {

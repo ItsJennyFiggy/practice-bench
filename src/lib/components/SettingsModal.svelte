@@ -147,14 +147,11 @@
     }
   }
 
-  // Scroll-spy lives in settings-scroll-spy.ts (extracted in 7C-4 to keep
-  // this shell lean; mechanism rationale in DESIGN_DELTAS.md). The shell
-  // owns the rail-click path (activateCategory) and the pane listeners.
+  // Scroll-spy lives in settings-scroll-spy.ts (extracted in 7C-4; mechanism
+  // rationale in DESIGN_DELTAS.md). The shell owns the rail-click path.
   const scrollSpy = createSettingsScrollSpy({
     getPane: () => paneEl,
-    onActivate: (id) => {
-      activeCategory = id as CategoryId;
-    },
+    onActivate: (id) => (activeCategory = id as CategoryId),
   });
 
   onDestroy(() => scrollSpy.destroy());
@@ -168,23 +165,14 @@
     }
   }
 
-  // User scroll intent inside the pane re-enables the scroll-spy handler
-  // immediately, ahead of the scroll it causes. Attached imperatively so the
-  // static pane div carries no pointer interaction handlers (a11y lint) and
-  // the accessibility tree is unchanged.
+  // User scroll intent re-enables the scroll-spy immediately, ahead of the
+  // scroll it causes (listener attachment lives in the scroll-spy module).
   $effect(() => {
     const pane = paneEl;
     if (!pane) {
       return;
     }
-    pane.addEventListener('wheel', scrollSpy.handleUserScrollIntent, {
-      passive: true,
-    });
-    pane.addEventListener('pointerdown', scrollSpy.handleUserScrollIntent);
-    return () => {
-      pane.removeEventListener('wheel', scrollSpy.handleUserScrollIntent);
-      pane.removeEventListener('pointerdown', scrollSpy.handleUserScrollIntent);
-    };
+    return scrollSpy.attachUserIntentListeners(pane);
   });
 </script>
 

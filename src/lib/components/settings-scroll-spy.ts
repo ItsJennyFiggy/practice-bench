@@ -52,10 +52,15 @@ interface ScrollSpyHandlers {
 export interface SettingsScrollSpy {
   /** Position-derived highlight update; attached to the pane's scroll event. */
   handleScroll: () => void;
-  /** Wheel/pointer intent inside the pane re-enables the spy immediately. */
-  handleUserScrollIntent: () => void;
   /** Arms the programmatic-scroll suppression (called on rail clicks). */
   suppressForProgrammaticScroll: () => void;
+  /**
+   * Attaches the user-intent listeners to the pane; returns the cleanup.
+   * Attached imperatively (not via template handlers) so the static pane
+   * div carries no pointer interaction handlers (a11y lint) and the
+   * accessibility tree is unchanged.
+   */
+  attachUserIntentListeners: (pane: HTMLElement) => () => void;
   /** Clears the suppression timer; called from the shell's onDestroy. */
   destroy: () => void;
 }
@@ -132,10 +137,19 @@ export function createSettingsScrollSpy(
     clearSuppressionTimer();
   }
 
+  function attachUserIntentListeners(pane: HTMLElement): () => void {
+    pane.addEventListener('wheel', handleUserScrollIntent, { passive: true });
+    pane.addEventListener('pointerdown', handleUserScrollIntent);
+    return () => {
+      pane.removeEventListener('wheel', handleUserScrollIntent);
+      pane.removeEventListener('pointerdown', handleUserScrollIntent);
+    };
+  }
+
   return {
     handleScroll,
-    handleUserScrollIntent,
     suppressForProgrammaticScroll,
+    attachUserIntentListeners,
     destroy,
   };
 }

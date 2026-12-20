@@ -24,7 +24,9 @@
 
   function formatSummary(summary: LibraryImportSummary): string {
     const imported =
-      summary.songs_imported === 1 ? '1 song' : `${summary.songs_imported} songs`;
+      summary.songs_imported === 1
+        ? '1 song'
+        : `${summary.songs_imported} songs`;
     if (summary.songs_skipped === 0) {
       return `Imported ${imported}`;
     }
@@ -89,9 +91,9 @@
   <div class="row">
     <div class="row-label-stack">
       <span class="row-label">Library Data</span>
-      <span class="row-hint"
-        >Songs &amp; checkpoints stored locally (read-only audio files)</span
-      >
+      <span class="row-hint">
+        Songs &amp; checkpoints stored locally (read-only audio files)
+      </span>
     </div>
     <div class="row-controls">
       <button

@@ -40,9 +40,8 @@ describe('SettingsModal', () => {
       onChordWindowChange: vi.fn(),
       onSelectTheme: vi.fn(),
       onExportLibrary: vi.fn<() => Promise<string | null>>(),
-      onImportLibrary: vi.fn<
-        () => Promise<import('../api').LibraryImportSummary | null>
-      >(),
+      onImportLibrary:
+        vi.fn<() => Promise<import('../api').LibraryImportSummary | null>>(),
       onClose: vi.fn(),
     };
     callbacks.onExportLibrary.mockResolvedValue(null);
@@ -330,9 +329,9 @@ describe('SettingsModal', () => {
       pane.dispatchEvent(new Event('scroll'));
       flushSync();
 
-      expect(
-        categoryButton(expectedLabel).getAttribute('aria-current'),
-      ).toBe('page');
+      expect(categoryButton(expectedLabel).getAttribute('aria-current')).toBe(
+        'page',
+      );
       for (const button of target.querySelectorAll('.category-btn')) {
         if (button.textContent?.trim() !== expectedLabel) {
           expect(button.getAttribute('aria-current')).toBeNull();
