@@ -1,6 +1,6 @@
 import { flushSync, mount, tick, unmount, type ComponentProps } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MixerSettings } from '../api';
+import type { MixerSettings, PracticeAction } from '../api';
 import TransportDock from './TransportDock.svelte';
 
 function deferred<T>() {
@@ -752,5 +752,99 @@ describe('TransportDock', () => {
     play.click();
     expect(onArmMidiAction).toHaveBeenCalledWith('PlayPause');
     expect(onTogglePlayPause).not.toHaveBeenCalled();
+  });
+
+  it('when a dispatch pulse targets a checkpoint action, renders the inset pulse overlay only on that control', () => {
+    mountDock({ midiDispatchPulse: { action: 'NextCheckpoint', seq: 1 } });
+    const overlay = (action: string) =>
+      target.querySelector(
+        `[data-midi-action="${action}"] .midi-dispatch-pulse`,
+      );
+
+    expect(overlay('NextCheckpoint')).not.toBeNull();
+    expect(overlay('PlayPause')).toBeNull();
+    expect(overlay('PrevCheckpoint')).toBeNull();
+    expect(overlay('RestartCheckpoint')).toBeNull();
+    // Checkpoint nav buttons take the inset ring variant.
+    expect(
+      overlay('NextCheckpoint')?.classList.contains(
+        'midi-dispatch-pulse-inset',
+      ),
+    ).toBe(true);
+  });
+
+  it('when a dispatch pulse targets Play/Pause, renders the outset pulse overlay on the play control', () => {
+    mountDock({ midiDispatchPulse: { action: 'PlayPause', seq: 1 } });
+    const overlay = target.querySelector(
+      '[data-midi-action="PlayPause"] .midi-dispatch-pulse',
+    );
+
+    expect(overlay).not.toBeNull();
+    expect(overlay?.classList.contains('midi-dispatch-pulse-inset')).toBe(
+      false,
+    );
+    expect(
+      target.querySelector(
+        '[data-midi-action="NextCheckpoint"] .midi-dispatch-pulse',
+      ),
+    ).toBeNull();
+  });
+
+  it('when the same control is pulsed again, replaces the pulse overlay so the feedback re-fires, and removes it when the pulse ends', () => {
+    const reactiveProps = $state({
+      hasTrack: true,
+      isPlaying: false,
+      positionMs: 44_600,
+      hasCheckpoints: true,
+      sidebarOpen: true,
+      theme: 'dark' as const,
+      mixer: {
+        track_volume: 0.82,
+        cue_volume: 0.65,
+        track_muted: false,
+        cue_muted: false,
+      },
+      clickSound: 'Woodblock' as const,
+      outputDevices: [],
+      preferredDevice: null,
+      activeOutput: null,
+      midiDispatchPulse: null as {
+        action: PracticeAction;
+        seq: number;
+      } | null,
+      onToggleSidebar: vi.fn(),
+      onTogglePlayPause: vi.fn(),
+      onPreviousCheckpoint: vi.fn(),
+      onRestartCheckpoint: vi.fn(),
+      onNextCheckpoint: vi.fn(),
+      onUpdateMixer: vi.fn(),
+      onSelectClickSound: vi.fn(),
+      onSelectOutputDevice: vi.fn(),
+      onToggleMidiMap: vi.fn(),
+      onToggleTheme: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+    mounted = mount(TransportDock, { target, props: reactiveProps });
+    flushSync();
+    const overlay = () =>
+      target.querySelector(
+        '[data-midi-action="PlayPause"] .midi-dispatch-pulse',
+      );
+    expect(overlay()).toBeNull();
+
+    reactiveProps.midiDispatchPulse = { action: 'PlayPause', seq: 1 };
+    flushSync();
+    const first = overlay();
+    expect(first).not.toBeNull();
+
+    reactiveProps.midiDispatchPulse = { action: 'PlayPause', seq: 2 };
+    flushSync();
+    const second = overlay();
+    expect(second).not.toBeNull();
+    expect(second).not.toBe(first);
+
+    reactiveProps.midiDispatchPulse = null;
+    flushSync();
+    expect(overlay()).toBeNull();
   });
 });
