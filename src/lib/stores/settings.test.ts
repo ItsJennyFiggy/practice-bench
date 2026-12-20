@@ -61,9 +61,14 @@ describe('SettingsStore', () => {
 
       expect(store.chordWindowMs).toBe(chord);
       expect(store.preferredPort).toBe(port);
-      // Silence here is paired with the failed-write test below, which proves
-      // store errors do surface when a write fails.
       expect(store.error).toBeNull();
+
+      // Positive control: this same store surfaces write failures, so the
+      // quiet hydration above is not vacuous silence.
+      await expect(store.setPreferredPort('Port A')).rejects.toMatchObject({
+        code: 'internal',
+      });
+      expect(store.error?.code).toBe('internal');
     },
   );
 
@@ -81,6 +86,8 @@ describe('SettingsStore', () => {
       chord: 80,
       port: 'Nord Stage',
     },
+    { saved: { 'midi.chordWindowMs': '0' }, chord: 0, port: null },
+    { saved: { 'midi.chordWindowMs': '500' }, chord: 500, port: null },
   ])(
     'uses saved values on startup when they are valid (%#)',
     async ({ saved, chord, port }) => {
@@ -127,6 +134,40 @@ describe('SettingsStore', () => {
     expect(store.error?.code).toBe('db');
     expect(store.error?.message).toBe('write failed');
     expect(store.preferredPort).toBe('Port A');
+  });
+
+  it('when a save fails, the next save for the same setting still persists', async () => {
+    const firstWrite = deferred<void>();
+    const persisted: Array<[string, string]> = [];
+    const setSetting = vi
+      .fn<SettingsStoreApi['setSetting']>()
+      .mockImplementationOnce(() => firstWrite.promise)
+      .mockImplementation(async (key, value) => {
+        persisted.push([key, value]);
+      });
+    const store = createSettingsStore(createFakeApi({ setSetting }));
+
+    const failed = store.setPreferredPort('Port A');
+    const next = store.setPreferredPort('Port B');
+    await flushMicrotasks();
+
+    // The second save waits for the first to settle (per-key serialization).
+    expect(setSetting).toHaveBeenCalledTimes(1);
+
+    firstWrite.reject({ code: 'db', message: 'write failed' });
+    await expect(failed).rejects.toMatchObject({ code: 'db' });
+
+    // The failed save must not block the queued one: it still reaches the
+    // backend and persists.
+    await next;
+    expect(setSetting).toHaveBeenCalledTimes(2);
+    expect(setSetting).toHaveBeenNthCalledWith(
+      2,
+      'midi.preferredPort',
+      'Port B',
+    );
+    expect(persisted).toEqual([['midi.preferredPort', 'Port B']]);
+    expect(store.preferredPort).toBe('Port B');
   });
 
   it('when a second port is saved while the first save is still pending, the persisted preference ends as the second port', async () => {

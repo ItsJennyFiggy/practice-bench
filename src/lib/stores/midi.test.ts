@@ -292,8 +292,13 @@ describe('MidiStore', () => {
 
     expect(applied).toBe(false);
     expect(store.chordWindowMs).toBe(80);
-    // Silence here is paired with the existing failing-setChordWindow tests,
-    // which prove store errors do surface for interactive writes.
     expect(store.error).toBeNull();
+
+    // Positive control: an interactive write on this same store surfaces its
+    // failure, so the quiet startup apply above is not vacuous silence.
+    await expect(store.setChordWindow(300)).rejects.toMatchObject({
+      code: 'invalid_input',
+    });
+    expect(store.error?.code).toBe('invalid_input');
   });
 });

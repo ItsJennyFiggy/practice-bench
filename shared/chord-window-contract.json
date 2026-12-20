@@ -1,0 +1,5 @@
+{
+  "minChordWindowMs": 0,
+  "maxChordWindowMs": 500,
+  "defaultChordWindowMs": 80
+}

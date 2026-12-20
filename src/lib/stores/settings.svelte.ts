@@ -22,10 +22,11 @@ interface RunOptions {
  * startup hydration with silent fallbacks, and serialized per-key writes so
  * a slow earlier write cannot clobber a newer value.
  *
- * Write policy (documented in the Stage 7C-1 PR):
+ * Write policy:
  * - Writes for the same key are serialized through a per-key queue, so the
  *   persisted value always ends as the most recently requested one even when
- *   an earlier write is slow.
+ *   an earlier write is slow, and a failed write never blocks the next write
+ *   for that key.
  * - Writes are last-known-good: the in-memory value changes only after the
  *   persistence IPC succeeds; a failed write surfaces via `error` and leaves
  *   the previous value in place.
@@ -89,6 +90,11 @@ export class SettingsStore {
    * Reads every persisted setting once and applies the known keys with their
    * documented fallbacks. Never throws and never sets `error`: startup must
    * stay quiet and functional even when storage is unreadable.
+   *
+   * Mount-time only: the single call site is App startup, before any
+   * interactive write can land, so the silent fallback and the unconditional
+   * in-memory overwrite cannot clobber a newer value mid-session. Any future
+   * second call site must re-examine both policies first.
    */
   async hydrate(): Promise<void> {
     let saved: Record<string, string> = {};

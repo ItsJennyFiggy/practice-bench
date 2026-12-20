@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 use super::parser::{MidiEvent, parse_midi_message};
 
 /// Default chord simultaneity window in milliseconds (`80ms`).
+///
+/// The three chord-window constants below are mirrored in
+/// `shared/chord-window-contract.json` and `src/lib/settings-contract.ts`;
+/// sync tests on both sides (`cargo test`, `npm test`) fail on drift.
 pub const DEFAULT_CHORD_WINDOW_MS: u64 = 80;
 
 /// Minimum accepted chord simultaneity window in milliseconds.
@@ -15,9 +19,9 @@ pub const MIN_CHORD_WINDOW_MS: u64 = 0;
 
 /// Maximum accepted chord simultaneity window in milliseconds.
 ///
-/// The settings design export specifies no bound; `500ms` is the documented
-/// product range so deliberate extreme-register clusters stay bindable while
-/// accidental chord triggers during normal repertoire remain impossible.
+/// `500ms` is the documented product range so deliberate extreme-register
+/// clusters stay bindable while accidental chord triggers during normal
+/// repertoire remain impossible.
 pub const MAX_CHORD_WINDOW_MS: u64 = 500;
 
 /// Error returned when a chord window falls outside `MIN_CHORD_WINDOW_MS..=MAX_CHORD_WINDOW_MS`.

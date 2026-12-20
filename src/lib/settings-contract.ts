@@ -4,9 +4,11 @@
  * Keys are namespaced (`<domain>.<setting>`) and values are stored as plain
  * strings. This module owns the key names, value encodings, and the parsing
  * rules that decide when a persisted value is trusted; the Rust `midi`
- * module owns the chord-window range enforcement at the IPC boundary, and
- * the constants below must stay in sync with `MIN/MAX/DEFAULT_CHORD_WINDOW_MS`
- * in `src-tauri/src/midi/matcher.rs`.
+ * module owns the chord-window range enforcement at the IPC boundary. The
+ * constants below mirror `MIN/MAX/DEFAULT_CHORD_WINDOW_MS` in
+ * `src-tauri/src/midi/matcher.rs`; both sides are checked against
+ * `shared/chord-window-contract.json` by sync tests (`npm test` and
+ * `cargo test`), so drift fails loudly instead of degrading silently.
  */
 
 export const SETTINGS_KEYS = {
@@ -18,7 +20,11 @@ export const SETTINGS_KEYS = {
   practiceCountInBeats: 'practice.countInBeats',
 } as const;
 
-/** Chord-window bounds in milliseconds — keep in sync with Rust `midi::matcher`. */
+/**
+ * Chord-window bounds in milliseconds — keep synchronized with
+ * `shared/chord-window-contract.json` and Rust `midi::matcher` (enforced by
+ * the sync tests on both sides).
+ */
 export const MIN_CHORD_WINDOW_MS = 0;
 export const MAX_CHORD_WINDOW_MS = 500;
 export const DEFAULT_CHORD_WINDOW_MS = 80;

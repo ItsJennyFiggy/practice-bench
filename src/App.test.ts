@@ -2338,7 +2338,7 @@ describe('App studio shell behavior', () => {
   });
 
   describe('persisted settings and MIDI connection startup', () => {
-    it('when a preferred MIDI port is saved, requests connecting it on startup and re-reconciling whenever the port list refreshes', async () => {
+    it('when a preferred MIDI port is saved, requests connecting it on startup, and when Map Mode opens, requests reconciling the port list again', async () => {
       apiMocks.listSettings.mockResolvedValue({
         'midi.preferredPort': 'Nord Stage',
       });
@@ -2373,11 +2373,96 @@ describe('App studio shell behavior', () => {
       flushSync();
 
       // The default-window request proves the startup settings path ran; the
-      // error strip rendering itself is proven by the import-error test above.
+      // absence assertion rides inside the same waitFor so it is only
+      // evaluated once hydration has completed.
       await vi.waitFor(() => {
         expect(apiMocks.setMidiChordWindow).toHaveBeenCalledWith(80);
+        expect(target.querySelector('.error-strip')).toBeNull();
       });
-      expect(target.querySelector('.error-strip')).toBeNull();
+
+      // Positive control: the same mounted app renders the error strip when a
+      // real failure occurs, so the absence above is not vacuous.
+      apiMocks.pickAudioFiles.mockResolvedValue(['/music/broken.mp3']);
+      apiMocks.importTrackAsSong.mockRejectedValue({
+        code: 'audio_decode',
+        message: 'Unsupported corrupt audio stream',
+      });
+      await vi.waitFor(() => {
+        expect(target.querySelector('.import-primary-btn')).not.toBeNull();
+      });
+      target.querySelector<HTMLButtonElement>('.import-primary-btn')?.click();
+      await vi.waitFor(() => {
+        expect(target.querySelector('.error-strip')?.textContent).toContain(
+          'Unsupported corrupt audio stream',
+        );
+      });
+    });
+
+    it('when loading the saved settings hangs past the startup wait, still starts listening on the default window', async () => {
+      vi.useFakeTimers();
+      const settingsRead = deferred<Record<string, string>>();
+      apiMocks.listSettings.mockImplementation(() => settingsRead.promise);
+      mounted = mount(App, { target });
+      flushSync();
+
+      // Advance well past the startup hydration bound
+      // (SETTINGS_HYDRATION_STARTUP_TIMEOUT_MS in App.svelte): the listener
+      // must start even though the settings read never resolves.
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(apiMocks.listenMidiInput).toHaveBeenCalled();
+      expect(apiMocks.setMidiChordWindow).not.toHaveBeenCalled();
+
+      // Positive control: with a read that completes, the same startup path
+      // applies the saved window, so the absence above is not vacuous.
+      if (mounted) {
+        unmount(mounted);
+        mounted = null;
+      }
+      apiMocks.listSettings.mockResolvedValue({ 'midi.chordWindowMs': '300' });
+      mounted = mount(App, { target });
+      flushSync();
+      await vi.waitFor(() => {
+        expect(apiMocks.setMidiChordWindow).toHaveBeenCalledWith(300);
+      });
+    });
+
+    it('when the window is closed while the saved chord window is still being applied, does not request connecting the saved port afterward', async () => {
+      apiMocks.listSettings.mockResolvedValue({
+        'midi.chordWindowMs': '150',
+        'midi.preferredPort': 'Nord Stage',
+      });
+
+      // Positive control: while mounted, the same startup flow requests the
+      // saved port as soon as the window apply resolves.
+      mounted = mount(App, { target });
+      flushSync();
+      await vi.waitFor(() => {
+        expect(apiMocks.selectMidiPort).toHaveBeenCalledWith('Nord Stage');
+      });
+      if (mounted) {
+        unmount(mounted);
+        mounted = null;
+      }
+
+      // Hazard: close the window while the apply is still in flight; the port
+      // request must not fire after teardown.
+      apiMocks.selectMidiPort.mockClear();
+      apiMocks.setMidiChordWindow.mockClear();
+      const applyGate = deferred<void>();
+      apiMocks.setMidiChordWindow.mockImplementation(() => applyGate.promise);
+      mounted = mount(App, { target });
+      flushSync();
+      await vi.waitFor(() => {
+        expect(apiMocks.setMidiChordWindow).toHaveBeenCalledWith(150);
+      });
+      if (mounted) {
+        unmount(mounted);
+        mounted = null;
+      }
+
+      applyGate.resolve();
+      await waitOutMidiHazardWindow();
+      expect(apiMocks.selectMidiPort).not.toHaveBeenCalled();
     });
 
     it('when the MIDI input selection changes in Map Mode, requests saving the picked port and clearing the saved preference when Auto is picked', async () => {

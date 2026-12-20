@@ -77,6 +77,12 @@
   // 80ms chord window so a pending note flushes within one extra tick of its
   // window elapsing, without busy-looping IPC.
   const MIDI_EXPIRY_POLL_INTERVAL_MS = 50;
+  // Upper bound for the startup settings read before the MIDI listener starts
+  // anyway: a hung `list_settings` IPC must not keep the listener from
+  // starting (the pre-settings behavior listened immediately). Within the
+  // bound, the listener still starts only after the persisted chord window
+  // and preferred port are applied.
+  const SETTINGS_HYDRATION_STARTUP_TIMEOUT_MS = 5000;
   const previewMode =
     import.meta.env.DEV && typeof window !== 'undefined'
       ? resolvePreviewMode(window.location.search)
@@ -711,6 +717,7 @@
     let unlistenDrop: api.UnlistenFn | null = null;
     let lastInteractionWasKeyboard = false;
     let expiryPollTimer: ReturnType<typeof setInterval> | null = null;
+    let hydrationStartupTimer: ReturnType<typeof setTimeout> | null = null;
     let expiryPollInFlight = false;
 
     const markPointerInteraction = () => {
@@ -799,20 +806,44 @@
 
     // Startup ordering: persisted settings hydrate before the MIDI listener
     // starts, so the capture and dispatch paths never run on defaults when a
-    // saved value exists. Hydration is best-effort — missing or corrupt values
-    // fall back to defaults silently, and a rejected runtime update leaves the
-    // default window in place without surfacing an error.
+    // saved value exists and the read completes within the startup bound
+    // (SETTINGS_HYDRATION_STARTUP_TIMEOUT_MS). Hydration is best-effort —
+    // missing or corrupt values fall back to defaults silently, and a rejected
+    // runtime update leaves the default window in place without surfacing an
+    // error. The wait is bounded so a hung settings read cannot keep the
+    // listener from starting: when the bound elapses first, the listener
+    // starts on defaults and the persisted values apply on the next launch —
+    // applying them late could override an interactive choice made while the
+    // read was hung.
     void (async () => {
-      await settings.hydrate();
+      const hydration = settings.hydrate();
+      const hydrationTimedOut = await Promise.race([
+        hydration.then(() => false),
+        new Promise<true>((resolve) => {
+          hydrationStartupTimer = setTimeout(
+            () => resolve(true),
+            SETTINGS_HYDRATION_STARTUP_TIMEOUT_MS,
+          );
+        }),
+      ]);
+      if (hydrationStartupTimer !== null) {
+        clearTimeout(hydrationStartupTimer);
+        hydrationStartupTimer = null;
+      }
       if (disposed) {
         return;
       }
-      await midi.applyHydratedChordWindow(settings.chordWindowMs);
-      if (settings.preferredPort !== null) {
-        // Pushing the saved preference through port selection sets the runtime
-        // preference and immediately reconciles (connecting when the port is
-        // present); a failure here must not abort startup.
-        await midi.selectPort(settings.preferredPort).catch(() => {});
+      if (!hydrationTimedOut) {
+        await midi.applyHydratedChordWindow(settings.chordWindowMs);
+        if (disposed) {
+          return;
+        }
+        if (settings.preferredPort !== null) {
+          // Pushing the saved preference through port selection sets the
+          // runtime preference and immediately reconciles (connecting when the
+          // port is present); a failure here must not abort startup.
+          await midi.selectPort(settings.preferredPort).catch(() => {});
+        }
       }
       if (disposed) {
         return;
@@ -956,6 +987,10 @@
       if (expiryPollTimer !== null) {
         clearInterval(expiryPollTimer);
         expiryPollTimer = null;
+      }
+      if (hydrationStartupTimer !== null) {
+        clearTimeout(hydrationStartupTimer);
+        hydrationStartupTimer = null;
       }
       unlistenDrop?.();
       midi.stopListening();
