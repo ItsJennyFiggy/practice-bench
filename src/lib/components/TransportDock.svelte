@@ -9,6 +9,10 @@
   } from '../api';
   import { formatTimecode } from '../format';
   import type { ThemeMode } from '../theme';
+  import MuteButton from './MuteButton.svelte';
+  import SegmentedControl from './SegmentedControl.svelte';
+  import SelectRow from './SelectRow.svelte';
+  import StudioSlider from './StudioSlider.svelte';
 
   const CLICK_SOUND_OPTIONS: { value: ClickSound; label: string }[] = [
     { value: 'Woodblock', label: 'Woodblock' },
@@ -667,62 +671,23 @@
           </span>
         </div>
         <div class="slider-row">
-          <button
-            type="button"
-            class="mute-btn"
-            class:is-muted={mixer.track_muted}
-            aria-label={mixer.track_muted ? 'Unmute track' : 'Mute track'}
-            aria-pressed={mixer.track_muted}
-            onclick={() =>
+          <MuteButton
+            muted={mixer.track_muted}
+            label="Mute track"
+            unmuteLabel="Unmute track"
+            icon
+            onToggle={() =>
               safeInvoke(() =>
                 onUpdateMixer({ track_muted: !mixer.track_muted }),
               )}
-          >
-            <svg
-              width="13"
-              height="13"
-              viewBox="0 0 16 16"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path
-                d="M3 6.25H5.75L9.25 3.25V12.75L5.75 9.75H3V6.25Z"
-                stroke="currentColor"
-                stroke-width="1.35"
-                stroke-linejoin="round"
-              />
-              {#if mixer.track_muted}
-                <path
-                  d="M11.25 6L14 10M14 6L11.25 10"
-                  stroke="currentColor"
-                  stroke-width="1.35"
-                  stroke-linecap="round"
-                />
-              {:else}
-                <path
-                  d="M11.5 5.75C12.2 6.4 12.6 7.15 12.6 8C12.6 8.85 12.2 9.6 11.5 10.25"
-                  stroke="currentColor"
-                  stroke-width="1.35"
-                  stroke-linecap="round"
-                />
-              {/if}
-            </svg>
-          </button>
-          <input
+          />
+          <StudioSlider
             id="track-volume-slider"
-            type="range"
-            min="0"
-            max="1"
-            step="0.01"
-            aria-label="Track volume"
-            aria-valuetext={percentLabel(effectiveTrackVolume)}
+            label="Track volume"
             value={effectiveTrackVolume}
-            style:--control-value={effectiveTrackVolume}
-            class="studio-slider"
-            class:is-muted={mixer.track_muted}
-            oninput={(event) => {
-              void commitTrackVolume(Number(event.currentTarget.value));
-            }}
+            valueText={percentLabel(effectiveTrackVolume)}
+            muted={mixer.track_muted}
+            onInput={(next) => void commitTrackVolume(next)}
           />
         </div>
       </div>
@@ -740,121 +705,67 @@
           </span>
         </div>
         <div class="slider-row">
-          <button
-            type="button"
-            class="mute-btn"
-            class:is-muted={mixer.cue_muted}
-            aria-label={mixer.cue_muted
-              ? 'Unmute metronome and cues'
-              : 'Mute metronome and cues'}
-            aria-pressed={mixer.cue_muted}
-            onclick={() =>
+          <MuteButton
+            muted={mixer.cue_muted}
+            label="Mute metronome and cues"
+            unmuteLabel="Unmute metronome and cues"
+            icon
+            onToggle={() =>
               safeInvoke(() => onUpdateMixer({ cue_muted: !mixer.cue_muted }))}
-          >
-            <svg
-              width="13"
-              height="13"
-              viewBox="0 0 16 16"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path
-                d="M3 6.25H5.75L9.25 3.25V12.75L5.75 9.75H3V6.25Z"
-                stroke="currentColor"
-                stroke-width="1.35"
-                stroke-linejoin="round"
-              />
-              {#if mixer.cue_muted}
-                <path
-                  d="M11.25 6L14 10M14 6L11.25 10"
-                  stroke="currentColor"
-                  stroke-width="1.35"
-                  stroke-linecap="round"
-                />
-              {:else}
-                <path
-                  d="M11.5 5.75C12.2 6.4 12.6 7.15 12.6 8C12.6 8.85 12.2 9.6 11.5 10.25"
-                  stroke="currentColor"
-                  stroke-width="1.35"
-                  stroke-linecap="round"
-                />
-              {/if}
-            </svg>
-          </button>
-          <input
+          />
+          <StudioSlider
             id="metronome-volume-slider"
-            type="range"
-            min="0"
-            max="1"
-            step="0.01"
-            aria-label="Metronome and cues volume"
-            aria-valuetext={percentLabel(effectiveCueVolume)}
+            label="Metronome and cues volume"
             value={effectiveCueVolume}
-            style:--control-value={effectiveCueVolume}
-            class="studio-slider"
-            class:is-muted={mixer.cue_muted}
-            oninput={(event) => {
-              void commitCueVolume(Number(event.currentTarget.value));
-            }}
+            valueText={percentLabel(effectiveCueVolume)}
+            muted={mixer.cue_muted}
+            onInput={(next) => void commitCueVolume(next)}
           />
         </div>
       </div>
 
       <div class="click-group">
         <span class="slider-label">Click sound</span>
-        <div class="click-pills" role="group" aria-label="Click sound">
-          {#each CLICK_SOUND_OPTIONS as option (option.value)}
-            {@const selected = clickSound === option.value}
-            <button
-              type="button"
-              class="click-pill"
-              class:is-selected={selected}
-              aria-pressed={selected}
-              onclick={() => safeInvoke(() => onSelectClickSound(option.value))}
-            >
-              {option.label}
-            </button>
-          {/each}
-        </div>
+        <SegmentedControl
+          options={CLICK_SOUND_OPTIONS}
+          value={clickSound}
+          onSelect={(sound) => safeInvoke(() => onSelectClickSound(sound))}
+          label="Click sound"
+        />
       </div>
 
       <div class="output-row">
-        <span
-          class="output-status-dot"
-          class:is-connected={activeOutput !== null &&
+        <SelectRow
+          connected={activeOutput !== null &&
             disconnectedPreferredDevice === null}
-          title={disconnectedPreferredDevice !== null
+          dotTitle={disconnectedPreferredDevice !== null
             ? 'Preferred output disconnected'
             : activeOutput
               ? 'Output connected'
               : 'System default output'}
-          aria-hidden="true"
-        ></span>
-        <select
-          class="output-select"
-          aria-label="Audio output device"
+          selectLabel="Audio output device"
           value={selectedOutputValue}
-          onchange={(event) => {
-            const raw = event.currentTarget.value;
-            safeInvoke(() => onSelectOutputDevice(raw.length > 0 ? raw : null));
-          }}
+          onChange={(raw) =>
+            safeInvoke(() => onSelectOutputDevice(raw.length > 0 ? raw : null))}
         >
-          <option value="">
-            Output: Default system device{activeOutput
-              ? ` (${activeOutput.device_name})`
-              : ''}
-          </option>
-          {#if disconnectedPreferredDevice !== null}
-            <option value={disconnectedPreferredDevice}>
-              Output: {disconnectedPreferredDevice} (Disconnected)
+          {#snippet children()}
+            <option value="">
+              Output: Default system device{activeOutput
+                ? ` (${activeOutput.device_name})`
+                : ''}
             </option>
-          {/if}
-          {#each uniqueOutputDevices as device (device.name)}
-            <option value={device.name}>
-              Output: {device.name}{device.is_default ? ' (Default)' : ''}
-            </option>
-          {/each}
-        </select>
+            {#if disconnectedPreferredDevice !== null}
+              <option value={disconnectedPreferredDevice}>
+                Output: {disconnectedPreferredDevice} (Disconnected)
+              </option>
+            {/if}
+            {#each uniqueOutputDevices as device (device.name)}
+              <option value={device.name}>
+                Output: {device.name}{device.is_default ? ' (Default)' : ''}
+              </option>
+            {/each}
+          {/snippet}
+        </SelectRow>
       </div>
     </section>
   {/if}
@@ -1234,145 +1145,11 @@
     gap: var(--space-xs);
   }
 
-  .mute-btn {
-    width: 24px;
-    height: 24px;
-    flex: none;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--color-border-subtle);
-    background: var(--color-surface-panel);
-    color: var(--color-ink-muted);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0;
-    cursor: pointer;
-  }
-
-  .mute-btn.is-muted {
-    border-color: var(--color-accent-error);
-    color: var(--color-accent-error);
-  }
-
-  .studio-slider {
-    --slider-progress: calc(var(--control-value, 0.8) * 100%);
-    flex: 1;
-    appearance: none;
-    margin: 0;
-    height: 24px;
-    background: transparent;
-    cursor: pointer;
-  }
-
-  .studio-slider.is-muted {
-    opacity: 0.45;
-  }
-
-  .studio-slider::-webkit-slider-runnable-track {
-    height: 8px;
-    border-radius: var(--radius-xs);
-    border: 1px solid var(--color-border-subtle);
-    background: linear-gradient(
-      to right,
-      var(--color-accent-primary) var(--slider-progress),
-      var(--color-surface-canvas) var(--slider-progress)
-    );
-  }
-
-  .studio-slider::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 12px;
-    height: 12px;
-    margin-top: -3px;
-    border-radius: var(--radius-full);
-    background: var(--color-accent-primary);
-    border: 1px solid var(--color-surface-canvas);
-  }
-
-  .studio-slider::-moz-range-track {
-    height: 8px;
-    border-radius: var(--radius-xs);
-    border: 1px solid var(--color-border-subtle);
-    background: var(--color-surface-canvas);
-  }
-
-  .studio-slider::-moz-range-progress {
-    height: 8px;
-    border-radius: var(--radius-xs);
-    background: var(--color-accent-primary);
-  }
-
-  .studio-slider::-moz-range-thumb {
-    width: 12px;
-    height: 12px;
-    border: 1px solid var(--color-surface-canvas);
-    border-radius: var(--radius-full);
-    background: var(--color-accent-primary);
-  }
-
-  .click-pills {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 2px;
-    padding: 2px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--color-border-subtle);
-    background: var(--color-surface-canvas);
-  }
-
-  .click-pill {
-    height: 24px;
-    border: 1px solid transparent;
-    border-radius: var(--radius-xs);
-    background: transparent;
-    color: var(--color-ink-muted);
-    font-family: var(--font-sans);
-    font-size: var(--text-label-sm-size);
-    cursor: pointer;
-  }
-
-  .click-pill.is-selected {
-    background: color-mix(
-      in srgb,
-      var(--color-accent-primary) 14%,
-      transparent
-    );
-    border-color: var(--color-accent-primary);
-    color: var(--color-accent-primary);
-    font-weight: 600;
-  }
-
   .output-row {
     padding-top: var(--space-sm);
     border-top: 1px solid var(--color-border-subtle);
     display: flex;
     align-items: center;
     gap: var(--space-xs);
-  }
-
-  .output-status-dot {
-    width: 7px;
-    height: 7px;
-    flex: none;
-    border-radius: var(--radius-full);
-    background: var(--color-ink-subtle);
-  }
-
-  .output-status-dot.is-connected {
-    background: var(--color-accent-step-ramp);
-  }
-
-  .output-select {
-    flex: 1;
-    min-width: 0;
-    height: 28px;
-    padding: 0 var(--space-sm);
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--color-border-subtle);
-    background: var(--color-surface-panel);
-    color: var(--color-ink-primary);
-    font-family: var(--font-mono);
-    font-size: var(--text-keycap-size);
   }
 </style>

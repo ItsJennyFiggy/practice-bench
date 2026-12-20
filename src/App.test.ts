@@ -39,6 +39,7 @@ const apiMocks = vi.hoisted(
       getMidiStatus: vi.fn(),
       selectMidiPort: vi.fn(),
       reconcileMidiPorts: vi.fn(),
+      disconnectMidiPort: vi.fn(),
       setMidiChordWindow: vi.fn(),
       listenMidiInput: vi.fn(),
       pollExpiredMidiActions: vi.fn(),
@@ -89,6 +90,7 @@ vi.mock('./lib/api', async () => {
     getMidiStatus: apiMocks.getMidiStatus,
     selectMidiPort: apiMocks.selectMidiPort,
     reconcileMidiPorts: apiMocks.reconcileMidiPorts,
+    disconnectMidiPort: apiMocks.disconnectMidiPort,
     setMidiChordWindow: apiMocks.setMidiChordWindow,
     listenMidiInput: apiMocks.listenMidiInput,
     pollExpiredMidiActions: apiMocks.pollExpiredMidiActions,
@@ -228,6 +230,7 @@ describe('App studio shell behavior', () => {
     });
     apiMocks.selectMidiPort.mockResolvedValue('Disconnected');
     apiMocks.reconcileMidiPorts.mockResolvedValue('Disconnected');
+    apiMocks.disconnectMidiPort.mockResolvedValue('Disconnected');
     apiMocks.setMidiChordWindow.mockResolvedValue(undefined);
     apiMocks.listenMidiInput.mockResolvedValue(() => {});
     apiMocks.pollExpiredMidiActions.mockResolvedValue([]);
@@ -3025,6 +3028,148 @@ describe('App studio shell behavior', () => {
       await vi.waitFor(() => {
         expect(apiMocks.listAudioOutputDevices).toHaveBeenCalledTimes(1);
       });
+    });
+
+    it('when a MIDI port is chosen in the settings modal, requests the port connection and persists the preference', async () => {
+      apiMocks.listMidiPorts.mockResolvedValue([
+        'Roland FP-60X (USB)',
+        'KeyLab 61',
+      ]);
+      mounted = mount(App, { target });
+      flushSync();
+      openSettingsModal();
+
+      const select = settingsDialog().querySelector<HTMLSelectElement>(
+        '#settings-midi-port-select',
+      )!;
+      await vi.waitFor(() => {
+        expect(select.options.length).toBe(3);
+      });
+      select.value = 'KeyLab 61';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+
+      await vi.waitFor(() => {
+        expect(apiMocks.selectMidiPort).toHaveBeenCalledWith('KeyLab 61');
+        expect(apiMocks.setSetting).toHaveBeenCalledWith(
+          'midi.preferredPort',
+          'KeyLab 61',
+        );
+      });
+    });
+
+    it('when the disconnect control is clicked in the settings modal, requests disconnection and clears the saved preference', async () => {
+      apiMocks.listMidiPorts.mockResolvedValue(['Roland FP-60X (USB)']);
+      apiMocks.getMidiStatus.mockResolvedValue({
+        status: { Connected: { port_name: 'Roland FP-60X (USB)' } },
+        preferred_port: 'Roland FP-60X (USB)',
+        monitor_entries: [],
+      });
+      mounted = mount(App, { target });
+      flushSync();
+      openSettingsModal();
+
+      let disconnect: HTMLButtonElement | null = null;
+      await vi.waitFor(() => {
+        disconnect =
+          settingsDialog().querySelector<HTMLButtonElement>('.disconnect-btn');
+        expect(disconnect).not.toBeNull();
+      });
+      disconnect!.click();
+
+      await vi.waitFor(() => {
+        expect(apiMocks.disconnectMidiPort).toHaveBeenCalledTimes(1);
+        expect(apiMocks.deleteSetting).toHaveBeenCalledWith(
+          'midi.preferredPort',
+        );
+      });
+    });
+
+    it('when the chord window stepper is clicked in the settings modal, persists the new window before applying it to the runtime', async () => {
+      mounted = mount(App, { target });
+      flushSync();
+      openSettingsModal();
+
+      // Let the startup hydration apply land, then ignore it: only the
+      // interactive write's ordering is under test.
+      await vi.waitFor(() => {
+        expect(apiMocks.setMidiChordWindow).toHaveBeenCalled();
+      });
+      apiMocks.setMidiChordWindow.mockClear();
+      apiMocks.setSetting.mockClear();
+
+      settingsDialog()
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Increase chord window"]',
+        )!
+        .click();
+
+      await vi.waitFor(() => {
+        expect(apiMocks.setSetting).toHaveBeenCalledWith(
+          'midi.chordWindowMs',
+          '90',
+        );
+        expect(apiMocks.setMidiChordWindow).toHaveBeenCalledWith(90);
+      });
+      const persistOrder = apiMocks.setSetting.mock.invocationCallOrder[0];
+      const applyOrder =
+        apiMocks.setMidiChordWindow.mock.invocationCallOrder[0];
+      expect(persistOrder).toBeLessThan(applyOrder);
+    });
+
+    it('when a theme is chosen in the settings modal, applies and persists it', () => {
+      mounted = mount(App, { target });
+      flushSync();
+      openSettingsModal();
+
+      const light = [
+        ...settingsDialog().querySelectorAll<HTMLButtonElement>('.segment-btn'),
+      ].find((button) => button.textContent?.trim() === 'Warm Paper Light')!;
+      light.click();
+      flushSync();
+
+      expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+      expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
+    });
+
+    it('when the settings preview is requested, renders the MIDI controller and appearance sections from the fixture without backend calls', async () => {
+      window.history.replaceState({}, '', '/?preview=settings');
+      try {
+        mounted = mount(App, { target });
+        flushSync();
+
+        const dialog = settingsDialog();
+        await vi.waitFor(() => {
+          expect(dialog.hasAttribute('open')).toBe(true);
+        });
+
+        const portSelect = dialog.querySelector<HTMLSelectElement>(
+          '#settings-midi-port-select',
+        )!;
+        expect(portSelect.value).toBe('Roland FP-60X (USB)');
+        expect(dialog.textContent).toContain('KeyLab 61');
+        expect(dialog.textContent).toContain('Disconnect');
+
+        const scrubber = dialog.querySelector<HTMLElement>(
+          '[role="spinbutton"]',
+        )!;
+        expect(scrubber.textContent?.trim()).toBe('80 ms');
+
+        const segmentLabels = [
+          ...dialog.querySelectorAll<HTMLButtonElement>('.segment-btn'),
+        ].map((button) => button.textContent?.trim());
+        expect(segmentLabels).toContain('Dark Studio');
+        expect(segmentLabels).toContain('Warm Paper Light');
+
+        // Preview mode never touches the backend, including the new MIDI
+        // and chord-window IPCs.
+        expect(apiMocks.listMidiPorts).not.toHaveBeenCalled();
+        expect(apiMocks.selectMidiPort).not.toHaveBeenCalled();
+        expect(apiMocks.disconnectMidiPort).not.toHaveBeenCalled();
+        expect(apiMocks.setMidiChordWindow).not.toHaveBeenCalled();
+        expect(apiMocks.setSetting).not.toHaveBeenCalled();
+      } finally {
+        window.history.replaceState({}, '', '/');
+      }
     });
   });
 });

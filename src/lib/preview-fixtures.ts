@@ -13,6 +13,7 @@ import type {
 } from './api';
 import type { MidiLearnTarget, MidiMapScope } from './midi-learn';
 import { formatMidiTrigger } from './midi-trigger';
+import { DEFAULT_CHORD_WINDOW_MS } from './settings-contract';
 import {
   PRACTICE_ACTIONS,
   type EffectiveMidiBinding,
@@ -57,6 +58,11 @@ export interface PreviewFixture {
   preferredDevice: string | null;
   activeOutput: AudioStreamInfo | null;
   midiMap: PreviewMidiMapState | null;
+  /** Settings-modal MIDI state, rendered without a backend. */
+  midiPorts: string[];
+  midiConnectionState: MidiConnectionState;
+  midiPreferredPort: string | null;
+  chordWindowMs: number;
 }
 
 export function resolvePreviewMode(search: string): PreviewMode | null {
@@ -216,6 +222,10 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
       preferredDevice: 'Roland FP-60X (USB)',
       activeOutput,
       midiMap: null,
+      midiPorts: [],
+      midiConnectionState: 'Disconnected',
+      midiPreferredPort: null,
+      chordWindowMs: DEFAULT_CHORD_WINDOW_MS,
     };
   }
 
@@ -422,6 +432,24 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
   ];
 
   const durationMs = 200_000;
+  const midiMap = mode === 'midi-map' ? createMidiMapPreviewState('s1') : null;
+  // The settings preview shows a connected controller with a second port
+  // available; Map Mode mirrors its own drawer fixture; every other mode
+  // starts disconnected with no ports.
+  const settingsMidi =
+    mode === 'settings'
+      ? {
+          midiPorts: ['Roland FP-60X (USB)', 'KeyLab 61'],
+          midiConnectionState: {
+            Connected: { port_name: 'Roland FP-60X (USB)' },
+          } as MidiConnectionState,
+          midiPreferredPort: 'Roland FP-60X (USB)',
+        }
+      : {
+          midiPorts: midiMap?.ports ?? [],
+          midiConnectionState: midiMap?.connectionState ?? 'Disconnected',
+          midiPreferredPort: midiMap?.preferredPort ?? null,
+        };
   return {
     mode,
     songs,
@@ -447,6 +475,8 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
     outputDevices,
     preferredDevice: 'Roland FP-60X (USB)',
     activeOutput,
-    midiMap: mode === 'midi-map' ? createMidiMapPreviewState('s1') : null,
+    midiMap,
+    ...settingsMidi,
+    chordWindowMs: DEFAULT_CHORD_WINDOW_MS,
   };
 }

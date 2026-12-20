@@ -2,6 +2,8 @@ import * as api from '../api';
 import type { AppError } from '../api';
 import {
   DEFAULT_CHORD_WINDOW_MS,
+  MAX_CHORD_WINDOW_MS,
+  MIN_CHORD_WINDOW_MS,
   SETTINGS_KEYS,
   parseChordWindowMs,
   parsePreferredPort,
@@ -34,10 +36,10 @@ interface RunOptions {
  *   back to defaults without throwing and without setting `error`.
  * - Write-sequence invariant: ANY write method that mutates in-memory state
  *   MUST increment #appliedWriteSeq once its persistence IPC succeeds (see
- *   the field below). Today `setPreferredPort` is the only write path, so
- *   the invariant is complete — but a future write method that forgets the
- *   increment silently re-opens the stale-clobber hazard `hydrate()` guards
- *   against.
+ *   the field below). Today `setPreferredPort` and `setChordWindowMs` are the
+ *   write paths, so the invariant is complete — but a future write method
+ *   that forgets the increment silently re-opens the stale-clobber hazard
+ *   `hydrate()` guards against.
  */
 export class SettingsStore {
   #api: SettingsStoreApi;
@@ -148,6 +150,41 @@ export class SettingsStore {
           await this.#api.setSetting(SETTINGS_KEYS.midiPreferredPort, target);
         }
         this.preferredPort = target;
+        this.#appliedWriteSeq += 1;
+      }),
+    );
+  }
+
+  /**
+   * Persists the chord window (`midi.chordWindowMs`). Serialized per key and
+   * last-known-good, per the store write policy above; the value is validated
+   * against the shared chord-window contract before anything is written, so
+   * an out-of-range number can never reach storage (hydration would silently
+   * fall back to the default on the next launch).
+   *
+   * Dual-write policy: this method only persists. Applying the window to the
+   * live runtime is the caller's job and must happen AFTER this write
+   * succeeds (mirroring the startup ordering in `applyHydratedChordWindow`):
+   * a failed persist leaves the runtime untouched, while a runtime failure
+   * after a successful persist leaves the saved value in place to apply on
+   * the next launch.
+   */
+  setChordWindowMs(windowMs: number): Promise<void> {
+    const target = windowMs;
+    return this.#enqueueWrite(SETTINGS_KEYS.midiChordWindowMs, () =>
+      this.#run(async () => {
+        const parsed = parseChordWindowMs(String(target));
+        if (parsed === null) {
+          throw {
+            code: 'invalid_input',
+            message: `Chord window ${target}ms is outside the ${MIN_CHORD_WINDOW_MS}–${MAX_CHORD_WINDOW_MS}ms contract`,
+          };
+        }
+        await this.#api.setSetting(
+          SETTINGS_KEYS.midiChordWindowMs,
+          String(parsed),
+        );
+        this.chordWindowMs = parsed;
         this.#appliedWriteSeq += 1;
       }),
     );

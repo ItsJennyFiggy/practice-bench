@@ -157,8 +157,7 @@
   });
 
   function toggleTheme(): void {
-    theme = theme === 'dark' ? 'light' : 'dark';
-    persistTheme(theme);
+    handleSelectTheme(theme === 'dark' ? 'light' : 'dark');
   }
 
   let songs = $derived<Song[]>(
@@ -255,6 +254,22 @@
     previewMidiMap
       ? midiConnectedPortName(previewMidiMap.connectionState)
       : midi.connectedPort,
+  );
+  // Settings-modal MIDI state: preview fixtures carry their own hardware
+  // fixture, production reads the midi store.
+  let settingsMidiPorts = $derived(
+    previewState ? [...previewState.midiPorts] : [...midi.ports],
+  );
+  let settingsMidiConnectedPort = $derived(
+    previewState
+      ? midiConnectedPortName(previewState.midiConnectionState)
+      : midi.connectedPort,
+  );
+  let settingsMidiPreferredPort = $derived(
+    previewState ? previewState.midiPreferredPort : midi.preferredPort,
+  );
+  let settingsChordWindowMs = $derived(
+    previewState ? previewState.chordWindowMs : midi.chordWindowMs,
   );
   let midiBoundActions = $derived(
     midiEffectiveBindings
@@ -354,6 +369,76 @@
     if (!previewState) {
       await audioSettings.refreshOutputDevices();
     }
+  }
+
+  // MIDI settings handlers for the settings modal: preview fixtures mutate
+  // fixture state, production goes through the midi/settings stores.
+  async function handleSelectMidiPort(portName: string | null): Promise<void> {
+    if (previewState) {
+      previewState = {
+        ...previewState,
+        midiPreferredPort: portName,
+        midiConnectionState: portName
+          ? { Connected: { port_name: portName } }
+          : 'Disconnected',
+      };
+      return;
+    }
+    await midi.selectPort(portName);
+    // Persist the preference only after the runtime accepts the selection;
+    // a failed persist surfaces via the settings store error state and
+    // leaves the active connection untouched.
+    await settings.setPreferredPort(portName);
+  }
+
+  /**
+   * Explicit disconnect policy: drop the live session, then clear the saved
+   * preference so the next launch does not re-pin the port. The runtime's
+   * in-memory preference is left as-is (no existing IPC clears it without
+   * also reconciling, which could immediately re-connect), so a manual
+   * refresh may re-connect the previously preferred port within this session
+   * per the standing hot-plug policy. Persist-only-after-runtime-accepts: a
+   * failed disconnect leaves the saved preference untouched.
+   */
+  async function handleDisconnectMidiPort(): Promise<void> {
+    if (previewState) {
+      previewState = {
+        ...previewState,
+        midiConnectionState: 'Disconnected',
+        midiPreferredPort: null,
+      };
+      return;
+    }
+    await midi.disconnectPort();
+    await settings.setPreferredPort(null);
+  }
+
+  async function handleRefreshMidiPorts(): Promise<void> {
+    if (!previewState) {
+      await refreshMidiConnection();
+    }
+  }
+
+  /**
+   * Chord-window dual-write: persist first via the settings store, then
+   * apply to the runtime (mirroring the startup ordering). A failed persist
+   * leaves the runtime untouched; a runtime failure after a successful
+   * persist leaves the saved value in place to apply on the next launch,
+   * surfaces via the midi store error state, and keeps the previous window
+   * live in the meantime.
+   */
+  async function handleChordWindowChange(windowMs: number): Promise<void> {
+    if (previewState) {
+      previewState = { ...previewState, chordWindowMs: windowMs };
+      return;
+    }
+    await settings.setChordWindowMs(windowMs);
+    await midi.setChordWindow(windowMs);
+  }
+
+  function handleSelectTheme(mode: ThemeMode): void {
+    theme = mode;
+    persistTheme(mode);
   }
 
   function exitMidiMapMode(restoreFocus = false): void {
@@ -2090,10 +2175,21 @@
     {preferredDevice}
     {activeOutput}
     loadingDevices={previewState === null && audioSettings.loadingDevices}
+    midiPorts={settingsMidiPorts}
+    midiConnectedPort={settingsMidiConnectedPort}
+    midiPreferredPort={settingsMidiPreferredPort}
+    chordWindowMs={settingsChordWindowMs}
+    loadingMidiPorts={previewState === null && midi.loadingPorts}
+    {theme}
     onUpdateMixer={handleUpdateMixer}
     onSelectClickSound={handleSelectClickSound}
     onSelectOutputDevice={handleSelectOutputDevice}
     onRefreshOutputDevices={handleRefreshOutputDevices}
+    onSelectMidiPort={handleSelectMidiPort}
+    onDisconnectMidiPort={handleDisconnectMidiPort}
+    onRefreshMidiPorts={handleRefreshMidiPorts}
+    onChordWindowChange={handleChordWindowChange}
+    onSelectTheme={handleSelectTheme}
     onClose={() => {
       settingsOpen = false;
     }}

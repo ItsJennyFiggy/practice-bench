@@ -1,6 +1,17 @@
 import { flushSync, mount, tick, unmount, type ComponentProps } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MixerSettings } from '../api';
 import TransportDock from './TransportDock.svelte';
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 describe('TransportDock', () => {
   let target: HTMLElement;
@@ -325,6 +336,51 @@ describe('TransportDock', () => {
     expect(slider.style.getPropertyValue('--control-value')).toBe('0.82');
   });
 
+  it('preserves a second track volume edit even if the first save resolves before the second', async () => {
+    const saves: Array<ReturnType<typeof deferred<void>>> = [];
+    const onUpdateMixer = vi.fn<
+      (patch: Partial<MixerSettings>) => Promise<void>
+    >(() => {
+      const gate = deferred<void>();
+      saves.push(gate);
+      return gate.promise;
+    });
+    mountDock({ onUpdateMixer });
+    target.querySelector<HTMLButtonElement>('#volume-btn')?.click();
+    await tick();
+
+    const slider = target.querySelector<HTMLInputElement>(
+      '#track-volume-slider',
+    )!;
+
+    slider.value = '0.5';
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(onUpdateMixer).toHaveBeenCalledTimes(1);
+    expect(slider.getAttribute('aria-valuetext')).toBe('50%');
+
+    // A second drag while the first save is still in flight.
+    slider.value = '0.9';
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(onUpdateMixer).toHaveBeenCalledTimes(2);
+    expect(slider.getAttribute('aria-valuetext')).toBe('90%');
+
+    // The earlier save resolves first; the newer edit must not snap back to
+    // the persisted mixer value.
+    saves[0].resolve();
+    await saves[0].promise;
+    flushSync();
+    expect(slider.getAttribute('aria-valuetext')).toBe('90%');
+
+    // Positive control: once the newer save itself resolves, the slider
+    // falls back to the mixer value prop.
+    saves[1].resolve();
+    await saves[1].promise;
+    flushSync();
+    expect(slider.getAttribute('aria-valuetext')).toBe('82%');
+  });
+
   it('mutes the track when clicking the track mute button', async () => {
     const { onUpdateMixer } = mountDock();
     target.querySelector<HTMLButtonElement>('#volume-btn')?.click();
@@ -375,7 +431,7 @@ describe('TransportDock', () => {
     await tick();
 
     const softBtn = Array.from(
-      target.querySelectorAll<HTMLButtonElement>('.click-pill'),
+      target.querySelectorAll<HTMLButtonElement>('.segment-btn'),
     ).find((el) => el.textContent?.trim() === 'Soft');
     softBtn?.click();
     expect(onSelectClickSound).toHaveBeenCalledWith('Soft');
