@@ -21,6 +21,8 @@ This file tracks every intentional implementation override and audit guardrail p
 
 ## Audit-Verified Token & Accessibility Guardrails (Non-Negotiable in Svelte)
 
+> **Amendment (2026-12-20):** The Option A decision (2026-12-19, implemented and merged in PR #59, commit `aece906`) supersedes any `border-control` (`#646D80`) mandate on interactive controls: systemic tokens follow Stitch fidelity (`border-subtle`, `#2A2E37`), and WCAG 1.4.11 non-text contrast is deferred to a future optional accessibility mode. This note records an already-made decision so this section is never read as still mandating `#646D80` — it is not new policy and required no code change.
+
 1. **Canonical `DESIGN.md` Tokens Only (Never Copy Stitch's Tailwind Config):**
    - Use audited studio inks (`#ECEEF2` primary text, `#A0A7B5` muted, `#858D9D` subtle, `#111214`/`#0A1318`/`#091A12`/`#1A0808` dark button inks, `#F25F61` crimson error) — never pure `#000000`, generic `#ef4444`/`#9ca3af`, or reusing playhead `#F5F6F8` on body text.
    - Match Stitch border fidelity: interactive inputs, selects, and secondary button outlines use `border-subtle` (`#2A2E37`, Stitch's `border-border`). **Option A decision (2026-12-19):** visual fidelity to the Stitch exports takes priority over WCAG 1.4.11 non-text contrast (≥ 3:1), which is explicitly deferred — a future optional accessibility mode may reintroduce `border-control` (`#646D80`) as a switchable brighter-border theme. Exception: `empty-state-v1` literally specifies `#646D80` for the import dropzone (dashed), `Configure MIDI`, and the empty-library `Import audio` button — those keep `border-control`.
@@ -140,3 +142,12 @@ This file tracks every intentional implementation override and audit guardrail p
 1. **Left Category Nav Width & `Preview` Pill:**
    - *Stitch prototype:* `"Preview"` pill next to `"Tablet Companion"` clipped against the `180px` left nav divider.
    - *Desired:* Widen the Settings category rail to `200px` (or shorten label to **`Companion`** + compact `Preview` pill) so it never clips.
+2. **7C-2 Settings Modal Shell Deltas (2026-12-20):** the shipped modal shell (`SettingsModal.svelte`) intentionally deviates from the `settings-v1` export as follows:
+   - **Output device:** native `<select>` (the repo's existing pattern at `TransportDock.svelte:833`) instead of the export's custom dropdown button.
+   - **`Test Sound` / `Preview Click` omitted:** no IPC exists for them; unwired controls are never shipped.
+   - **Mute toggle buttons added** (`Mute track` / `Mute cues` on each volume row): the export has no mute controls, but the slice handoff requires gain/mute. Buttons keep a constant visible label with `aria-pressed` conveying state (WAI-ARIA toggle-button pattern).
+   - **Tablet Companion category omitted** from the rail: no companion client exists. This also resolves the item-1 clipping concern without shortening any label.
+   - **Four categories header-only on an interim basis:** MIDI controller, Practice defaults, Appearance, and Library & backups render as anchored section headers only; their content lands in slices 7C-3/7C-4.
+   - **Category rail width `200px`** (item 1's widened option).
+   - **Sentence-case labels** per AGENTS.md.
+   - **Per-row hairline dividers not reproduced:** sections carry per-section dividers only.

@@ -3,6 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MixerSettings } from '../api';
 import SettingsModal from './SettingsModal.svelte';
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 describe('SettingsModal', () => {
   let target: HTMLElement;
   let trigger: HTMLButtonElement;
@@ -127,7 +137,7 @@ describe('SettingsModal', () => {
     expect(document.activeElement).toBe(trigger);
   });
 
-  it('when a cancel request arrives, closes the dialog', () => {
+  it('when the browser natively requests dismissal, closes the dialog and returns focus to the trigger', () => {
     trigger.focus();
     const { instance, callbacks } = mountModal();
     instance.open();
@@ -138,6 +148,51 @@ describe('SettingsModal', () => {
 
     expect(dialog().hasAttribute('open')).toBe(false);
     expect(callbacks.onClose).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('when open is requested while the dialog is already open, closing it still returns focus to the original trigger', () => {
+    trigger.focus();
+    const { instance, callbacks } = mountModal();
+    instance.open();
+    flushSync();
+
+    // A second open request while already open (e.g., a double activation of
+    // the settings gear) must be a no-op: the focus-return target captured by
+    // the first open must survive untouched.
+    instance.open();
+    flushSync();
+
+    expect(dialog().hasAttribute('open')).toBe(true);
+
+    dialog().querySelector<HTMLButtonElement>('.modal-close-btn')!.click();
+    flushSync();
+
+    expect(callbacks.onClose).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('when the close control is clicked again after the dialog has closed, does not notify a second time', () => {
+    trigger.focus();
+    const { instance, callbacks } = mountModal();
+    instance.open();
+    flushSync();
+
+    const closeBtn =
+      dialog().querySelector<HTMLButtonElement>('.modal-close-btn')!;
+    closeBtn.click();
+    flushSync();
+    expect(callbacks.onClose).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(trigger);
+
+    // A late second close request (double activation, a stray dismissal
+    // event) must be a no-op: no second notification, and focus stays where
+    // the first close put it.
+    closeBtn.click();
+    flushSync();
+
+    expect(callbacks.onClose).toHaveBeenCalledTimes(1);
+    expect(dialog().hasAttribute('open')).toBe(false);
     expect(document.activeElement).toBe(trigger);
   });
 
@@ -174,7 +229,7 @@ describe('SettingsModal', () => {
     expect(pane.querySelector('#settings-output-select')).not.toBeNull();
   });
 
-  it('renders the current audio settings from props', () => {
+  it('shows the current audio settings when the dialog is opened', () => {
     const { instance } = mountModal({
       mixer: { ...baseMixer, cue_muted: true },
       clickSound: 'Soft',
@@ -221,5 +276,95 @@ describe('SettingsModal', () => {
     expect(
       target.querySelector('.output-dot')?.classList.contains('is-connected'),
     ).toBe(true);
+  });
+
+  it('preserves a second track volume edit even if the first save resolves before the second', async () => {
+    const saves: Array<ReturnType<typeof deferred<void>>> = [];
+    const onUpdateMixer = vi.fn<
+      (patch: Partial<MixerSettings>) => Promise<void>
+    >(() => {
+      const gate = deferred<void>();
+      saves.push(gate);
+      return gate.promise;
+    });
+    const { instance } = mountModal({ onUpdateMixer });
+    instance.open();
+    flushSync();
+
+    const slider = target.querySelector<HTMLInputElement>(
+      '#settings-track-volume',
+    )!;
+
+    slider.value = '0.5';
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(onUpdateMixer).toHaveBeenCalledTimes(1);
+    expect(slider.getAttribute('aria-valuetext')).toBe('50%');
+
+    // A second drag while the first save is still in flight.
+    slider.value = '0.9';
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(onUpdateMixer).toHaveBeenCalledTimes(2);
+    expect(slider.getAttribute('aria-valuetext')).toBe('90%');
+
+    // The earlier save resolves first; the newer edit must not snap back to
+    // the persisted mixer value.
+    saves[0].resolve();
+    await saves[0].promise;
+    flushSync();
+    expect(slider.getAttribute('aria-valuetext')).toBe('90%');
+
+    // Positive control: once the newer save itself resolves, the slider
+    // falls back to the mixer value prop.
+    saves[1].resolve();
+    await saves[1].promise;
+    flushSync();
+    expect(slider.getAttribute('aria-valuetext')).toBe('82%');
+  });
+
+  it('preserves a second metronome and cue volume edit even if the first save resolves before the second', async () => {
+    const saves: Array<ReturnType<typeof deferred<void>>> = [];
+    const onUpdateMixer = vi.fn<
+      (patch: Partial<MixerSettings>) => Promise<void>
+    >(() => {
+      const gate = deferred<void>();
+      saves.push(gate);
+      return gate.promise;
+    });
+    const { instance } = mountModal({ onUpdateMixer });
+    instance.open();
+    flushSync();
+
+    const slider = target.querySelector<HTMLInputElement>(
+      '#settings-cue-volume',
+    )!;
+
+    slider.value = '0.3';
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(onUpdateMixer).toHaveBeenCalledTimes(1);
+    expect(slider.getAttribute('aria-valuetext')).toBe('30%');
+
+    // A second drag while the first save is still in flight.
+    slider.value = '0.7';
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(onUpdateMixer).toHaveBeenCalledTimes(2);
+    expect(slider.getAttribute('aria-valuetext')).toBe('70%');
+
+    // The earlier save resolves first; the newer edit must not snap back to
+    // the persisted mixer value.
+    saves[0].resolve();
+    await saves[0].promise;
+    flushSync();
+    expect(slider.getAttribute('aria-valuetext')).toBe('70%');
+
+    // Positive control: once the newer save itself resolves, the slider
+    // falls back to the mixer value prop.
+    saves[1].resolve();
+    await saves[1].promise;
+    flushSync();
+    expect(slider.getAttribute('aria-valuetext')).toBe('65%');
   });
 });

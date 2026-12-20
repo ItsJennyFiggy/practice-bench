@@ -32,11 +32,21 @@ interface RunOptions {
  *   the previous value in place.
  * - Hydration is best-effort: missing, corrupt, or unreadable values fall
  *   back to defaults without throwing and without setting `error`.
+ * - Write-sequence invariant: ANY write method that mutates in-memory state
+ *   MUST increment #appliedWriteSeq once its persistence IPC succeeds (see
+ *   the field below). Today `setPreferredPort` is the only write path, so
+ *   the invariant is complete — but a future write method that forgets the
+ *   increment silently re-opens the stale-clobber hazard `hydrate()` guards
+ *   against.
  */
 export class SettingsStore {
   #api: SettingsStoreApi;
   #opSeq = 0;
   #errorEpoch = 0;
+  // Currency counter for hydrate()'s overwrite guard: every write method
+  // that mutates in-memory state must increment this after its persistence
+  // IPC succeeds (class doc, write-sequence invariant). Read paths must
+  // never increment it.
   #appliedWriteSeq = 0;
   #writeQueues = new Map<string, Promise<void>>();
 
@@ -107,6 +117,11 @@ export class SettingsStore {
     } catch {
       // Best-effort startup: defaults apply silently.
     }
+    // Accepted tradeoff: the guard is all-or-nothing across keys — a write
+    // to any one key during the read (say, a preferred-port save) also skips
+    // hydrating the remaining keys on this pass, which keep their defaults
+    // until the next hydration. Conservative-safe; per-key tracking was
+    // judged not worth the complexity for this pathological case.
     if (this.#appliedWriteSeq !== appliedWriteSeq) {
       return;
     }
