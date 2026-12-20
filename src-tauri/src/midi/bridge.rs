@@ -41,6 +41,7 @@ pub enum PortReconcileAction {
 pub struct MidiBridgeState {
     status: MidiConnectionState,
     preferred_port: Option<String>,
+    reconnect_suppressed: bool,
     monitor_capacity: usize,
     monitor_log: VecDeque<String>,
 }
@@ -56,6 +57,7 @@ impl MidiBridgeState {
         Self {
             status: MidiConnectionState::Disconnected,
             preferred_port: None,
+            reconnect_suppressed: false,
             monitor_capacity,
             monitor_log: VecDeque::with_capacity(monitor_capacity),
         }
@@ -83,10 +85,29 @@ impl MidiBridgeState {
         self.status = MidiConnectionState::Disconnected;
     }
 
+    /// Marks a user-initiated disconnect: the status drops to `Disconnected`
+    /// and reconcile triggers stay disconnected for the rest of the session
+    /// until an explicit port selection clears the suppression. Disconnects
+    /// driven by `reconcile_ports` itself (hot-unplug) do NOT suppress
+    /// reconnects — only the explicit user disconnect IPC calls this.
+    pub fn mark_user_disconnected(&mut self) {
+        self.status = MidiConnectionState::Disconnected;
+        self.reconnect_suppressed = true;
+    }
+
+    /// Clears the user-disconnect suppression so reconcile can propose
+    /// connections again. Called on explicit port selection.
+    pub fn clear_reconnect_suppression(&mut self) {
+        self.reconnect_suppressed = false;
+    }
+
     /// Reconciles active/preferred MIDI ports for hot-plug handling.
     ///
     /// Transitions to `Disconnected` immediately on `Disconnect`; `Connect(port)` is a proposal
     /// that expects the caller to call `mark_connected(port)` once `open_midi_input` succeeds.
+    /// While a user-initiated disconnect is latched, every reconcile stays
+    /// `Stay` — refreshes, mounts, and hot-plug returns must not silently
+    /// re-connect the port the user just disconnected.
     pub fn reconcile_ports(&mut self, available_ports: &[String]) -> PortReconcileAction {
         match &self.status {
             MidiConnectionState::Connected { port_name } => {
@@ -102,20 +123,25 @@ impl MidiBridgeState {
                 }
                 PortReconcileAction::Stay
             }
-            MidiConnectionState::Disconnected => match &self.preferred_port {
-                Some(pref) => {
-                    if available_ports.contains(pref) {
-                        PortReconcileAction::Connect(pref.clone())
-                    } else {
-                        PortReconcileAction::Stay
-                    }
+            MidiConnectionState::Disconnected => {
+                if self.reconnect_suppressed {
+                    return PortReconcileAction::Stay;
                 }
-                None => available_ports
-                    .first()
-                    .map_or(PortReconcileAction::Stay, |first| {
-                        PortReconcileAction::Connect(first.clone())
-                    }),
-            },
+                match &self.preferred_port {
+                    Some(pref) => {
+                        if available_ports.contains(pref) {
+                            PortReconcileAction::Connect(pref.clone())
+                        } else {
+                            PortReconcileAction::Stay
+                        }
+                    }
+                    None => available_ports
+                        .first()
+                        .map_or(PortReconcileAction::Stay, |first| {
+                            PortReconcileAction::Connect(first.clone())
+                        }),
+                }
+            }
         }
     }
 

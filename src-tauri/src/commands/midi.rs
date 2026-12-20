@@ -91,11 +91,19 @@ pub fn select_midi_port(
     port_name: Option<String>,
 ) -> Result<MidiConnectionState, AppError> {
     let _lifecycle = state.lock_midi_lifecycle()?;
+    select_midi_port_state(&state, port_name)?;
+    reconcile_live_connection(&app, &state)
+}
+
+/// Runtime-side body of the `select_midi_port` IPC, split out for direct
+/// testing: an explicit selection clears any user-disconnect latch (so the
+/// subsequent reconcile may connect again) and updates the preferred port.
+pub fn select_midi_port_state(state: &AppState, port_name: Option<String>) -> Result<(), AppError> {
     state.with_midi_runtime(|rt| {
+        rt.clear_reconnect_suppression();
         rt.set_preferred_port(port_name);
         Ok(())
-    })?;
-    reconcile_live_connection(&app, &state)
+    })
 }
 
 #[tauri::command(async)]
@@ -110,9 +118,17 @@ pub fn reconcile_midi_ports(
 #[tauri::command(async)]
 pub fn disconnect_midi_port(state: State<'_, AppState>) -> Result<MidiConnectionState, AppError> {
     let _lifecycle = state.lock_midi_lifecycle()?;
+    disconnect_midi_port_state(&state)
+}
+
+/// Body of the `disconnect_midi_port` IPC, split out for direct testing:
+/// drops the live session and latches a user-initiated disconnect so reconcile
+/// triggers (refreshes, hot-plug returns, mounts) cannot silently re-connect
+/// the port within this session. An explicit port selection clears the latch.
+pub fn disconnect_midi_port_state(state: &AppState) -> Result<MidiConnectionState, AppError> {
     state.replace_midi_session(None)?;
     state.with_midi_runtime(|rt| {
-        rt.mark_disconnected();
+        rt.mark_user_disconnected();
         Ok(rt.status())
     })
 }

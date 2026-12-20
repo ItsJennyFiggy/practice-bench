@@ -393,11 +393,12 @@
 
   /**
    * Explicit disconnect policy: drop the live session, then clear the saved
-   * preference so the next launch does not re-pin the port. The runtime's
-   * in-memory preference is left as-is (no existing IPC clears it without
-   * also reconciling, which could immediately re-connect), so a manual
-   * refresh may re-connect the previously preferred port within this session
-   * per the standing hot-plug policy. Persist-only-after-runtime-accepts: a
+   * preference so the next launch does not re-pin the port. The disconnect
+   * IPC latches a user-initiated disconnect in the Rust bridge, so reconcile
+   * triggers (modal refresh, Map Mode entry, mount, hot-plug return) stay
+   * disconnected for the rest of the session even though the runtime's
+   * in-memory preference survives; an explicit port selection clears the
+   * latch and reconnects normally. Persist-only-after-runtime-accepts: a
    * failed disconnect leaves the saved preference untouched.
    */
   async function handleDisconnectMidiPort(): Promise<void> {

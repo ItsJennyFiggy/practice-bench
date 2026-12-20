@@ -3084,6 +3084,114 @@ describe('App studio shell behavior', () => {
       });
     });
 
+    it('when the user disconnects and then refreshes the MIDI ports, stays disconnected without re-selecting a port', async () => {
+      apiMocks.listMidiPorts.mockResolvedValue(['Roland FP-60X (USB)']);
+      apiMocks.getMidiStatus.mockResolvedValue({
+        status: { Connected: { port_name: 'Roland FP-60X (USB)' } },
+        preferred_port: 'Roland FP-60X (USB)',
+        monitor_entries: [],
+      });
+      mounted = mount(App, { target });
+      flushSync();
+      openSettingsModal();
+
+      let disconnect: HTMLButtonElement | null = null;
+      await vi.waitFor(() => {
+        disconnect =
+          settingsDialog().querySelector<HTMLButtonElement>('.disconnect-btn');
+        expect(disconnect).not.toBeNull();
+      });
+      disconnect!.click();
+      await vi.waitFor(() => {
+        expect(apiMocks.disconnectMidiPort).toHaveBeenCalledTimes(1);
+      });
+
+      // The latched backend answers the refresh reconcile with a stayed
+      // disconnect; the in-memory preference survives, as in production.
+      apiMocks.reconcileMidiPorts.mockResolvedValue('Disconnected');
+      apiMocks.getMidiStatus.mockResolvedValue({
+        status: 'Disconnected',
+        preferred_port: 'Roland FP-60X (USB)',
+        monitor_entries: [],
+      });
+      apiMocks.listMidiPorts.mockClear();
+      apiMocks.reconcileMidiPorts.mockClear();
+      apiMocks.getMidiStatus.mockClear();
+      apiMocks.selectMidiPort.mockClear();
+
+      const refresh = settingsDialog().querySelector<HTMLButtonElement>(
+        'button[aria-label="Refresh MIDI ports"]',
+      )!;
+      await vi.waitFor(() => {
+        expect(refresh.disabled).toBe(false);
+      });
+      refresh.click();
+
+      // The absence assertion rides inside the same waitFor so it is only
+      // evaluated once the whole refresh flow (ports → reconcile → status)
+      // has run.
+      await vi.waitFor(() => {
+        expect(apiMocks.reconcileMidiPorts).toHaveBeenCalledTimes(1);
+        expect(apiMocks.getMidiStatus).toHaveBeenCalled();
+        expect(apiMocks.selectMidiPort).not.toHaveBeenCalled();
+      });
+
+      await vi.waitFor(() => {
+        const connectionRow = [
+          ...settingsDialog().querySelectorAll<HTMLElement>('.row'),
+        ].find((row) => row.textContent?.includes('Connection'))!;
+        expect(connectionRow.textContent).toContain('Disconnected');
+      });
+    });
+
+    it('when a port is chosen after a user disconnect, requests the explicit connection and persists the preference', async () => {
+      apiMocks.listMidiPorts.mockResolvedValue([
+        'Roland FP-60X (USB)',
+        'KeyLab 61',
+      ]);
+      apiMocks.getMidiStatus.mockResolvedValue({
+        status: { Connected: { port_name: 'Roland FP-60X (USB)' } },
+        preferred_port: 'Roland FP-60X (USB)',
+        monitor_entries: [],
+      });
+      mounted = mount(App, { target });
+      flushSync();
+      openSettingsModal();
+
+      let disconnect: HTMLButtonElement | null = null;
+      await vi.waitFor(() => {
+        disconnect =
+          settingsDialog().querySelector<HTMLButtonElement>('.disconnect-btn');
+        expect(disconnect).not.toBeNull();
+      });
+      disconnect!.click();
+      await vi.waitFor(() => {
+        expect(apiMocks.disconnectMidiPort).toHaveBeenCalledTimes(1);
+      });
+
+      // Explicit re-selection is the latch-clearing path: the runtime must
+      // be asked to connect and the new pin persisted.
+      apiMocks.selectMidiPort.mockResolvedValue({
+        Connected: { port_name: 'KeyLab 61' },
+      });
+      const select = settingsDialog().querySelector<HTMLSelectElement>(
+        '#settings-midi-port-select',
+      )!;
+      await vi.waitFor(() => {
+        expect(select.options.length).toBe(3);
+      });
+      select.value = 'KeyLab 61';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+
+      await vi.waitFor(() => {
+        expect(apiMocks.selectMidiPort).toHaveBeenCalledWith('KeyLab 61');
+        expect(apiMocks.setSetting).toHaveBeenCalledWith(
+          'midi.preferredPort',
+          'KeyLab 61',
+        );
+      });
+    });
+
     it('when the chord window stepper is clicked in the settings modal, persists the new window before applying it to the runtime', async () => {
       mounted = mount(App, { target });
       flushSync();
