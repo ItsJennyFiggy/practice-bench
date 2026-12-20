@@ -58,6 +58,12 @@ export interface PreviewFixture {
   preferredDevice: string | null;
   activeOutput: AudioStreamInfo | null;
   midiMap: PreviewMidiMapState | null;
+  /**
+   * Normal-mode effective bindings for dispatch-feedback echo labels,
+   * rendered without a backend. Only set for previews that model bound
+   * hardware outside Map Mode; Map Mode previews carry their own bindings.
+   */
+  dispatchBindings?: EffectiveMidiBinding[];
   /** Settings-modal MIDI state, rendered without a backend. */
   midiPorts: string[];
   midiConnectionState: MidiConnectionState;
@@ -438,6 +444,45 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
 
   const durationMs = 200_000;
   const midiMap = mode === 'midi-map' ? createMidiMapPreviewState('s1') : null;
+  // The workstation preview models a studio with the controller connected
+  // and four bound transport triggers, so the normal-mode MIDI status block
+  // and the Active MIDI Trigger dispatch feedback (DESIGN.md:483) are
+  // probe-able in a plain browser without a backend.
+  const workstationMidi =
+    mode === 'workstation'
+      ? {
+          midiPorts: ['Roland FP-60X (USB)'],
+          midiConnectionState: {
+            Connected: { port_name: 'Roland FP-60X (USB)' },
+          } as MidiConnectionState,
+          midiPreferredPort: 'Roland FP-60X (USB)',
+          dispatchBindings: PRACTICE_ACTIONS.map((action) => {
+            if (action === 'PlayPause') {
+              return globalBinding(action, {
+                ControlChange: { controller: 66, threshold: 64 },
+              });
+            }
+            if (action === 'PrevCheckpoint') {
+              return globalBinding(action, { Note: 21 });
+            }
+            if (action === 'RestartCheckpoint') {
+              return globalBinding(action, {
+                ControlChange: { controller: 64, threshold: 64 },
+              });
+            }
+            if (action === 'NextCheckpoint') {
+              return globalBinding(action, { Chord: [21, 23] });
+            }
+            return unboundBinding(action);
+          }),
+        }
+      : {
+          midiPorts: midiMap?.ports ?? [],
+          midiConnectionState:
+            midiMap?.connectionState ?? ('Disconnected' as MidiConnectionState),
+          midiPreferredPort: midiMap?.preferredPort ?? null,
+          dispatchBindings: undefined,
+        };
   // The settings preview shows a connected controller with a second port
   // available; Map Mode mirrors its own drawer fixture; every other mode
   // starts disconnected with no ports.
@@ -450,11 +495,7 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
           } as MidiConnectionState,
           midiPreferredPort: 'Roland FP-60X (USB)',
         }
-      : {
-          midiPorts: midiMap?.ports ?? [],
-          midiConnectionState: midiMap?.connectionState ?? 'Disconnected',
-          midiPreferredPort: midiMap?.preferredPort ?? null,
-        };
+      : workstationMidi;
   return {
     mode,
     songs,

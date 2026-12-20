@@ -38,6 +38,11 @@
     settingsOpen?: boolean;
     midiBoundActions?: readonly PracticeAction[];
     midiArmedAction?: string | null;
+    /** Active MIDI Trigger feedback (DESIGN.md:483): the invoked control plus a sequence that re-fires the pulse on retrigger. */
+    midiDispatchPulse?: {
+      readonly action: PracticeAction;
+      readonly seq: number;
+    } | null;
     onToggleSidebar: () => void;
     onTogglePlayPause: () => void;
     onPreviousCheckpoint: () => void;
@@ -71,6 +76,7 @@
     settingsOpen = false,
     midiBoundActions = [],
     midiArmedAction = null,
+    midiDispatchPulse = null,
     onToggleSidebar,
     onTogglePlayPause,
     onPreviousCheckpoint,
@@ -311,6 +317,24 @@
   }
 </script>
 
+<!--
+  Active MIDI Trigger pulse overlay (DESIGN.md:483). The span is keyed on the
+  feedback sequence, so a retrigger recreates it and the CSS animation
+  re-fires instead of being swallowed as a duplicate; the invoked button
+  itself is never recreated, so focus is preserved.
+-->
+{#snippet dispatchPulse(action: PracticeAction, inset: boolean)}
+  {#if midiDispatchPulse?.action === action}
+    {#key midiDispatchPulse.seq}
+      <span
+        class="midi-dispatch-pulse"
+        class:midi-dispatch-pulse-inset={inset}
+        aria-hidden="true"
+      ></span>
+    {/key}
+  {/if}
+{/snippet}
+
 <div class="top-chrome" class:is-rail-collapsed={!sidebarOpen}>
   <div class="chrome-rail-slot" data-tauri-drag-region>
     <div
@@ -394,6 +418,7 @@
             <path d="M4.5 2.75L13 8L4.5 13.25V2.75Z" />
           </svg>
         {/if}
+        {@render dispatchPulse('PlayPause', false)}
       </button>
 
       <div
@@ -428,6 +453,7 @@
           {#if midiMapOpen && isMidiBound('PrevCheckpoint')}
             <span class="midi-bound-dot" aria-hidden="true"></span>
           {/if}
+          {@render dispatchPulse('PrevCheckpoint', true)}
         </button>
 
         <button
@@ -467,6 +493,7 @@
           {#if midiMapOpen && isMidiBound('RestartCheckpoint')}
             <span class="midi-bound-dot" aria-hidden="true"></span>
           {/if}
+          {@render dispatchPulse('RestartCheckpoint', true)}
         </button>
 
         <button
@@ -495,6 +522,7 @@
           {#if midiMapOpen && isMidiBound('NextCheckpoint')}
             <span class="midi-bound-dot" aria-hidden="true"></span>
           {/if}
+          {@render dispatchPulse('NextCheckpoint', true)}
         </button>
       </div>
 
@@ -817,6 +845,7 @@
   }
 
   .play-pause-btn {
+    position: relative;
     width: 34px;
     height: 30px;
     border: 0;
@@ -976,6 +1005,54 @@
   @media (prefers-reduced-motion: reduce) {
     .play-pause-btn.is-midi-armed,
     .seg-nav-btn.is-midi-armed {
+      animation: none;
+    }
+  }
+
+  /*
+   * Active MIDI Trigger dispatch pulse (DESIGN.md:483): a 180ms violet ring
+   * on the invoked control, drawn on an absolutely-positioned overlay span
+   * so it never alters layout geometry or collides with the :focus-visible
+   * outline. Outset ring for the solid amber Play/Pause, inset for the
+   * segmented checkpoint nav buttons — mirroring the Map Mode ring
+   * treatment. The base rule carries the static high-contrast ring; the
+   * animation fades it out, and prefers-reduced-motion kills the animation
+   * so the static ring is the alternative rather than motion.
+   */
+  .midi-dispatch-pulse {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: 0 0 0 2px var(--color-accent-midi);
+    animation: midi-dispatch-pulse-outset var(--motion-midi-pulse) forwards;
+  }
+
+  .midi-dispatch-pulse-inset {
+    box-shadow: inset 0 0 0 2px var(--color-accent-midi);
+    animation-name: midi-dispatch-pulse-inset;
+  }
+
+  @keyframes midi-dispatch-pulse-outset {
+    from {
+      box-shadow: 0 0 0 2px var(--color-accent-midi);
+    }
+    to {
+      box-shadow: 0 0 0 2px transparent;
+    }
+  }
+
+  @keyframes midi-dispatch-pulse-inset {
+    from {
+      box-shadow: inset 0 0 0 2px var(--color-accent-midi);
+    }
+    to {
+      box-shadow: inset 0 0 0 2px transparent;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .midi-dispatch-pulse {
       animation: none;
     }
   }
