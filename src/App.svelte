@@ -5,6 +5,7 @@
     Checkpoint,
     ClickSound,
     MixerSettings,
+    PracticeAction,
     SiblingRelinkCandidate,
     Song,
     Track,
@@ -66,6 +67,10 @@
 
   const isMac =
     typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
+  // Chord-expiry polling cadence while the MIDI listener is live: under the
+  // 80ms chord window so a pending note flushes within one extra tick of its
+  // window elapsing, without busy-looping IPC.
+  const MIDI_EXPIRY_POLL_INTERVAL_MS = 50;
   const previewMode =
     import.meta.env.DEV && typeof window !== 'undefined'
       ? resolvePreviewMode(window.location.search)
@@ -541,6 +546,8 @@
     let disposed = false;
     let unlistenDrop: api.UnlistenFn | null = null;
     let lastInteractionWasKeyboard = false;
+    let expiryPollTimer: ReturnType<typeof setInterval> | null = null;
+    let expiryPollInFlight = false;
 
     const markPointerInteraction = () => {
       lastInteractionWasKeyboard = false;
@@ -559,15 +566,77 @@
       }
     };
 
+    // Normal-mode dispatch: only the four actions with existing transport
+    // semantics route to the shared App handlers (which own the track-ready
+    // and offline guards); the rest stay wire-format-pinned. Gated at callback
+    // time so Map Mode capture owns the input and nothing dispatches after
+    // teardown.
+    const dispatchMidiActions = (actions: readonly PracticeAction[]): void => {
+      if (disposed || midiBindings.mapModeActive) {
+        return;
+      }
+      for (const action of actions) {
+        switch (action) {
+          case 'PlayPause':
+            void handleTogglePlayPause().catch(() => {});
+            break;
+          case 'PrevCheckpoint':
+            void handleTransportNav('prev').catch(() => {});
+            break;
+          case 'RestartCheckpoint':
+            void handleTransportNav('restart').catch(() => {});
+            break;
+          case 'NextCheckpoint':
+            void handleTransportNav('next').catch(() => {});
+            break;
+          case 'PreviousTrack':
+          case 'NextTrack':
+          case 'LoopToggle':
+          case 'MetronomeToggle':
+            break;
+        }
+      }
+    };
+
+    // Chord-expiry polling runs on its own cadence, independent of playback
+    // state. At most one poll is ever in flight so a flushed pending note
+    // cannot double-dispatch under overlapping ticks; teardown clears the
+    // interval, and the dispatch gate drops any result that resolves late.
+    const pollExpiredActions = async (): Promise<void> => {
+      if (expiryPollInFlight) {
+        return;
+      }
+      expiryPollInFlight = true;
+      try {
+        await midi.pollExpiredActions(dispatchMidiActions);
+      } catch {
+        // Poll failures surface through the store's error state; keep polling.
+      } finally {
+        expiryPollInFlight = false;
+      }
+    };
+
+    const listening = midi.startListening({
+      onInput: (result) => midiCapture.handleEvent(result.event),
+      onActions: dispatchMidiActions,
+    });
     void Promise.allSettled([
       refreshWorkspace(),
       audioSettings.refreshOutputDevices(),
       midi.refreshPorts(),
       midi.refreshStatus(),
-      midi.startListening({
-        onInput: (result) => midiCapture.handleEvent(result.event),
-      }),
+      listening,
     ]);
+    void listening
+      .then(() => {
+        if (disposed || !midi.listening) {
+          return;
+        }
+        expiryPollTimer = setInterval(() => {
+          void pollExpiredActions();
+        }, MIDI_EXPIRY_POLL_INTERVAL_MS);
+      })
+      .catch(() => {});
 
     void (async () => {
       try {
@@ -705,6 +774,10 @@
     window.addEventListener('keydown', handleGlobalKeydown);
     return () => {
       disposed = true;
+      if (expiryPollTimer !== null) {
+        clearInterval(expiryPollTimer);
+        expiryPollTimer = null;
+      }
       unlistenDrop?.();
       midi.stopListening();
       midiCapture.dispose();
