@@ -24,14 +24,19 @@
   import { createMidiCaptureSession } from './lib/midi-capture';
   import type { MidiMapScope } from './lib/midi-learn';
   import {
+    createEmptyPreviewMidiMapState,
     createPreviewFixture,
     resolvePreviewMode,
     type PreviewFixture,
+    type PreviewMidiMapState,
   } from './lib/preview-fixtures';
   import { createAudioSettingsStore } from './lib/stores/audio-settings.svelte';
   import { createLibraryStore } from './lib/stores/library.svelte';
   import { createMidiBindingsStore } from './lib/stores/midi-bindings.svelte';
-  import { createMidiStore } from './lib/stores/midi.svelte';
+  import {
+    createMidiStore,
+    midiConnectedPortName,
+  } from './lib/stores/midi.svelte';
   import { createTransportStore } from './lib/stores/transport.svelte';
   import {
     applyTheme,
@@ -93,7 +98,9 @@
 
   let sidebarOpen = $state(true);
   let theme = $state<ThemeMode>(readStoredTheme());
-  let midiMapScope = $state<MidiMapScope>('global');
+  let midiMapScope = $state<MidiMapScope>(
+    previewFixture?.midiMap?.scope ?? 'global',
+  );
   let tracksBySongId = $state<Record<string, Track[]>>(
     previewFixture ? previewFixture.tracksBySongId : {},
   );
@@ -116,6 +123,12 @@
   let confirmDialogEl = $state<HTMLDialogElement | null>(null);
   let dialogReturnTarget: HTMLElement | null = null;
   let previewState = $state<PreviewFixture | null>(previewFixture);
+  /**
+   * Map Mode state preserved when a preview exits Map Mode, so re-entering
+   * restores the fixture's bindings, scope, and ports instead of rebuilding
+   * an empty map. Cleared once restored.
+   */
+  let stashedPreviewMidiMap: PreviewMidiMapState | null = null;
   let tracksSyncSeq = 0;
   let offlineSyncSeq = 0;
   let trackSelectSeq = 0;
@@ -217,17 +230,38 @@
   let activeOutput = $derived(
     previewState ? previewState.activeOutput : audioSettings.activeOutput,
   );
-  let midiMapOpen = $derived(midiBindings.mapModeActive);
+  let previewMidiMap = $derived(previewState?.midiMap ?? null);
+  let midiMapOpen = $derived(
+    previewMidiMap !== null || midiBindings.mapModeActive,
+  );
+  let midiEffectiveBindings = $derived(
+    previewMidiMap?.bindings ?? midiBindings.effectiveBindings,
+  );
+  let midiArmedTarget = $derived(
+    previewMidiMap ? previewMidiMap.armedTarget : midiBindings.armedTarget,
+  );
+  let midiConnectedPort = $derived(
+    previewMidiMap
+      ? midiConnectedPortName(previewMidiMap.connectionState)
+      : midi.connectedPort,
+  );
+  let midiBoundActions = $derived(
+    midiEffectiveBindings
+      .filter((binding) => binding.trigger !== null)
+      .map((binding) => binding.action),
+  );
   let midiBindingsSynced = $derived(
     !midiBindings.loading &&
       midiBindings.activeSongId === (activeSong?.id ?? null),
   );
   let midiBindingsStatus = $derived<'ready' | 'loading' | 'error'>(
-    midiBindingsSynced
+    previewMidiMap !== null
       ? 'ready'
-      : !midiBindings.loading && midiBindings.error !== null
-        ? 'error'
-        : 'loading',
+      : midiBindingsSynced
+        ? 'ready'
+        : !midiBindings.loading && midiBindings.error !== null
+          ? 'error'
+          : 'loading',
   );
   let showInspector = $derived(songs.length > 0 || midiMapOpen);
   let activeErrorMessage = $derived(
@@ -264,6 +298,15 @@
   }
 
   function exitMidiMapMode(restoreFocus = false): void {
+    if (previewState) {
+      if (previewState.midiMap) {
+        // Mirror the production exit, which clears any armed target, while
+        // preserving the fixture map for re-entry.
+        stashedPreviewMidiMap = { ...previewState.midiMap, armedTarget: null };
+      }
+      previewState = { ...previewState, midiMap: null };
+      return;
+    }
     midiBindings.exitMapMode();
     if (restoreFocus) {
       document.getElementById('midi-toggle-btn')?.focus();
@@ -271,14 +314,117 @@
   }
 
   function toggleMidiMapMode(): void {
+    if (previewState) {
+      if (previewState.midiMap) {
+        exitMidiMapMode();
+        return;
+      }
+      previewState = {
+        ...previewState,
+        midiMap: stashedPreviewMidiMap ?? createEmptyPreviewMidiMapState(),
+      };
+      stashedPreviewMidiMap = null;
+      return;
+    }
     if (midiBindings.mapModeActive) {
       exitMidiMapMode(true);
       return;
     }
     midiBindings.enterMapMode();
-    if (!previewState) {
-      void Promise.allSettled([midi.refreshPorts(), midi.refreshStatus()]);
+    void Promise.allSettled([midi.refreshPorts(), midi.refreshStatus()]);
+  }
+
+  /** Enters Map Mode from the empty-state Configure MIDI button (never toggles it closed). */
+  function handleConfigureMidi(): void {
+    if (midiMapOpen) {
+      return;
     }
+    toggleMidiMapMode();
+  }
+
+  /**
+   * Arms an action for an explicit scope, mirroring the fixture state in
+   * previews and delegating to the store otherwise so the store's own
+   * validation (e.g. song-scope arming with no song selected) still surfaces.
+   */
+  function armMidiActionInScope(
+    action: PracticeAction,
+    scope: MidiMapScope,
+  ): void {
+    if (previewState) {
+      if (!previewState.midiMap) {
+        return;
+      }
+      previewState = {
+        ...previewState,
+        midiMap: {
+          ...previewState.midiMap,
+          armedTarget:
+            scope === 'song' && activeSong
+              ? { scope: 'song', songId: activeSong.id, action }
+              : { scope: 'global', songId: null, action },
+        },
+      };
+      return;
+    }
+    if (scope === 'song') {
+      midiBindings.armSongAction(action);
+    } else {
+      midiBindings.armGlobalAction(action);
+    }
+  }
+
+  /**
+   * Dock click-to-arm rule: the current scope is song scope when a song is
+   * selected, otherwise global scope.
+   */
+  function handleDockArmMidiAction(action: PracticeAction): void {
+    armMidiActionInScope(action, activeSong ? 'song' : 'global');
+  }
+
+  function handleCancelMidiArm(): void {
+    if (previewState) {
+      if (!previewState.midiMap) {
+        return;
+      }
+      previewState = {
+        ...previewState,
+        midiMap: { ...previewState.midiMap, armedTarget: null },
+      };
+      return;
+    }
+    midiBindings.cancelArm();
+  }
+
+  /**
+   * Map Mode keys shared by the production and preview keydown handlers:
+   * Escape cancels the armed target (through the same preview-aware handler
+   * the rest of the Map Mode UI uses) or exits Map Mode, and Cmd/Ctrl+M
+   * toggles Map Mode. Callers apply the editable-target guard clauses first.
+   * Returns true when the event was consumed.
+   */
+  function handleMapModeKeys(event: KeyboardEvent): boolean {
+    if (event.key === 'Escape' && midiMapOpen) {
+      event.preventDefault();
+      if (midiArmedTarget !== null) {
+        handleCancelMidiArm();
+      } else {
+        exitMidiMapMode(true);
+      }
+      return true;
+    }
+    if (
+      (event.metaKey || event.ctrlKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      !event.repeat &&
+      event.key.toLowerCase() === 'm'
+    ) {
+      event.preventDefault();
+      toggleMidiMapMode();
+      return true;
+    }
+    return false;
   }
 
   async function syncAllSongTracks(): Promise<void> {
@@ -709,24 +855,7 @@
       ) {
         return;
       }
-      if (event.key === 'Escape' && midiMapOpen) {
-        event.preventDefault();
-        if (midiBindings.armedTarget !== null) {
-          midiBindings.cancelArm();
-        } else {
-          exitMidiMapMode(true);
-        }
-        return;
-      }
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        !event.repeat &&
-        event.key.toLowerCase() === 'm'
-      ) {
-        event.preventDefault();
-        toggleMidiMapMode();
+      if (handleMapModeKeys(event)) {
         return;
       }
       if (
@@ -796,6 +925,37 @@
       });
       window.removeEventListener('keydown', markKeyboardNav, { capture: true });
       window.removeEventListener('keydown', handleGlobalKeydown);
+    };
+  });
+
+  onMount(() => {
+    if (!previewState) {
+      return;
+    }
+    // The production onMount above skips preview fixtures entirely, so the
+    // Map Mode keys are registered here with the same guard clauses and the
+    // shared preview-aware handler; every other shortcut stays
+    // production-only because it drives the backend.
+    const handlePreviewKeydown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || confirmation) {
+        return;
+      }
+      const el = event.target instanceof Element ? event.target : null;
+      const tag = el?.tagName.toLowerCase();
+      if (
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        (el instanceof HTMLElement && el.isContentEditable) ||
+        Boolean(el?.closest('dialog, [role="menu"]'))
+      ) {
+        return;
+      }
+      handleMapModeKeys(event);
+    };
+    window.addEventListener('keydown', handlePreviewKeydown);
+    return () => {
+      window.removeEventListener('keydown', handlePreviewKeydown);
     };
   });
 
@@ -900,10 +1060,16 @@
     if (previewState) {
       const song = previewState.songs.find((s) => s.id === songId);
       const tracks = previewState.tracksBySongId[songId] ?? [];
+      const songChanged = songId !== previewState.activeSongId;
       previewState = {
         ...previewState,
         activeSongId: songId,
         activeTrackId: song?.active_track_id ?? tracks[0]?.id ?? null,
+        // Product decision: armed bindings cancel immediately on song switch.
+        midiMap:
+          songChanged && previewState.midiMap
+            ? { ...previewState.midiMap, armedTarget: null }
+            : previewState.midiMap,
       };
       return;
     }
@@ -1327,7 +1493,11 @@
     {preferredDevice}
     {activeOutput}
     {midiMapOpen}
-    showMidiMap={previewState === null}
+    showMidiMap={previewState === null ||
+      previewMidiMap !== null ||
+      previewState.mode === 'midi-map'}
+    {midiBoundActions}
+    midiArmedAction={midiArmedTarget?.action ?? null}
     initialVolumeOpen={previewState?.initialVolumeOpen ?? false}
     onToggleSidebar={() => {
       sidebarOpen = !sidebarOpen;
@@ -1368,6 +1538,7 @@
     }}
     onToggleMidiMap={toggleMidiMapMode}
     onToggleTheme={toggleTheme}
+    onArmMidiAction={handleDockArmMidiAction}
   />
 
   {#if midiMapOpen}
@@ -1376,10 +1547,10 @@
         <span class="midi-map-banner-dot" aria-hidden="true"></span>
         <span class="midi-map-banner-title">MIDI MAP MODE</span>
         <span class="midi-map-banner-copy">
-          {#if midiBindings.armedTarget}
+          {#if midiArmedTarget}
             Press a MIDI key, chord, or pedal to bind.
           {:else}
-            Select an action in the drawer to bind a MIDI key, chord, or pedal.
+            Click any highlighted control or action row to bind
           {/if}
         </span>
       </div>
@@ -1477,6 +1648,7 @@
         <EmptyState
           isDragOver={isExternalDragOverStage}
           onImportAudio={() => void handleImportAudioDialog().catch(() => {})}
+          onConfigureMidi={handleConfigureMidi}
         />
       {:else}
         <StageHeader
@@ -1660,25 +1832,20 @@
           <MidiMapDrawer
             activeSongId={activeSong?.id ?? null}
             activeSongTitle={activeSong?.title ?? null}
-            effectiveBindings={midiBindings.effectiveBindings}
+            effectiveBindings={midiEffectiveBindings}
             bindingsStatus={midiBindingsStatus}
-            armedTarget={midiBindings.armedTarget}
-            ports={midi.ports}
-            connectionState={midi.status}
-            preferredPort={midi.preferredPort}
-            monitorEntries={midi.monitorEntries}
+            armedTarget={midiArmedTarget}
+            ports={previewMidiMap?.ports ?? midi.ports}
+            connectionState={previewMidiMap?.connectionState ?? midi.status}
+            preferredPort={previewMidiMap?.preferredPort ?? midi.preferredPort}
+            monitorEntries={previewMidiMap?.monitorEntries ??
+              midi.monitorEntries}
             scope={midiMapScope}
             onScopeChange={(next) => {
               midiMapScope = next;
             }}
-            onArmAction={(action, scope) => {
-              if (scope === 'song') {
-                midiBindings.armSongAction(action);
-              } else {
-                midiBindings.armGlobalAction(action);
-              }
-            }}
-            onCancelArm={() => midiBindings.cancelArm()}
+            onArmAction={armMidiActionInScope}
+            onCancelArm={handleCancelMidiArm}
             onClearGlobal={async (action) => {
               clearAllErrors();
               await midiBindings.removeGlobalBinding(action);
@@ -1732,7 +1899,7 @@
         <span class="midi-mode-status">
           <span class="midi-mode-status-dot" aria-hidden="true"></span>
           <span>
-            {#if midiBindings.armedTarget}
+            {#if midiArmedTarget}
               Listening for MIDI input — press Esc to cancel
             {:else}
               MIDI Map Mode — press Esc to exit
@@ -1788,11 +1955,11 @@
         {#if midiMapOpen}
           <span
             class="bottom-output-dot"
-            class:is-midi-connected={midi.connectedPort !== null}
+            class:is-midi-connected={midiConnectedPort !== null}
             aria-hidden="true"
           ></span>
           <span class="bottom-output-name tabular-nums">
-            {midi.connectedPort ?? 'No MIDI input'}
+            {midiConnectedPort ?? 'No MIDI input'}
           </span>
         {:else}
           <span

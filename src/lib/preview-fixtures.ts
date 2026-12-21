@@ -3,13 +3,38 @@ import type {
   AudioStreamInfo,
   Checkpoint,
   ClickSound,
+  MidiConnectionState,
   MixerSettings,
+  MidiTrigger,
+  PracticeAction,
   Song,
   Track,
   WaveformOverview,
 } from './api';
+import type { MidiLearnTarget, MidiMapScope } from './midi-learn';
+import { formatMidiTrigger } from './midi-trigger';
+import {
+  PRACTICE_ACTIONS,
+  type EffectiveMidiBinding,
+} from './stores/midi-bindings.svelte';
 
-export type PreviewMode = 'workstation' | 'empty' | 'offline' | 'popover';
+export type PreviewMode =
+  'workstation' | 'empty' | 'offline' | 'popover' | 'midi-map';
+
+/**
+ * Fixture state for the MIDI Map Mode screen: effective bindings, the armed
+ * learn target, scope, and live-monitor hardware state, all rendered without
+ * a backend.
+ */
+export interface PreviewMidiMapState {
+  bindings: EffectiveMidiBinding[];
+  armedTarget: MidiLearnTarget | null;
+  scope: MidiMapScope;
+  ports: string[];
+  preferredPort: string | null;
+  connectionState: MidiConnectionState;
+  monitorEntries: string[];
+}
 
 export interface PreviewFixture {
   mode: PreviewMode;
@@ -30,6 +55,7 @@ export interface PreviewFixture {
   outputDevices: AudioOutputDeviceInfo[];
   preferredDevice: string | null;
   activeOutput: AudioStreamInfo | null;
+  midiMap: PreviewMidiMapState | null;
 }
 
 export function resolvePreviewMode(search: string): PreviewMode | null {
@@ -39,7 +65,8 @@ export function resolvePreviewMode(search: string): PreviewMode | null {
     raw === 'workstation' ||
     raw === 'empty' ||
     raw === 'offline' ||
-    raw === 'popover'
+    raw === 'popover' ||
+    raw === 'midi-map'
   ) {
     return raw;
   }
@@ -71,6 +98,81 @@ function buildWaveform(durationMs: number): WaveformOverview {
     channels: 2,
     peaks,
     rms,
+  };
+}
+
+function unboundBinding(action: PracticeAction): EffectiveMidiBinding {
+  return {
+    action,
+    origin: 'unbound',
+    trigger: null,
+    label: null,
+    globalTrigger: null,
+    globalLabel: null,
+    songOverride: null,
+  };
+}
+
+function globalBinding(
+  action: PracticeAction,
+  trigger: MidiTrigger,
+): EffectiveMidiBinding {
+  const label = formatMidiTrigger(trigger);
+  return {
+    action,
+    origin: 'global',
+    trigger,
+    label,
+    globalTrigger: trigger,
+    globalLabel: label,
+    songOverride: null,
+  };
+}
+
+/**
+ * Map Mode state with no bindings and no hardware, used when a preview enters
+ * Map Mode from the empty-state Configure MIDI button.
+ */
+export function createEmptyPreviewMidiMapState(): PreviewMidiMapState {
+  return {
+    bindings: PRACTICE_ACTIONS.map(unboundBinding),
+    armedTarget: null,
+    scope: 'global',
+    ports: [],
+    preferredPort: null,
+    connectionState: 'Disconnected',
+    monitorEntries: [],
+  };
+}
+
+/**
+ * Map Mode state mirroring the midi-map-v2 design export: Play/Pause bound to
+ * Sostenuto (CC66) and Next checkpoint bound to the A0 + B0 chord globally,
+ * Previous checkpoint armed for a song-scoped rebind on "Alicia".
+ */
+function createMidiMapPreviewState(activeSongId: string): PreviewMidiMapState {
+  return {
+    bindings: PRACTICE_ACTIONS.map((action) => {
+      if (action === 'PlayPause') {
+        return globalBinding(action, {
+          ControlChange: { controller: 66, threshold: 64 },
+        });
+      }
+      if (action === 'NextCheckpoint') {
+        return globalBinding(action, { Chord: [21, 23] });
+      }
+      return unboundBinding(action);
+    }),
+    armedTarget: {
+      scope: 'song',
+      songId: activeSongId,
+      action: 'PrevCheckpoint',
+    },
+    scope: 'song',
+    ports: ['Roland FP-60X (USB)'],
+    preferredPort: 'Roland FP-60X (USB)',
+    connectionState: { Connected: { port_name: 'Roland FP-60X (USB)' } },
+    monitorEntries: ['Note A0 (Ch 1) vel 64', 'CC 66 (Ch 1) val 127'],
   };
 }
 
@@ -110,6 +212,7 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
       outputDevices,
       preferredDevice: 'Roland FP-60X (USB)',
       activeOutput,
+      midiMap: null,
     };
   }
 
@@ -327,7 +430,7 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
     waveform: buildWaveform(durationMs),
     positionMs: 44_600,
     durationMs,
-    isPlaying: mode === 'popover',
+    isPlaying: mode === 'popover' || mode === 'midi-map',
     offlineTrackIds: mode === 'offline' ? ['t2', 't3'] : [],
     initialVolumeOpen: mode === 'popover',
     mixer: {
@@ -340,5 +443,6 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
     outputDevices,
     preferredDevice: 'Roland FP-60X (USB)',
     activeOutput,
+    midiMap: mode === 'midi-map' ? createMidiMapPreviewState('s1') : null,
   };
 }

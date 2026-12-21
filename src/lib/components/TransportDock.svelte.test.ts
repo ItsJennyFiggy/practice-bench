@@ -21,6 +21,7 @@ describe('TransportDock', () => {
       onRefreshOutputDevices: vi.fn(),
       onToggleMidiMap: vi.fn(),
       onToggleTheme: vi.fn(),
+      onArmMidiAction: vi.fn(),
     };
     mounted = mount(TransportDock, {
       target,
@@ -461,5 +462,235 @@ describe('TransportDock', () => {
   it('hides the MIDI Map toggle button when showMidiMap is false', () => {
     mountDock({ showMidiMap: false });
     expect(target.querySelector('#midi-toggle-btn')).toBeNull();
+  });
+
+  function mappableButtons() {
+    return {
+      play: target.querySelector<HTMLElement>('#play-pause-btn')!,
+      prev: target.querySelector<HTMLElement>(
+        '[data-midi-action="PrevCheckpoint"]',
+      )!,
+      restart: target.querySelector<HTMLElement>(
+        '[data-midi-action="RestartCheckpoint"]',
+      )!,
+      next: target.querySelector<HTMLElement>(
+        '[data-midi-action="NextCheckpoint"]',
+      )!,
+    };
+  }
+
+  // NOTE on style assertions: this repo's vitest setup compiles Svelte
+  // components with external CSS that vitest stubs, so no component <style>
+  // ever reaches the happy-dom document (probed: 0 style elements after
+  // mount) and getComputedStyle cannot see component rules. MIDI state
+  // rendering is therefore asserted through the state classes and DOM
+  // structure; the pixel contract (violet box-shadow rings, zero layout
+  // shift) is verified by the real-browser 1280x800 screenshot comparison.
+
+  it('when MIDI Map Mode is active, highlights all four mappable controls for binding even when unbound', () => {
+    mountDock({ midiMapOpen: true });
+    const { play, prev, restart, next } = mappableButtons();
+
+    for (const btn of [play, prev, restart, next]) {
+      expect(btn.classList.contains('is-midi-mappable')).toBe(true);
+      expect(btn.classList.contains('is-midi-armed')).toBe(false);
+      expect(btn.getAttribute('style')).toBeNull();
+    }
+  });
+
+  it('when a mappable control is bound, renders the corner dot on checkpoint nav buttons but never on Play/Pause', () => {
+    mountDock({
+      midiMapOpen: true,
+      midiBoundActions: ['PlayPause', 'PrevCheckpoint', 'NextCheckpoint'],
+    });
+    const { play, prev, restart, next } = mappableButtons();
+
+    expect(play.classList.contains('is-midi-bound')).toBe(false);
+    expect(play.querySelector('.midi-bound-dot')).toBeNull();
+    expect(prev.classList.contains('is-midi-bound')).toBe(true);
+    expect(prev.querySelector('.midi-bound-dot')).not.toBeNull();
+    expect(next.classList.contains('is-midi-bound')).toBe(true);
+    expect(next.querySelector('.midi-bound-dot')).not.toBeNull();
+    expect(restart.classList.contains('is-midi-bound')).toBe(false);
+    expect(restart.querySelector('.midi-bound-dot')).toBeNull();
+  });
+
+  it('when a control is armed, marks only that control with the armed state', () => {
+    mountDock({ midiMapOpen: true, midiArmedAction: 'PrevCheckpoint' });
+    const first = mappableButtons();
+    expect(first.prev.classList.contains('is-midi-armed')).toBe(true);
+    expect(first.play.classList.contains('is-midi-armed')).toBe(false);
+    expect(first.restart.classList.contains('is-midi-armed')).toBe(false);
+    expect(first.next.classList.contains('is-midi-armed')).toBe(false);
+
+    unmount(mounted!);
+    mounted = null;
+    mountDock({ midiMapOpen: true, midiArmedAction: 'PlayPause' });
+    const second = mappableButtons();
+    expect(second.play.classList.contains('is-midi-armed')).toBe(true);
+    expect(second.prev.classList.contains('is-midi-armed')).toBe(false);
+  });
+
+  it('when MIDI Map Mode is inactive, renders no MIDI state on the mappable controls even when bindings and an armed target exist', () => {
+    mountDock({
+      midiMapOpen: false,
+      midiBoundActions: ['PlayPause', 'PrevCheckpoint'],
+      midiArmedAction: 'NextCheckpoint',
+    });
+    const { play, prev, restart, next } = mappableButtons();
+
+    for (const btn of [play, prev, restart, next]) {
+      expect(btn.classList.contains('is-midi-mappable')).toBe(false);
+      expect(btn.classList.contains('is-midi-bound')).toBe(false);
+      expect(btn.classList.contains('is-midi-armed')).toBe(false);
+      expect(btn.getAttribute('style')).toBeNull();
+      expect(btn.querySelector('.midi-bound-dot')).toBeNull();
+    }
+  });
+
+  it('when the armed action clears, removes the armed state from the control while Map Mode stays active', () => {
+    const props = $state({
+      hasTrack: true,
+      isPlaying: false,
+      positionMs: 0,
+      hasCheckpoints: true,
+      sidebarOpen: true,
+      theme: 'dark' as const,
+      mixer: {
+        track_volume: 0.82,
+        cue_volume: 0.65,
+        track_muted: false,
+        cue_muted: false,
+      },
+      clickSound: 'Woodblock' as const,
+      outputDevices: [],
+      preferredDevice: null,
+      activeOutput: null,
+      midiMapOpen: true,
+      midiArmedAction: 'PrevCheckpoint' as string | null,
+      onToggleSidebar: vi.fn(),
+      onTogglePlayPause: vi.fn(),
+      onPreviousCheckpoint: vi.fn(),
+      onRestartCheckpoint: vi.fn(),
+      onNextCheckpoint: vi.fn(),
+      onUpdateMixer: vi.fn(),
+      onSelectClickSound: vi.fn(),
+      onSelectOutputDevice: vi.fn(),
+      onToggleMidiMap: vi.fn(),
+      onToggleTheme: vi.fn(),
+      onArmMidiAction: vi.fn(),
+    });
+    mounted = mount(TransportDock, { target, props });
+    flushSync();
+    const prev = target.querySelector<HTMLElement>(
+      '[data-midi-action="PrevCheckpoint"]',
+    )!;
+    expect(prev.classList.contains('is-midi-armed')).toBe(true);
+
+    props.midiArmedAction = null;
+    flushSync();
+    expect(prev.classList.contains('is-midi-armed')).toBe(false);
+    expect(prev.classList.contains('is-midi-mappable')).toBe(true);
+  });
+
+  it('in Map Mode, includes bound and armed state in the mappable controls’ accessible names', () => {
+    mountDock({
+      midiMapOpen: true,
+      midiBoundActions: ['PlayPause', 'NextCheckpoint'],
+      midiArmedAction: 'PrevCheckpoint',
+    });
+    const { play, prev, restart, next } = mappableButtons();
+
+    expect(play.getAttribute('aria-label')).toBe('Play — bound to MIDI');
+    expect(prev.getAttribute('aria-label')).toBe(
+      'Previous checkpoint — armed for MIDI learn',
+    );
+    expect(restart.getAttribute('aria-label')).toBe('Restart checkpoint');
+    expect(next.getAttribute('aria-label')).toBe(
+      'Next checkpoint — bound to MIDI',
+    );
+  });
+
+  it('outside Map Mode, keeps the plain accessible names even when controls are bound or armed', () => {
+    mountDock({
+      midiMapOpen: false,
+      midiBoundActions: ['PlayPause', 'NextCheckpoint'],
+      midiArmedAction: 'PrevCheckpoint',
+    });
+    const { play, prev, restart, next } = mappableButtons();
+
+    expect(play.getAttribute('aria-label')).toBe('Play');
+    expect(prev.getAttribute('aria-label')).toBe('Previous checkpoint');
+    expect(restart.getAttribute('aria-label')).toBe('Restart checkpoint');
+    expect(next.getAttribute('aria-label')).toBe('Next checkpoint');
+  });
+
+  it('when MIDI Map Mode is active, clicking a mappable control requests arming that action instead of its transport action', () => {
+    const {
+      onArmMidiAction,
+      onTogglePlayPause,
+      onPreviousCheckpoint,
+      onRestartCheckpoint,
+      onNextCheckpoint,
+    } = mountDock({ midiMapOpen: true });
+    const { play, prev, restart, next } = mappableButtons();
+
+    play.click();
+    expect(onArmMidiAction).toHaveBeenCalledWith('PlayPause');
+    expect(onTogglePlayPause).not.toHaveBeenCalled();
+    prev.click();
+    expect(onArmMidiAction).toHaveBeenCalledWith('PrevCheckpoint');
+    expect(onPreviousCheckpoint).not.toHaveBeenCalled();
+    restart.click();
+    expect(onArmMidiAction).toHaveBeenCalledWith('RestartCheckpoint');
+    expect(onRestartCheckpoint).not.toHaveBeenCalled();
+    next.click();
+    expect(onArmMidiAction).toHaveBeenCalledWith('NextCheckpoint');
+    expect(onNextCheckpoint).not.toHaveBeenCalled();
+    expect(onArmMidiAction).toHaveBeenCalledTimes(4);
+  });
+
+  it('when MIDI Map Mode is inactive, clicking a mappable control performs its transport action and never requests arming', () => {
+    const {
+      onArmMidiAction,
+      onTogglePlayPause,
+      onPreviousCheckpoint,
+      onRestartCheckpoint,
+      onNextCheckpoint,
+    } = mountDock({ midiMapOpen: false });
+    const { play, prev, restart, next } = mappableButtons();
+
+    play.click();
+    prev.click();
+    restart.click();
+    next.click();
+
+    expect(onTogglePlayPause).toHaveBeenCalledTimes(1);
+    expect(onPreviousCheckpoint).toHaveBeenCalledTimes(1);
+    expect(onRestartCheckpoint).toHaveBeenCalledTimes(1);
+    expect(onNextCheckpoint).toHaveBeenCalledTimes(1);
+    expect(onArmMidiAction).not.toHaveBeenCalled();
+  });
+
+  it('when no track is loaded, Map Mode keeps the four mappable controls enabled and undimmed for arming', () => {
+    const { onArmMidiAction, onTogglePlayPause } = mountDock({
+      hasTrack: false,
+      midiMapOpen: true,
+    });
+    const { play, prev, restart, next } = mappableButtons();
+
+    for (const btn of [play, prev, restart, next]) {
+      expect((btn as HTMLButtonElement).disabled).toBe(false);
+    }
+    expect(play.classList.contains('is-dimmed')).toBe(false);
+    expect(
+      target
+        .querySelector('.checkpoint-nav-group')
+        ?.classList.contains('is-dimmed'),
+    ).toBe(false);
+
+    play.click();
+    expect(onArmMidiAction).toHaveBeenCalledWith('PlayPause');
+    expect(onTogglePlayPause).not.toHaveBeenCalled();
   });
 });
