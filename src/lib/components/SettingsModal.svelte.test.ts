@@ -119,9 +119,9 @@ describe('SettingsModal', () => {
     return pane;
   }
 
-  // Pane geometry measured at 1280×800 (?preview=settings, real Chrome,
-  // 7C-4): 474px client vs 597px content (123px overflow). Section content
-  // tops: audio 0, midi 152.58, practice 331.94, appearance 428.33,
+  // Pane geometry measured at 1280×800 (?preview=settings, real Chrome):
+  // 474px client vs 597px content (123px overflow). Section content tops:
+  // audio 0, midi 152.58, practice 331.94, appearance 428.33,
   // library 502.72.
   const MEASURED_CLIENT_HEIGHT = 474;
   const MEASURED_SCROLL_HEIGHT = 597;

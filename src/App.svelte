@@ -468,14 +468,15 @@
   }
 
   /**
-   * Explicit disconnect policy: drop the live session, then clear the saved
-   * preference so the next launch does not re-pin the port. The disconnect
-   * IPC latches a user-initiated disconnect in the Rust bridge, so reconcile
-   * triggers (modal refresh, Map Mode entry, mount, hot-plug return) stay
-   * disconnected for the rest of the session even though the runtime's
-   * in-memory preference survives; an explicit port selection clears the
-   * latch and reconnects normally. Persist-only-after-runtime-accepts: a
-   * failed disconnect leaves the saved preference untouched.
+   * Explicit disconnect policy: drop the live session, latch a
+   * user-initiated disconnect in the Rust bridge, and clear the runtime's
+   * preferred-port pin (the Rust disconnect command resets it to none),
+   * then clear the saved preference so the next launch does not re-pin the
+   * port. While the latch holds, reconcile triggers (modal refresh, Map
+   * Mode entry, mount, hot-plug return) stay disconnected for the rest of
+   * the session; an explicit port selection clears the latch and sets a
+   * fresh pin. Persist-only-after-runtime-accepts: a failed disconnect
+   * leaves the saved preference untouched.
    */
   async function handleDisconnectMidiPort(): Promise<void> {
     if (previewState) {
@@ -523,7 +524,7 @@
    * pickers live here (not in the section) so preview mode never touches
    * Tauri dialogs: in preview the handlers return fixture results, which
    * simulates the section's confirmation/summary states with zero IPC
-   * (DESIGN_DELTAS.md, 7C-4). A dismissed picker resolves null — a clean
+   * (see DESIGN_DELTAS.md). A dismissed picker resolves null — a clean
    * no-op with no error surface. Post-import refreshes mirror the store's
    * own sync plus the app-level track-map/offline refreshes every other
    * library mutation performs.

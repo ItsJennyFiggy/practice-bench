@@ -1,13 +1,13 @@
 /**
- * Scroll-spy machinery for the settings modal's stacked detail pane
- * (extracted from SettingsModal.svelte in 7C-4 to keep the shell lean;
- * mechanism rationale in DESIGN_DELTAS.md, 7C-4 entry).
+ * Scroll-spy machinery for the settings modal's stacked detail pane, split
+ * out of SettingsModal.svelte to keep the shell lean (mechanism rationale in
+ * DESIGN_DELTAS.md).
  *
  * Mechanism: a scroll listener on the pane (chosen over IntersectionObserver
- * in 7C-3b for deterministic tests and an explicit trigger policy)
- * highlighting the last section whose top has crossed a trigger line. The
- * line sweeps from the pane's top edge at rest to its bottom edge at full
- * scroll, proportional to scroll progress — see scrollTriggerOffset.
+ * for deterministic tests and an explicit trigger policy) highlighting the
+ * last section whose top has crossed a trigger line. The line sweeps from
+ * the pane's top edge at rest to its bottom edge at full scroll,
+ * proportional to scroll progress — see scrollTriggerOffset.
  *
  * Why not a fixed ratio: with the pane's short overflow, a fixed line low
  * enough to keep the first section highlighted at rest can never reach the

@@ -3,7 +3,7 @@
   import SegmentedControl from './SegmentedControl.svelte';
 
   // The settings-v1 export depicts a third "System" option; it is deferred
-  // (DESIGN_DELTAS.md, 7C-3a) because ThemeMode today is exactly dark|light.
+  // (see DESIGN_DELTAS.md) because ThemeMode today is exactly dark|light.
   const THEME_OPTIONS: { value: ThemeMode; label: string }[] = [
     { value: 'dark', label: 'Dark Studio' },
     { value: 'light', label: 'Warm Paper Light' },

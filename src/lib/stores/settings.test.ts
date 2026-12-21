@@ -52,8 +52,14 @@ describe('SettingsStore', () => {
     { saved: {}, chord: 80, port: null },
     { saved: { 'midi.chordWindowMs': 'abc' }, chord: 80, port: null },
     { saved: { 'midi.chordWindowMs': '80.5' }, chord: 80, port: null },
+    { saved: { 'midi.chordWindowMs': ' 80 ' }, chord: 80, port: null },
     { saved: { 'midi.chordWindowMs': '-5' }, chord: 80, port: null },
     { saved: { 'midi.chordWindowMs': '501' }, chord: 80, port: null },
+    {
+      saved: { 'midi.chordWindowMs': '99999999999999999999' },
+      chord: 80,
+      port: null,
+    },
     { saved: { 'midi.chordWindowMs': '' }, chord: 80, port: null },
     { saved: { 'midi.preferredPort': '   ' }, chord: 80, port: null },
   ])(

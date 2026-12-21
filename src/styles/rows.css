@@ -1,8 +1,8 @@
 /*
- * Shared settings-row primitives, global by decision (DESIGN_DELTAS.md,
- * 7C-3a): Svelte scoped styles do not cross component boundaries, and the
- * settings modal renders several section components that all use these row
- * patterns. tokens.css remains the only other global sheet.
+ * Shared settings-row primitives, kept global because Svelte scoped styles
+ * do not cross component boundaries and the settings modal renders several
+ * section components that all use these row patterns (recorded in
+ * DESIGN_DELTAS.md). tokens.css remains the only other global sheet.
  */
 
 .row,

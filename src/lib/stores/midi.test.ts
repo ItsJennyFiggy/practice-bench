@@ -352,7 +352,7 @@ describe('MidiStore', () => {
       createFakeApi({ setMidiChordWindow: setWindow }),
     );
 
-    const applied = await store.applyHydratedChordWindow(500);
+    const applied = await store.applyHydratedChordWindow(501);
 
     expect(applied).toBe(false);
     expect(store.chordWindowMs).toBe(80);

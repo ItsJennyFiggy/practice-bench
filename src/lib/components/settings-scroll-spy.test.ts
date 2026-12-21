@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { scrollTriggerOffset } from './settings-scroll-spy';
 
 describe('scrollTriggerOffset', () => {
-  // Geometry measured at 1280×800 (?preview=settings, real Chrome, 7C-4):
+  // Geometry measured at 1280×800 (?preview=settings, real Chrome):
   // pane 474px client vs 597px content (123px overflow).
   const clientHeight = 474;
   const scrollHeight = 597;
