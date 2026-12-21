@@ -19,7 +19,7 @@ import {
 } from './stores/midi-bindings.svelte';
 
 export type PreviewMode =
-  'workstation' | 'empty' | 'offline' | 'popover' | 'midi-map';
+  'workstation' | 'empty' | 'offline' | 'popover' | 'midi-map' | 'settings';
 
 /**
  * Fixture state for the MIDI Map Mode screen: effective bindings, the armed
@@ -50,6 +50,7 @@ export interface PreviewFixture {
   isPlaying: boolean;
   offlineTrackIds: string[];
   initialVolumeOpen: boolean;
+  initialSettingsOpen: boolean;
   mixer: MixerSettings;
   clickSound: ClickSound;
   outputDevices: AudioOutputDeviceInfo[];
@@ -66,7 +67,8 @@ export function resolvePreviewMode(search: string): PreviewMode | null {
     raw === 'empty' ||
     raw === 'offline' ||
     raw === 'popover' ||
-    raw === 'midi-map'
+    raw === 'midi-map' ||
+    raw === 'settings'
   ) {
     return raw;
   }
@@ -202,6 +204,7 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
       isPlaying: false,
       offlineTrackIds: [],
       initialVolumeOpen: false,
+      initialSettingsOpen: false,
       mixer: {
         track_volume: 0.82,
         cue_volume: 0.65,
@@ -433,6 +436,7 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
     isPlaying: mode === 'popover' || mode === 'midi-map',
     offlineTrackIds: mode === 'offline' ? ['t2', 't3'] : [],
     initialVolumeOpen: mode === 'popover',
+    initialSettingsOpen: mode === 'settings',
     mixer: {
       track_volume: 0.82,
       cue_volume: 0.65,

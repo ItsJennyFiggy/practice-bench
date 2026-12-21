@@ -212,6 +212,29 @@ describe('SettingsStore', () => {
     expect(store.preferredPort).toBe('Port B');
   });
 
+  it('keeps an interactive write that lands while the startup read is still pending', async () => {
+    const read = deferred<Record<string, string>>();
+    const setSetting = vi
+      .fn<SettingsStoreApi['setSetting']>()
+      .mockResolvedValue(undefined);
+    const store = createSettingsStore(
+      createFakeApi({ listSettings: () => read.promise, setSetting }),
+    );
+
+    // The startup read hangs past the caller's bound; the session proceeds
+    // and the user saves a port before the read ever resolves.
+    const hydration = store.hydrate();
+    await store.setPreferredPort('Port B');
+    expect(store.preferredPort).toBe('Port B');
+
+    // The hung read finally resolves with the pre-write persisted value; the
+    // late overwrite must not clobber the interactive choice.
+    read.resolve({ 'midi.preferredPort': 'Port A' });
+    await hydration;
+
+    expect(store.preferredPort).toBe('Port B');
+  });
+
   it('when the port preference is cleared, requests deleting the saved value', async () => {
     const setSetting = vi
       .fn<SettingsStoreApi['setSetting']>()

@@ -24,6 +24,8 @@ const apiMocks = vi.hoisted(
       deleteSetting: vi.fn(),
       listAudioOutputDevices: vi.fn(),
       selectAudioOutputDevice: vi.fn(),
+      setMixer: vi.fn(),
+      setClickSound: vi.fn(),
       loadTrackAudio: vi.fn(),
       unloadTrackAudio: vi.fn(),
       addCheckpoint: vi.fn(),
@@ -72,6 +74,8 @@ vi.mock('./lib/api', async () => {
     deleteSetting: apiMocks.deleteSetting,
     listAudioOutputDevices: apiMocks.listAudioOutputDevices,
     selectAudioOutputDevice: apiMocks.selectAudioOutputDevice,
+    setMixer: apiMocks.setMixer,
+    setClickSound: apiMocks.setClickSound,
     loadTrackAudio: apiMocks.loadTrackAudio,
     unloadTrackAudio: apiMocks.unloadTrackAudio,
     addCheckpoint: apiMocks.addCheckpoint,
@@ -214,6 +218,8 @@ describe('App studio shell behavior', () => {
       sample_rate: 48_000,
       channels: 2,
     });
+    apiMocks.setMixer.mockResolvedValue(undefined);
+    apiMocks.setClickSound.mockResolvedValue(undefined);
     apiMocks.listMidiPorts.mockResolvedValue([]);
     apiMocks.getMidiStatus.mockResolvedValue({
       status: 'Disconnected',
@@ -2841,6 +2847,184 @@ describe('App studio shell behavior', () => {
       } finally {
         window.history.replaceState({}, '', '/');
       }
+    });
+  });
+
+  describe('settings modal', () => {
+    function settingsGear(): HTMLButtonElement {
+      return target.querySelector<HTMLButtonElement>('#settings-btn')!;
+    }
+
+    function settingsDialog(): HTMLDialogElement {
+      return target.querySelector<HTMLDialogElement>('dialog.settings-modal')!;
+    }
+
+    function openSettingsModal(): void {
+      const gear = settingsGear();
+      // happy-dom does not move focus on .click() the way a real browser
+      // does, so focus the trigger explicitly before activating it.
+      gear.focus();
+      gear.click();
+      flushSync();
+    }
+
+    it('when the settings gear is clicked, opens the settings modal and moves focus into it', () => {
+      mounted = mount(App, { target });
+      flushSync();
+
+      openSettingsModal();
+
+      const dialog = settingsDialog();
+      expect(dialog.hasAttribute('open')).toBe(true);
+      expect(settingsGear().getAttribute('aria-expanded')).toBe('true');
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    });
+
+    it('when Escape is pressed inside the settings modal, closes it and returns focus to the settings gear', () => {
+      mounted = mount(App, { target });
+      flushSync();
+      openSettingsModal();
+
+      const dialog = settingsDialog();
+      dialog
+        .querySelector<HTMLButtonElement>('.modal-close-btn')!
+        .dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      flushSync();
+
+      expect(dialog.hasAttribute('open')).toBe(false);
+      expect(document.activeElement).toBe(settingsGear());
+      expect(settingsGear().getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('when the settings preview is requested, renders the modal open with the fixture audio state', async () => {
+      window.history.replaceState({}, '', '/?preview=settings');
+      try {
+        mounted = mount(App, { target });
+        flushSync();
+
+        const dialog = settingsDialog();
+        await vi.waitFor(() => {
+          expect(dialog.hasAttribute('open')).toBe(true);
+        });
+        expect(dialog.textContent).toContain('Audio & output');
+        const select = dialog.querySelector<HTMLSelectElement>(
+          '#settings-output-select',
+        )!;
+        expect(select.value).toBe('Roland FP-60X (USB)');
+        expect(dialog.textContent).toContain('48,000 Hz');
+        const selectedPill = [
+          ...dialog.querySelectorAll<HTMLButtonElement>('.segment-btn'),
+        ].find((pill) => pill.getAttribute('aria-pressed') === 'true');
+        expect(selectedPill?.textContent?.trim()).toBe('Woodblock');
+        expect(target.querySelector('.error-strip')).toBeNull();
+        // Preview mode never touches the backend.
+        expect(apiMocks.listAudioOutputDevices).not.toHaveBeenCalled();
+        expect(apiMocks.setClickSound).not.toHaveBeenCalled();
+      } finally {
+        window.history.replaceState({}, '', '/');
+      }
+    });
+
+    it('when a click sound is chosen in the settings modal, requests the click-sound update', async () => {
+      mounted = mount(App, { target });
+      flushSync();
+      openSettingsModal();
+
+      const digital = [
+        ...settingsDialog().querySelectorAll<HTMLButtonElement>('.segment-btn'),
+      ].find((pill) => pill.textContent?.trim() === 'Digital')!;
+      digital.click();
+
+      await vi.waitFor(() => {
+        expect(apiMocks.setClickSound).toHaveBeenCalledWith('Digital');
+      });
+    });
+
+    it('when the track volume slider moves in the settings modal, requests the mixer update', async () => {
+      mounted = mount(App, { target });
+      flushSync();
+      openSettingsModal();
+
+      const slider = settingsDialog().querySelector<HTMLInputElement>(
+        '#settings-track-volume',
+      )!;
+      slider.value = '0.5';
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+
+      await vi.waitFor(() => {
+        expect(apiMocks.setMixer).toHaveBeenCalledWith(
+          expect.objectContaining({ track_volume: 0.5 }),
+        );
+      });
+    });
+
+    it('when the track mute control is clicked in the settings modal, requests the muted mixer update', async () => {
+      mounted = mount(App, { target });
+      flushSync();
+      openSettingsModal();
+
+      const mute = [
+        ...settingsDialog().querySelectorAll<HTMLButtonElement>('.mute-btn'),
+      ].find((button) => button.textContent?.trim() === 'Mute track')!;
+      mute.click();
+
+      await vi.waitFor(() => {
+        expect(apiMocks.setMixer).toHaveBeenCalledWith(
+          expect.objectContaining({ track_muted: true }),
+        );
+      });
+    });
+
+    it('when an output device is chosen in the settings modal, requests that device selection', async () => {
+      apiMocks.listAudioOutputDevices.mockResolvedValue([
+        { name: 'Roland FP-60X (USB)', is_default: true },
+        { name: 'MacBook Pro Speakers', is_default: false },
+      ]);
+      mounted = mount(App, { target });
+      flushSync();
+      openSettingsModal();
+
+      const select = settingsDialog().querySelector<HTMLSelectElement>(
+        '#settings-output-select',
+      )!;
+      await vi.waitFor(() => {
+        expect(select.options.length).toBe(3);
+      });
+      select.value = 'MacBook Pro Speakers';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+
+      await vi.waitFor(() => {
+        expect(apiMocks.selectAudioOutputDevice).toHaveBeenCalledWith(
+          'MacBook Pro Speakers',
+        );
+      });
+    });
+
+    it('when the refresh control is clicked in the settings modal, requests a fresh device list', async () => {
+      mounted = mount(App, { target });
+      flushSync();
+      openSettingsModal();
+
+      const refresh = settingsDialog().querySelector<HTMLButtonElement>(
+        'button[aria-label="Refresh output devices"]',
+      )!;
+      // The control disables while the startup device load is in flight.
+      await vi.waitFor(() => {
+        expect(refresh.disabled).toBe(false);
+      });
+      apiMocks.listAudioOutputDevices.mockClear();
+
+      refresh.click();
+
+      await vi.waitFor(() => {
+        expect(apiMocks.listAudioOutputDevices).toHaveBeenCalledTimes(1);
+      });
     });
   });
 });
