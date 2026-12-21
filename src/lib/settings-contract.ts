@@ -14,8 +14,10 @@
 export const SETTINGS_KEYS = {
   midiChordWindowMs: 'midi.chordWindowMs',
   midiPreferredPort: 'midi.preferredPort',
-  // Reserved for the settings UI slices (7C-2/7C-3); defined now so the key
-  // names are stable before any reader or writer exists.
+  practiceDefaultTrackVolume: 'practice.defaultTrackVolume',
+  practiceDefaultCueVolume: 'practice.defaultCueVolume',
+  // Reserved for later settings UI slices; defined now so the key names are
+  // stable before any reader or writer exists.
   audioOutputDevice: 'audio.outputDevice',
   practiceCountInBeats: 'practice.countInBeats',
 } as const;
@@ -28,6 +30,15 @@ export const SETTINGS_KEYS = {
 export const MIN_CHORD_WINDOW_MS = 0;
 export const MAX_CHORD_WINDOW_MS = 500;
 export const DEFAULT_CHORD_WINDOW_MS = 80;
+
+/**
+ * Factory defaults for the persisted practice default volumes (0–1 gain).
+ * The session mixer starts from the same values (`DEFAULT_MIXER_SETTINGS`
+ * in the audio-settings store imports these), and startup applies the
+ * persisted defaults over them.
+ */
+export const DEFAULT_TRACK_VOLUME = 1;
+export const DEFAULT_CUE_VOLUME = 0.8;
 
 /**
  * Parses a persisted chord window. The encoding is a base-10 integer string
@@ -61,4 +72,23 @@ export function parsePreferredPort(raw: string | undefined): string | null {
   }
   const trimmed = raw.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Parses a persisted default volume. The encoding is a plain decimal string
+ * (`"0.82"`); anything malformed or outside the 0–1 gain range returns `null`
+ * so callers fall back to the factory default silently. The strict decimal
+ * shape round-trips every value `String(value)` produces for slider-stepped
+ * gains while rejecting hand-edited junk (`"abc"`, `""`, `"1.5"`, `"-0.2"`).
+ */
+export function parseVolume01(raw: string | undefined): number | null {
+  if (raw === undefined) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (!/^\d+(\.\d+)?$/.test(trimmed)) {
+    return null;
+  }
+  const value = Number(trimmed);
+  return value <= 1 ? value : null;
 }

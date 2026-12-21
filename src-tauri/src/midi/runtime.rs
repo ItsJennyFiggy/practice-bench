@@ -151,6 +151,14 @@ impl MidiRuntime {
         self.bridge.mark_disconnected();
     }
 
+    pub fn mark_user_disconnected(&mut self) {
+        self.bridge.mark_user_disconnected();
+    }
+
+    pub fn clear_reconnect_suppression(&mut self) {
+        self.bridge.clear_reconnect_suppression();
+    }
+
     pub fn set_bindings(&mut self, bindings: BTreeMap<PracticeAction, MidiTrigger>) {
         self.matcher.set_bindings(bindings);
     }

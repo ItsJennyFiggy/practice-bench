@@ -2,16 +2,6 @@ import { flushSync, mount, unmount, type ComponentProps } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import MidiControllerSection from './MidiControllerSection.svelte';
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
 describe('MidiControllerSection', () => {
   let target: HTMLElement;
   let mounted: ReturnType<typeof mount> | null = null;
@@ -47,10 +37,6 @@ describe('MidiControllerSection', () => {
     )!;
   }
 
-  function scrubber(): HTMLElement {
-    return target.querySelector<HTMLElement>('[role="spinbutton"]')!;
-  }
-
   function stepButton(label: string): HTMLButtonElement {
     return target.querySelector<HTMLButtonElement>(
       `button[aria-label="${label}"]`,
@@ -71,7 +57,7 @@ describe('MidiControllerSection', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows the connected port, its options, and the current chord window', () => {
+  it('shows the connected port, its options, and the connection status', () => {
     mountSection();
 
     expect(portSelect().value).toBe('Roland FP-60X (USB)');
@@ -93,9 +79,6 @@ describe('MidiControllerSection', () => {
     expect(
       connectionRow.querySelector<HTMLButtonElement>('.disconnect-btn'),
     ).not.toBeNull();
-
-    expect(scrubber().textContent?.trim()).toBe('80 ms');
-    expect(scrubber().getAttribute('aria-valuenow')).toBe('80');
   });
 
   it('shows the disconnected state without a disconnect control, keeping a missing preferred port selectable', () => {
@@ -155,83 +138,11 @@ describe('MidiControllerSection', () => {
     expect(callbacks.onRefreshPorts).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
-    { from: 80, label: 'Increase chord window', shift: false, expected: 90 },
-    { from: 80, label: 'Decrease chord window', shift: false, expected: 70 },
-    { from: 80, label: 'Increase chord window', shift: true, expected: 81 },
-    { from: 495, label: 'Increase chord window', shift: false, expected: 500 },
-    { from: 5, label: 'Decrease chord window', shift: false, expected: 0 },
-    { from: 500, label: 'Increase chord window', shift: false, expected: null },
-    { from: 0, label: 'Decrease chord window', shift: false, expected: null },
-  ])(
-    'when the step control is clicked, requests the chord window stepped and clamped to the allowed range (%#)',
-    ({ from, label, shift, expected }) => {
-      const { callbacks } = mountSection({ chordWindowMs: from });
+  it('renders the extracted chord window control with the current window', () => {
+    mountSection({ chordWindowMs: 150 });
 
-      stepButton(label).dispatchEvent(
-        new MouseEvent('click', { bubbles: true, shiftKey: shift }),
-      );
-      flushSync();
-
-      if (expected === null) {
-        expect(callbacks.onChordWindowChange).not.toHaveBeenCalled();
-        expect(scrubber().textContent?.trim()).toBe(`${from} ms`);
-      } else {
-        expect(callbacks.onChordWindowChange).toHaveBeenCalledTimes(1);
-        expect(callbacks.onChordWindowChange).toHaveBeenCalledWith(expected);
-      }
-    },
-  );
-
-  it('when the chord window scrubber steps with the keyboard, requests the stepped window', () => {
-    const { callbacks } = mountSection();
-
-    scrubber().dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }),
-    );
-    flushSync();
-
-    expect(callbacks.onChordWindowChange).toHaveBeenCalledTimes(1);
-    expect(callbacks.onChordWindowChange).toHaveBeenCalledWith(90);
-  });
-
-  it('preserves a second chord window edit even if the first save resolves before the second', async () => {
-    const saves: Array<ReturnType<typeof deferred<void>>> = [];
-    const onChordWindowChange = vi.fn<(windowMs: number) => Promise<void>>(
-      () => {
-        const gate = deferred<void>();
-        saves.push(gate);
-        return gate.promise;
-      },
-    );
-    mountSection({ onChordWindowChange });
-
-    const increase = stepButton('Increase chord window');
-    increase.click();
-    flushSync();
-    expect(onChordWindowChange).toHaveBeenCalledTimes(1);
-    expect(onChordWindowChange).toHaveBeenNthCalledWith(1, 90);
-    expect(scrubber().textContent?.trim()).toBe('90 ms');
-
-    // A second step while the first save is still in flight.
-    increase.click();
-    flushSync();
-    expect(onChordWindowChange).toHaveBeenCalledTimes(2);
-    expect(onChordWindowChange).toHaveBeenNthCalledWith(2, 100);
-    expect(scrubber().textContent?.trim()).toBe('100 ms');
-
-    // The earlier save resolves first; the newer edit must not snap back to
-    // the persisted window.
-    saves[0].resolve();
-    await saves[0].promise;
-    flushSync();
-    expect(scrubber().textContent?.trim()).toBe('100 ms');
-
-    // Positive control: once the newer save itself resolves, the scrubber
-    // falls back to the current window prop.
-    saves[1].resolve();
-    await saves[1].promise;
-    flushSync();
-    expect(scrubber().textContent?.trim()).toBe('80 ms');
+    const scrubber = target.querySelector<HTMLElement>('[role="spinbutton"]')!;
+    expect(scrubber.textContent?.trim()).toBe('150 ms');
+    expect(scrubber.getAttribute('aria-valuenow')).toBe('150');
   });
 });

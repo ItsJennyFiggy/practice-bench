@@ -30,6 +30,7 @@ describe('SettingsModal', () => {
   ) {
     const callbacks = {
       onUpdateMixer: vi.fn(),
+      onDefaultVolumeChange: vi.fn(),
       onSelectClickSound: vi.fn(),
       onSelectOutputDevice: vi.fn(),
       onRefreshOutputDevices: vi.fn(),
@@ -59,6 +60,8 @@ describe('SettingsModal', () => {
         midiConnectedPort: 'Roland FP-60X (USB)',
         midiPreferredPort: 'Roland FP-60X (USB)',
         chordWindowMs: 80,
+        defaultTrackVolume: 0.82,
+        defaultCueVolume: 0.65,
         theme: 'dark',
         ...callbacks,
         ...props,
@@ -77,6 +80,38 @@ describe('SettingsModal', () => {
     return [
       ...target.querySelectorAll<HTMLButtonElement>('.category-btn'),
     ].find((button) => button.textContent?.trim() === label)!;
+  }
+
+  /**
+   * happy-dom has no layout engine, so scroll-spy tests stub the pane's
+   * scroll metrics and every section's bounding rect explicitly.
+   */
+  function stubPaneLayout(options: {
+    scrollTop: number;
+    clientHeight: number;
+    scrollHeight: number;
+    sectionTops: Record<string, number>;
+  }): HTMLElement {
+    const pane = target.querySelector<HTMLElement>('.detail-pane')!;
+    for (const [key, value] of Object.entries({
+      scrollTop: options.scrollTop,
+      clientHeight: options.clientHeight,
+      scrollHeight: options.scrollHeight,
+    })) {
+      Object.defineProperty(pane, key, { value, configurable: true });
+    }
+    vi.spyOn(pane, 'getBoundingClientRect').mockReturnValue({
+      top: 0,
+    } as unknown as DOMRect);
+    for (const section of pane.querySelectorAll<HTMLElement>(
+      '[data-section]',
+    )) {
+      const top = options.sectionTops[section.dataset.section ?? ''];
+      vi.spyOn(section, 'getBoundingClientRect').mockReturnValue({
+        top,
+      } as unknown as DOMRect);
+    }
+    return pane;
   }
 
   beforeEach(() => {
@@ -239,7 +274,112 @@ describe('SettingsModal', () => {
     expect(pane.querySelector('#settings-output-select')).not.toBeNull();
   });
 
-  it('shows the current audio settings when the dialog is opened', () => {
+  it('when the detail pane is scrolled manually, highlights the section crossing the upper trigger line', () => {
+    const { instance } = mountModal();
+    instance.open();
+    flushSync();
+
+    // Layout mirroring the measured 1280×800 pane (474px client, 530px
+    // content, 56px overflow) scrolled to the bottom: the quarter trigger
+    // line (118.5px) falls inside the MIDI section.
+    const pane = stubPaneLayout({
+      scrollTop: 56,
+      clientHeight: 474,
+      scrollHeight: 530,
+      sectionTops: {
+        audio: -56,
+        midi: 96.6,
+        practice: 275.9,
+        appearance: 372.3,
+        library: 446.7,
+      },
+    });
+    pane.dispatchEvent(new Event('scroll'));
+    flushSync();
+
+    expect(categoryButton('MIDI controller').getAttribute('aria-current')).toBe(
+      'page',
+    );
+    expect(
+      categoryButton('Audio & output').getAttribute('aria-current'),
+    ).toBeNull();
+    expect(
+      categoryButton('Practice defaults').getAttribute('aria-current'),
+    ).toBeNull();
+  });
+
+  it('when a rail category is clicked, keeps the clicked highlight even when the pane scroll event follows', () => {
+    const { instance } = mountModal();
+    instance.open();
+    flushSync();
+
+    categoryButton('Practice defaults').click();
+    flushSync();
+    expect(
+      categoryButton('Practice defaults').getAttribute('aria-current'),
+    ).toBe('page');
+
+    // The click's programmatic scroll lands at the pane bottom (short
+    // overflow), where the position-derived section would be MIDI; the
+    // suppression window must keep the clicked highlight.
+    const pane = stubPaneLayout({
+      scrollTop: 56,
+      clientHeight: 474,
+      scrollHeight: 530,
+      sectionTops: {
+        audio: -56,
+        midi: 96.6,
+        practice: 275.9,
+        appearance: 372.3,
+        library: 446.7,
+      },
+    });
+    pane.dispatchEvent(new Event('scroll'));
+    flushSync();
+
+    expect(
+      categoryButton('Practice defaults').getAttribute('aria-current'),
+    ).toBe('page');
+    expect(
+      categoryButton('MIDI controller').getAttribute('aria-current'),
+    ).toBeNull();
+  });
+
+  it('when the user scrolls after a rail click, the highlight follows the scroll position again', () => {
+    const { instance } = mountModal();
+    instance.open();
+    flushSync();
+
+    categoryButton('Practice defaults').click();
+    flushSync();
+
+    // A wheel interaction inside the pane re-enables the scroll-spy
+    // handler immediately, ahead of the scroll it causes.
+    const pane = stubPaneLayout({
+      scrollTop: 0,
+      clientHeight: 474,
+      scrollHeight: 530,
+      sectionTops: {
+        audio: 0,
+        midi: 152.6,
+        practice: 331.9,
+        appearance: 428.3,
+        library: 502.7,
+      },
+    });
+    pane.dispatchEvent(new Event('wheel', { bubbles: true }));
+    pane.dispatchEvent(new Event('scroll'));
+    flushSync();
+
+    expect(categoryButton('Audio & output').getAttribute('aria-current')).toBe(
+      'page',
+    );
+    expect(
+      categoryButton('Practice defaults').getAttribute('aria-current'),
+    ).toBeNull();
+  });
+
+  it('shows the current audio settings and persisted default volumes when the dialog is opened', () => {
     const { instance } = mountModal({
       mixer: { ...baseMixer, cue_muted: true },
       clickSound: 'Soft',
@@ -259,11 +399,6 @@ describe('SettingsModal', () => {
     expect(pressed.length).toBe(1);
     expect(pressed[0].textContent?.trim()).toBe('Soft');
 
-    const pcts = [...target.querySelectorAll<HTMLElement>('.pct')].map((pct) =>
-      pct.textContent?.trim(),
-    );
-    expect(pcts).toEqual(['82%', '65%']);
-
     expect(target.querySelector('.row-value')?.textContent?.trim()).toBe(
       '48,000 Hz',
     );
@@ -281,26 +416,50 @@ describe('SettingsModal', () => {
       'MacBook Pro Speakers',
     ]);
 
-    const muteButtons = [
-      ...target.querySelectorAll<HTMLButtonElement>('.mute-btn'),
-    ];
-    expect(muteButtons[0].getAttribute('aria-pressed')).toBe('false');
-    expect(muteButtons[1].getAttribute('aria-pressed')).toBe('true');
     expect(
       target.querySelector('.status-dot')?.classList.contains('is-connected'),
     ).toBe(true);
+
+    // The default-volume sliders live in the Practice defaults section and
+    // render the persisted defaults, not the live mixer values.
+    const practiceSection = target.querySelector<HTMLElement>(
+      '[data-section="practice"]',
+    )!;
+    const pcts = [...practiceSection.querySelectorAll<HTMLElement>('.pct')].map(
+      (pct) => pct.textContent?.trim(),
+    );
+    expect(pcts).toEqual(['82%', '65%']);
+
+    const muteButtons = [
+      ...practiceSection.querySelectorAll<HTMLButtonElement>('.mute-btn'),
+    ];
+    expect(muteButtons[0].getAttribute('aria-pressed')).toBe('false');
+    expect(muteButtons[1].getAttribute('aria-pressed')).toBe('true');
+
+    // The audio section no longer carries the volume sliders (positive
+    // control above: the same ids render inside the practice section).
+    expect(
+      practiceSection.querySelector('#settings-track-volume'),
+    ).not.toBeNull();
+    expect(
+      practiceSection.querySelector('#settings-cue-volume'),
+    ).not.toBeNull();
+    expect(audioSection.querySelector('#settings-track-volume')).toBeNull();
+    expect(audioSection.querySelector('#settings-cue-volume')).toBeNull();
   });
 
-  it('preserves a second track volume edit even if the first save resolves before the second', async () => {
+  it('preserves a second default track volume edit even if the first save resolves before the second', async () => {
     const saves: Array<ReturnType<typeof deferred<void>>> = [];
-    const onUpdateMixer = vi.fn<
-      (patch: Partial<MixerSettings>) => Promise<void>
+    const onDefaultVolumeChange = vi.fn<
+      (
+        patch: Partial<Pick<MixerSettings, 'track_volume' | 'cue_volume'>>,
+      ) => Promise<void>
     >(() => {
       const gate = deferred<void>();
       saves.push(gate);
       return gate.promise;
     });
-    const { instance } = mountModal({ onUpdateMixer });
+    const { instance } = mountModal({ onDefaultVolumeChange });
     instance.open();
     flushSync();
 
@@ -311,41 +470,44 @@ describe('SettingsModal', () => {
     slider.value = '0.5';
     slider.dispatchEvent(new Event('input', { bubbles: true }));
     flushSync();
-    expect(onUpdateMixer).toHaveBeenCalledTimes(1);
+    expect(onDefaultVolumeChange).toHaveBeenCalledTimes(1);
+    expect(onDefaultVolumeChange).toHaveBeenCalledWith({ track_volume: 0.5 });
     expect(slider.getAttribute('aria-valuetext')).toBe('50%');
 
     // A second drag while the first save is still in flight.
     slider.value = '0.9';
     slider.dispatchEvent(new Event('input', { bubbles: true }));
     flushSync();
-    expect(onUpdateMixer).toHaveBeenCalledTimes(2);
+    expect(onDefaultVolumeChange).toHaveBeenCalledTimes(2);
     expect(slider.getAttribute('aria-valuetext')).toBe('90%');
 
     // The earlier save resolves first; the newer edit must not snap back to
-    // the persisted mixer value.
+    // the persisted default value.
     saves[0].resolve();
     await saves[0].promise;
     flushSync();
     expect(slider.getAttribute('aria-valuetext')).toBe('90%');
 
     // Positive control: once the newer save itself resolves, the slider
-    // falls back to the mixer value prop.
+    // falls back to the default volume prop.
     saves[1].resolve();
     await saves[1].promise;
     flushSync();
     expect(slider.getAttribute('aria-valuetext')).toBe('82%');
   });
 
-  it('preserves a second metronome and cue volume edit even if the first save resolves before the second', async () => {
+  it('preserves a second default cue volume edit even if the first save resolves before the second', async () => {
     const saves: Array<ReturnType<typeof deferred<void>>> = [];
-    const onUpdateMixer = vi.fn<
-      (patch: Partial<MixerSettings>) => Promise<void>
+    const onDefaultVolumeChange = vi.fn<
+      (
+        patch: Partial<Pick<MixerSettings, 'track_volume' | 'cue_volume'>>,
+      ) => Promise<void>
     >(() => {
       const gate = deferred<void>();
       saves.push(gate);
       return gate.promise;
     });
-    const { instance } = mountModal({ onUpdateMixer });
+    const { instance } = mountModal({ onDefaultVolumeChange });
     instance.open();
     flushSync();
 
@@ -356,25 +518,26 @@ describe('SettingsModal', () => {
     slider.value = '0.3';
     slider.dispatchEvent(new Event('input', { bubbles: true }));
     flushSync();
-    expect(onUpdateMixer).toHaveBeenCalledTimes(1);
+    expect(onDefaultVolumeChange).toHaveBeenCalledTimes(1);
+    expect(onDefaultVolumeChange).toHaveBeenCalledWith({ cue_volume: 0.3 });
     expect(slider.getAttribute('aria-valuetext')).toBe('30%');
 
     // A second drag while the first save is still in flight.
     slider.value = '0.7';
     slider.dispatchEvent(new Event('input', { bubbles: true }));
     flushSync();
-    expect(onUpdateMixer).toHaveBeenCalledTimes(2);
+    expect(onDefaultVolumeChange).toHaveBeenCalledTimes(2);
     expect(slider.getAttribute('aria-valuetext')).toBe('70%');
 
     // The earlier save resolves first; the newer edit must not snap back to
-    // the persisted mixer value.
+    // the persisted default value.
     saves[0].resolve();
     await saves[0].promise;
     flushSync();
     expect(slider.getAttribute('aria-valuetext')).toBe('70%');
 
     // Positive control: once the newer save itself resolves, the slider
-    // falls back to the mixer value prop.
+    // falls back to the default volume prop.
     saves[1].resolve();
     await saves[1].promise;
     flushSync();
