@@ -330,7 +330,7 @@ describe('MidiStore', () => {
   });
 
   it('when a chord-expiry poll still in flight at dismissal fails late, the same failure on the next poll still surfaces', async () => {
-    const latePoll = deferred<readonly PracticeAction[]>();
+    const latePoll = deferred<PracticeAction[]>();
     let pollCount = 0;
     const store = createMidiStore(
       createFakeApi({
