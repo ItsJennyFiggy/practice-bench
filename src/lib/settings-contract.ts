@@ -1,0 +1,64 @@
+/**
+ * Persisted-settings contract for the `app_settings` table.
+ *
+ * Keys are namespaced (`<domain>.<setting>`) and values are stored as plain
+ * strings. This module owns the key names, value encodings, and the parsing
+ * rules that decide when a persisted value is trusted; the Rust `midi`
+ * module owns the chord-window range enforcement at the IPC boundary. The
+ * constants below mirror `MIN/MAX/DEFAULT_CHORD_WINDOW_MS` in
+ * `src-tauri/src/midi/matcher.rs`; both sides are checked against
+ * `shared/chord-window-contract.json` by sync tests (`npm test` and
+ * `cargo test`), so drift fails loudly instead of degrading silently.
+ */
+
+export const SETTINGS_KEYS = {
+  midiChordWindowMs: 'midi.chordWindowMs',
+  midiPreferredPort: 'midi.preferredPort',
+  // Reserved for the settings UI slices (7C-2/7C-3); defined now so the key
+  // names are stable before any reader or writer exists.
+  audioOutputDevice: 'audio.outputDevice',
+  practiceCountInBeats: 'practice.countInBeats',
+} as const;
+
+/**
+ * Chord-window bounds in milliseconds — keep synchronized with
+ * `shared/chord-window-contract.json` and Rust `midi::matcher` (enforced by
+ * the sync tests on both sides).
+ */
+export const MIN_CHORD_WINDOW_MS = 0;
+export const MAX_CHORD_WINDOW_MS = 500;
+export const DEFAULT_CHORD_WINDOW_MS = 80;
+
+/**
+ * Parses a persisted chord window. The encoding is a base-10 integer string
+ * (`"80"`). Returns `null` when the value is missing, malformed, non-integer,
+ * or outside the documented range so callers fall back to the default
+ * silently instead of crashing or spamming errors.
+ */
+export function parseChordWindowMs(raw: string | undefined): number | null {
+  if (raw === undefined || !/^\d+$/.test(raw)) {
+    return null;
+  }
+  const value = Number(raw);
+  if (
+    !Number.isSafeInteger(value) ||
+    value < MIN_CHORD_WINDOW_MS ||
+    value > MAX_CHORD_WINDOW_MS
+  ) {
+    return null;
+  }
+  return value;
+}
+
+/**
+ * Parses a persisted preferred MIDI port. The encoding is the verbatim port
+ * name; an absent key or a blank value means no preference (`null`), and a
+ * stored name is trimmed so stray whitespace never breaks exact port matching.
+ */
+export function parsePreferredPort(raw: string | undefined): string | null {
+  if (raw === undefined) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}

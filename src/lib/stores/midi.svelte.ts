@@ -6,8 +6,9 @@ import type {
   MidiStatusSnapshot,
   PracticeAction,
 } from '../api';
+import { DEFAULT_CHORD_WINDOW_MS } from '../settings-contract';
 
-export const DEFAULT_CHORD_WINDOW_MS = 80;
+export { DEFAULT_CHORD_WINDOW_MS };
 export const MAX_MONITOR_ENTRIES = 50;
 
 /** Extracts the connected port name from a connection state snapshot. */
@@ -219,6 +220,24 @@ export class MidiStore {
         this.chordWindowMs = windowMs;
       }),
     );
+  }
+
+  /**
+   * Applies a chord window read from persisted settings at startup. Best-effort
+   * and last-known-good: a rejected update leaves the current value in place,
+   * resolves `false`, and stays out of the error strip so app start stays quiet.
+   */
+  applyHydratedChordWindow(windowMs: number): Promise<boolean> {
+    return this.#enqueue('settings', () =>
+      this.#run(
+        async () => {
+          await this.#api.setMidiChordWindow(windowMs);
+          this.chordWindowMs = windowMs;
+          return true;
+        },
+        { clearExistingError: false, canReportError: () => false },
+      ),
+    ).catch(() => false);
   }
 
   pollExpiredActions(

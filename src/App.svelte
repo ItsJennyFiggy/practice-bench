@@ -37,6 +37,7 @@
     createMidiStore,
     midiConnectedPortName,
   } from './lib/stores/midi.svelte';
+  import { createSettingsStore } from './lib/stores/settings.svelte';
   import { createTransportStore } from './lib/stores/transport.svelte';
   import {
     applyTheme,
@@ -76,6 +77,12 @@
   // 80ms chord window so a pending note flushes within one extra tick of its
   // window elapsing, without busy-looping IPC.
   const MIDI_EXPIRY_POLL_INTERVAL_MS = 50;
+  // Upper bound for the startup settings read before the MIDI listener starts
+  // anyway: a hung `list_settings` IPC must not keep the listener from
+  // starting (the pre-settings behavior listened immediately). Within the
+  // bound, the listener still starts only after the persisted chord window
+  // and preferred port are applied.
+  const SETTINGS_HYDRATION_STARTUP_TIMEOUT_MS = 5000;
   const previewMode =
     import.meta.env.DEV && typeof window !== 'undefined'
       ? resolvePreviewMode(window.location.search)
@@ -89,6 +96,7 @@
   const audioSettings = createAudioSettingsStore(api);
   const midi = createMidiStore(api);
   const midiBindings = createMidiBindingsStore(api);
+  const settings = createSettingsStore(api);
   const midiCapture = createMidiCaptureSession({
     chordWindowMs: () => midi.chordWindowMs,
     onCommit: (trigger) => {
@@ -273,6 +281,7 @@
           audioSettings.error?.message ??
           midi.error?.message ??
           midiBindings.error?.message ??
+          settings.error?.message ??
           null),
   );
 
@@ -283,6 +292,7 @@
     audioSettings.clearError();
     midi.clearError();
     midiBindings.clearError();
+    settings.clearError();
   }
 
   function recordUnexpectedError(error: unknown): void {
@@ -291,7 +301,8 @@
       !transport.error &&
       !audioSettings.error &&
       !midi.error &&
-      !midiBindings.error
+      !midiBindings.error &&
+      !settings.error
     ) {
       actionErrorMessage = api.toAppError(error).message;
     }
@@ -313,6 +324,19 @@
     }
   }
 
+  /**
+   * Hot-plug policy: every port-list refresh re-reconciles the runtime
+   * connection against the preferred port — the preferred port auto-reconnects
+   * when it appears, and the connection is marked disconnected when the active
+   * port vanishes (Rust `PortReconcileAction` semantics). Store errors surface
+   * through the midi store's own error state; each step continues regardless.
+   */
+  async function refreshMidiConnection(): Promise<void> {
+    await midi.refreshPorts().catch(() => {});
+    await midi.reconcilePorts().catch(() => {});
+    await midi.refreshStatus().catch(() => {});
+  }
+
   function toggleMidiMapMode(): void {
     if (previewState) {
       if (previewState.midiMap) {
@@ -331,7 +355,7 @@
       return;
     }
     midiBindings.enterMapMode();
-    void Promise.allSettled([midi.refreshPorts(), midi.refreshStatus()]);
+    void refreshMidiConnection();
   }
 
   /** Enters Map Mode from the empty-state Configure MIDI button (never toggles it closed). */
@@ -693,6 +717,7 @@
     let unlistenDrop: api.UnlistenFn | null = null;
     let lastInteractionWasKeyboard = false;
     let expiryPollTimer: ReturnType<typeof setInterval> | null = null;
+    let hydrationStartupTimer: ReturnType<typeof setTimeout> | null = null;
     let expiryPollInFlight = false;
 
     const markPointerInteraction = () => {
@@ -772,27 +797,73 @@
       }
     };
 
-    const listening = midi.startListening({
-      onInput: (result) => midiCapture.handleEvent(result.event),
-      onActions: dispatchMidiActions,
-    });
+    // Hydration-independent startup loads fire immediately, exactly as before
+    // settings existed, so their error handling never races user actions.
     void Promise.allSettled([
       refreshWorkspace(),
       audioSettings.refreshOutputDevices(),
-      midi.refreshPorts(),
-      midi.refreshStatus(),
-      listening,
     ]);
-    void listening
-      .then(() => {
-        if (disposed || !midi.listening) {
+
+    // Startup ordering: persisted settings hydrate before the MIDI listener
+    // starts, so the capture and dispatch paths never run on defaults when a
+    // saved value exists and the read completes within the startup bound
+    // (SETTINGS_HYDRATION_STARTUP_TIMEOUT_MS). Hydration is best-effort —
+    // missing or corrupt values fall back to defaults silently, and a rejected
+    // runtime update leaves the default window in place without surfacing an
+    // error. The wait is bounded so a hung settings read cannot keep the
+    // listener from starting: when the bound elapses first, the listener
+    // starts on defaults and the persisted values apply on the next launch —
+    // applying them late could override an interactive choice made while the
+    // read was hung.
+    void (async () => {
+      const hydration = settings.hydrate();
+      const hydrationTimedOut = await Promise.race([
+        hydration.then(() => false),
+        new Promise<true>((resolve) => {
+          hydrationStartupTimer = setTimeout(
+            () => resolve(true),
+            SETTINGS_HYDRATION_STARTUP_TIMEOUT_MS,
+          );
+        }),
+      ]);
+      if (hydrationStartupTimer !== null) {
+        clearTimeout(hydrationStartupTimer);
+        hydrationStartupTimer = null;
+      }
+      if (disposed) {
+        return;
+      }
+      if (!hydrationTimedOut) {
+        await midi.applyHydratedChordWindow(settings.chordWindowMs);
+        if (disposed) {
           return;
         }
-        expiryPollTimer = setInterval(() => {
-          void pollExpiredActions();
-        }, MIDI_EXPIRY_POLL_INTERVAL_MS);
-      })
-      .catch(() => {});
+        if (settings.preferredPort !== null) {
+          // Pushing the saved preference through port selection sets the
+          // runtime preference and immediately reconciles (connecting when the
+          // port is present); a failure here must not abort startup.
+          await midi.selectPort(settings.preferredPort).catch(() => {});
+        }
+      }
+      if (disposed) {
+        return;
+      }
+      const listening = midi.startListening({
+        onInput: (result) => midiCapture.handleEvent(result.event),
+        onActions: dispatchMidiActions,
+      });
+      void Promise.allSettled([refreshMidiConnection(), listening]);
+      void listening
+        .then(() => {
+          if (disposed || !midi.listening) {
+            return;
+          }
+          expiryPollTimer = setInterval(() => {
+            void pollExpiredActions();
+          }, MIDI_EXPIRY_POLL_INTERVAL_MS);
+        })
+        .catch(() => {});
+    })();
 
     void (async () => {
       try {
@@ -916,6 +987,10 @@
       if (expiryPollTimer !== null) {
         clearInterval(expiryPollTimer);
         expiryPollTimer = null;
+      }
+      if (hydrationStartupTimer !== null) {
+        clearTimeout(hydrationStartupTimer);
+        hydrationStartupTimer = null;
       }
       unlistenDrop?.();
       midi.stopListening();
@@ -1871,9 +1946,13 @@
             onSelectPort={async (portName) => {
               clearAllErrors();
               await midi.selectPort(portName);
+              // Persist the preference only after the runtime accepts the
+              // selection; a failed persist surfaces via the settings store
+              // error state and leaves the active connection untouched.
+              await settings.setPreferredPort(portName);
             }}
             onRefreshPorts={async () => {
-              await midi.refreshPorts();
+              await refreshMidiConnection();
             }}
           />
         {:else}

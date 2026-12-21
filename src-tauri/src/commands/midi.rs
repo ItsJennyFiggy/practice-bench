@@ -8,6 +8,7 @@ use crate::library::MidiBindingRecord;
 use crate::midi::{
     BindingSpecRow, MidiConnectionState, MidiRuntime, MidiStatusSnapshot, PortReconcileAction,
     PracticeAction, list_midi_input_ports, open_midi_input, resolve_binding_specs,
+    validate_chord_window_ms,
 };
 
 fn to_binding_spec(record: MidiBindingRecord) -> BindingSpecRow {
@@ -130,12 +131,19 @@ pub fn sync_midi_bindings(
     })
 }
 
-#[tauri::command(async)]
-pub fn set_midi_chord_window(state: State<'_, AppState>, window_ms: u64) -> Result<(), AppError> {
+/// Validates the chord window against the documented range before applying it
+/// to the live matcher.
+pub fn set_midi_chord_window_state(state: &AppState, window_ms: u64) -> Result<(), AppError> {
+    let window_ms = validate_chord_window_ms(window_ms)?;
     state.with_midi_runtime(|rt| {
         rt.set_chord_window_ms(window_ms);
         Ok(())
     })
+}
+
+#[tauri::command(async)]
+pub fn set_midi_chord_window(state: State<'_, AppState>, window_ms: u64) -> Result<(), AppError> {
+    set_midi_chord_window_state(&state, window_ms)
 }
 
 #[tauri::command(async)]
