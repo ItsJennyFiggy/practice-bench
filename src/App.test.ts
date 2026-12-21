@@ -3903,6 +3903,44 @@ describe('App studio shell behavior', () => {
       }
     });
 
+    it('when Cmd/Ctrl+M exits Map Mode in the midi-map preview, restores focus to the MIDI Map button without asking the backend to discard buffered chord input', async () => {
+      try {
+        await mountMidiMapPreview();
+        const midiBtn =
+          target.querySelector<HTMLButtonElement>('#midi-toggle-btn')!;
+
+        // Focus inside the drawer so the exit must move focus to the MIDI
+        // Map button rather than finding it there already. The keydown is
+        // dispatched on window, the established wiring for these tests; the
+        // editable-target guards inspect event.target, which is window here.
+        const portSelect = midiPortSelect();
+        portSelect.focus();
+        expect(document.activeElement).toBe(portSelect);
+        expect(document.activeElement).not.toBe(midiBtn);
+
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'm',
+            metaKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        flushSync();
+
+        expect(
+          target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+        ).toBeNull();
+        expect(document.activeElement).toBe(midiBtn);
+        // The exit handler runs synchronously up to any IPC invocation, so
+        // this negative is not vacuous: a pending-note-clear fired on this
+        // path would already have reached the mock.
+        expect(apiMocks.clearPendingMidiNotes).not.toHaveBeenCalled();
+      } finally {
+        window.history.replaceState({}, '', '/');
+      }
+    });
+
     it('when Map Mode is exited in the midi-map preview, closes without asking the backend to discard buffered chord input', async () => {
       window.history.replaceState({}, '', '/?preview=midi-map');
       try {
