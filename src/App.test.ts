@@ -3883,6 +3883,14 @@ describe('App studio shell behavior', () => {
         const midiBtn =
           target.querySelector<HTMLButtonElement>('#midi-toggle-btn')!;
 
+        // Precondition: focus sits on another control inside the drawer, so
+        // the post-condition below proves the exit moved focus to the MIDI
+        // Map button rather than finding it there already.
+        const portSelect = midiPortSelect();
+        portSelect.focus();
+        expect(document.activeElement).toBe(portSelect);
+        expect(document.activeElement).not.toBe(midiBtn);
+
         target.querySelector<HTMLButtonElement>('.midi-map-done-btn')?.click();
         flushSync();
 
