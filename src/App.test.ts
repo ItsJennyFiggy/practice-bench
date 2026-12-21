@@ -1789,9 +1789,8 @@ describe('App studio shell behavior', () => {
       expect(apiMocks.upsertGlobalMidiBinding).not.toHaveBeenCalled();
       expect(apiMocks.upsertSongMidiOverride).not.toHaveBeenCalled();
 
-      // Positive control: after the modal closes, a fresh arm captures only
-      // the new note — the abandoned window's expiry timer committed nothing,
-      // not even into the newer capture.
+      // Positive control: re-arming after the modal closes captures only the
+      // new note after the abandoned window expired without saving.
       target
         .querySelector<HTMLButtonElement>(
           'dialog.settings-modal .modal-close-btn',
