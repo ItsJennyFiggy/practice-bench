@@ -498,4 +498,27 @@ describe('SettingsStore', () => {
 
     expect(store.defaultTrackVolume).toBe(0.3);
   });
+
+  it('keeps an interactive default cue volume change that lands while the startup read is still pending', async () => {
+    const read = deferred<Record<string, string>>();
+    const setSetting = vi
+      .fn<SettingsStoreApi['setSetting']>()
+      .mockResolvedValue(undefined);
+    const store = createSettingsStore(
+      createFakeApi({ listSettings: () => read.promise, setSetting }),
+    );
+
+    // The startup read hangs past the caller's bound; the session proceeds
+    // and the user changes the default cue volume before the read resolves.
+    const hydration = store.hydrate();
+    await store.setDefaultCueVolume(0.35);
+    expect(store.defaultCueVolume).toBe(0.35);
+
+    // The hung read finally resolves with the pre-write persisted value; the
+    // late overwrite must not clobber the interactive choice.
+    read.resolve({ 'practice.defaultCueVolume': '0.9' });
+    await hydration;
+
+    expect(store.defaultCueVolume).toBe(0.35);
+  });
 });
