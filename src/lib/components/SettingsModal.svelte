@@ -147,8 +147,8 @@
     }
   }
 
-  // Scroll-spy lives in settings-scroll-spy.ts (extracted in 7C-4; mechanism
-  // rationale in DESIGN_DELTAS.md). The shell owns the rail-click path.
+  // Scroll-spy lives in settings-scroll-spy.ts (mechanism rationale in
+  // DESIGN_DELTAS.md). The shell owns the rail-click path.
   const scrollSpy = createSettingsScrollSpy({
     getPane: () => paneEl,
     onActivate: (id) => (activeCategory = id as CategoryId),

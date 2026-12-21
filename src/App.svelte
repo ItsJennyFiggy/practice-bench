@@ -524,7 +524,7 @@
    * pickers live here (not in the section) so preview mode never touches
    * Tauri dialogs: in preview the handlers return fixture results, which
    * simulates the section's confirmation/summary states with zero IPC
-   * (DESIGN_DELTAS.md, 7C-4). A dismissed picker resolves null — a clean
+   * (see DESIGN_DELTAS.md). A dismissed picker resolves null — a clean
    * no-op with no error surface. Post-import refreshes mirror the store's
    * own sync plus the app-level track-map/offline refreshes every other
    * library mutation performs.
