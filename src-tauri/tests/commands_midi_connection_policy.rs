@@ -30,6 +30,28 @@ fn disconnect_command_keeps_reconcile_from_reconnecting_the_port() {
 }
 
 #[test]
+fn disconnect_command_clears_the_runtime_preferred_port() {
+    let state = AppState::in_memory().expect("in-memory state");
+    state
+        .with_midi_runtime(|rt| {
+            rt.set_preferred_port(Some("Roland FP-60X".to_string()));
+            rt.mark_connected("Roland FP-60X");
+            Ok(())
+        })
+        .expect("seed runtime");
+
+    disconnect_midi_port_state(&state).expect("disconnect");
+
+    // The explicit disconnect clears the runtime pin, so a later status
+    // refresh reports no preferred port and cannot resurrect the stale pin.
+    let snapshot = state
+        .with_midi_runtime(|rt| Ok(rt.status_snapshot()))
+        .expect("snapshot");
+    assert_eq!(snapshot.preferred_port, None);
+    assert_eq!(snapshot.status, MidiConnectionState::Disconnected);
+}
+
+#[test]
 fn explicit_selection_after_disconnect_reconnects_on_reconcile() {
     let state = AppState::in_memory().expect("in-memory state");
     state

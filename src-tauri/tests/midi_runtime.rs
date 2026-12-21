@@ -136,3 +136,32 @@ fn poll_expired_flushes_unmatched_chord_prefix_single_note() {
     assert_eq!(runtime.poll_expired(100), vec![PracticeAction::PlayPause]);
     assert!(runtime.poll_expired(200).is_empty());
 }
+
+#[test]
+fn clear_pending_notes_drops_buffered_chord_input_so_it_never_dispatches() {
+    let mut runtime = MidiRuntime::new();
+    let mut bindings = std::collections::BTreeMap::new();
+    bindings.insert(PracticeAction::PlayPause, MidiTrigger::Note(60));
+    bindings.insert(
+        PracticeAction::NextCheckpoint,
+        MidiTrigger::chord(vec![60, 64]).expect("chord"),
+    );
+    runtime.set_bindings(bindings);
+
+    // Chord-member input buffers instead of dispatching (Map Mode input).
+    let buffered = runtime.ingest_raw_bytes(&[0x90, 60, 90], 0);
+    assert!(buffered.triggered_actions.is_empty());
+
+    // Exiting Map Mode clears the buffer: the elapsed window must not flush it.
+    runtime.clear_pending_notes();
+    assert!(runtime.poll_expired(1000).is_empty());
+
+    // Positive control: fresh post-exit input still matches and dispatches.
+    let first = runtime.ingest_raw_bytes(&[0x90, 60, 90], 2000);
+    assert!(first.triggered_actions.is_empty());
+    let second = runtime.ingest_raw_bytes(&[0x90, 64, 90], 2050);
+    assert_eq!(
+        second.triggered_actions,
+        vec![PracticeAction::NextCheckpoint]
+    );
+}

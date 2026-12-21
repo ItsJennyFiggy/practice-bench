@@ -225,6 +225,12 @@ impl MidiMatcher {
         self.chord_window_ms = chord_window_ms;
     }
 
+    /// Drops buffered chord-member notes, e.g. when Map Mode exits so input
+    /// captured while mapping never dispatches afterwards.
+    pub fn clear_pending_notes(&mut self) {
+        self.pending_notes.clear();
+    }
+
     /// Consumes raw MIDI bytes at `now_ms`, returning any triggered actions in deterministic order.
     pub fn handle_raw(&mut self, bytes: &[u8], now_ms: u64) -> Vec<PracticeAction> {
         let mut actions = self.poll_expired(now_ms);
