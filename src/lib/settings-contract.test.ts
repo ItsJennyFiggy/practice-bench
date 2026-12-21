@@ -4,6 +4,7 @@ import {
   DEFAULT_CHORD_WINDOW_MS,
   MAX_CHORD_WINDOW_MS,
   MIN_CHORD_WINDOW_MS,
+  parseChordWindowMs,
   parseVolume01,
 } from './settings-contract';
 
@@ -14,6 +15,16 @@ describe('chord-window contract', () => {
     expect(DEFAULT_CHORD_WINDOW_MS).toBe(
       chordWindowContract.defaultChordWindowMs,
     );
+  });
+});
+
+describe('parseChordWindowMs', () => {
+  it('rejects a whitespace-padded value instead of trimming it', () => {
+    expect(parseChordWindowMs(' 80 ')).toBeNull();
+
+    // Positive control: the same parser accepts the unpadded value, so the
+    // rejection above is strict matching rather than a dead parser.
+    expect(parseChordWindowMs('80')).toBe(80);
   });
 });
 
