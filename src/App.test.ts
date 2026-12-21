@@ -1710,7 +1710,7 @@ describe('App studio shell behavior', () => {
       });
     });
 
-    it('when a key is pressed while the settings modal is open over an armed Map Mode, saves nothing and clears the armed prompt even though the same key saves the binding after the modal closes', async () => {
+    it('when a key is pressed while the settings modal is open over an armed Map Mode, saves nothing and clears the armed prompt even though re-arming after the modal closes saves the next keypress', async () => {
       await mountWithSong();
       await openMapMode();
       await armAction('Play / Pause');
@@ -1722,7 +1722,7 @@ describe('App studio shell behavior', () => {
         expect(
           target.querySelector('dialog.settings-modal')?.hasAttribute('open'),
         ).toBe(true);
-        // Opening Settings cancelled the arm synchronously.
+        // Opening Settings cleared the arm.
         expect(
           target.querySelector('.midi-map-banner-copy')?.textContent?.trim(),
         ).toBe('Click any highlighted control or action row to bind');
@@ -1735,7 +1735,8 @@ describe('App studio shell behavior', () => {
       await waitOutMidiHazardWindow();
       expect(apiMocks.upsertGlobalMidiBinding).not.toHaveBeenCalled();
 
-      // Positive control: after the modal closes, the same key saves.
+      // Positive control: re-arming after the modal closes lets the next
+      // keypress save.
       target
         .querySelector<HTMLButtonElement>(
           'dialog.settings-modal .modal-close-btn',
@@ -1758,7 +1759,7 @@ describe('App studio shell behavior', () => {
       });
     });
 
-    it('when the settings modal opens with a keypress still pending, the pending notes save nothing even though a fresh capture after the modal closes saves only the new note', async () => {
+    it('when the settings modal opens with a keypress still pending, the pending notes save nothing even though re-arming after the modal closes saves only the next new note', async () => {
       vi.useFakeTimers();
       await mountWithSong();
       await openMapMode();
@@ -1777,8 +1778,8 @@ describe('App studio shell behavior', () => {
         ).toBe(true);
       });
 
-      // Further notes arrive while the modal is open; the capture was
-      // cancelled synchronously at open time, so they cannot accumulate.
+      // Further notes arrive while the modal is open; Opening Settings
+      // cancelled capture, so they cannot accumulate.
       emit({ NoteOn: { channel: 0, note: 64, velocity: 90 } });
       emit({ NoteOn: { channel: 0, note: 67, velocity: 90 } });
 
