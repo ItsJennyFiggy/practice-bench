@@ -1710,7 +1710,7 @@ describe('App studio shell behavior', () => {
       });
     });
 
-    it('when a key is pressed while the settings modal is open over an armed Map Mode, still saves the captured binding', async () => {
+    it('when a key is pressed while the settings modal is open over an armed Map Mode, saves nothing and clears the armed prompt even though the same key saves the binding after the modal closes', async () => {
       await mountWithSong();
       await openMapMode();
       await armAction('Play / Pause');
@@ -1722,8 +1722,32 @@ describe('App studio shell behavior', () => {
         expect(
           target.querySelector('dialog.settings-modal')?.hasAttribute('open'),
         ).toBe(true);
+        // Opening Settings cancelled the arm synchronously.
+        expect(
+          target.querySelector('.midi-map-banner-copy')?.textContent?.trim(),
+        ).toBe('Click any highlighted control or action row to bind');
       });
 
+      emit({ NoteOn: { channel: 0, note: 60, velocity: 90 } });
+
+      // Negative asserted outside any waitFor, only after the full hazard
+      // window has elapsed, so a late commit cannot slip through.
+      await waitOutMidiHazardWindow();
+      expect(apiMocks.upsertGlobalMidiBinding).not.toHaveBeenCalled();
+
+      // Positive control: after the modal closes, the same key saves.
+      target
+        .querySelector<HTMLButtonElement>(
+          'dialog.settings-modal .modal-close-btn',
+        )!
+        .click();
+      flushSync();
+      await vi.waitFor(() => {
+        expect(
+          target.querySelector('dialog.settings-modal')?.hasAttribute('open'),
+        ).toBe(false);
+      });
+      await armAction('Play / Pause');
       emit({ NoteOn: { channel: 0, note: 60, velocity: 90 } });
 
       await vi.waitFor(() => {
@@ -1732,6 +1756,62 @@ describe('App studio shell behavior', () => {
           '{"Note":60}',
         );
       });
+    });
+
+    it('when the settings modal opens with a keypress still pending, the pending notes save nothing even though a fresh capture after the modal closes saves only the new note', async () => {
+      vi.useFakeTimers();
+      await mountWithSong();
+      await openMapMode();
+      await armAction('Play / Pause');
+
+      // The first note opens the chord window; Settings opens before any
+      // timer advances, so the window cannot expire before the cancellation.
+      emit({ NoteOn: { channel: 0, note: 60, velocity: 90 } });
+      const gear = target.querySelector<HTMLButtonElement>('#settings-btn')!;
+      gear.focus();
+      gear.click();
+      flushSync();
+      await vi.waitFor(() => {
+        expect(
+          target.querySelector('dialog.settings-modal')?.hasAttribute('open'),
+        ).toBe(true);
+      });
+
+      // Further notes arrive while the modal is open; the capture was
+      // cancelled synchronously at open time, so they cannot accumulate.
+      emit({ NoteOn: { channel: 0, note: 64, velocity: 90 } });
+      emit({ NoteOn: { channel: 0, note: 67, velocity: 90 } });
+
+      // Advance beyond the old chord-window expiry and the hazard window;
+      // the negatives stay outside any waitFor.
+      await vi.advanceTimersByTimeAsync(300);
+      expect(apiMocks.upsertGlobalMidiBinding).not.toHaveBeenCalled();
+      expect(apiMocks.upsertSongMidiOverride).not.toHaveBeenCalled();
+
+      // Positive control: after the modal closes, a fresh arm captures only
+      // the new note — the abandoned window's expiry timer committed nothing,
+      // not even into the newer capture.
+      target
+        .querySelector<HTMLButtonElement>(
+          'dialog.settings-modal .modal-close-btn',
+        )!
+        .click();
+      flushSync();
+      await vi.waitFor(() => {
+        expect(
+          target.querySelector('dialog.settings-modal')?.hasAttribute('open'),
+        ).toBe(false);
+      });
+      await armAction('Play / Pause');
+      emit({ NoteOn: { channel: 0, note: 61, velocity: 90 } });
+      await vi.advanceTimersByTimeAsync(200);
+      await vi.waitFor(() => {
+        expect(apiMocks.upsertGlobalMidiBinding).toHaveBeenCalledWith(
+          'PlayPause',
+          '{"Note":61}',
+        );
+      });
+      expect(apiMocks.upsertGlobalMidiBinding).toHaveBeenCalledTimes(1);
     });
 
     it('when a chord window is saved, the learn capture uses the saved window instead of the default', async () => {
@@ -3960,6 +4040,54 @@ describe('App studio shell behavior', () => {
         ).toBeNull();
         expect(apiMocks.clearPendingMidiNotes).not.toHaveBeenCalled();
         expect(apiMocks.listSongs).not.toHaveBeenCalled();
+      } finally {
+        window.history.replaceState({}, '', '/');
+      }
+    });
+
+    it('when the settings modal opens in the midi-map preview, clears the armed control without any backend call', async () => {
+      window.history.replaceState({}, '', '/?preview=midi-map');
+      try {
+        await mountMidiMapPreview();
+        // The fixture arms Previous checkpoint for the song scope.
+        expect(
+          dockButton('PrevCheckpoint').classList.contains('is-midi-armed'),
+        ).toBe(true);
+        expect(
+          target.querySelector('.midi-map-banner-copy')?.textContent?.trim(),
+        ).toBe('Press a MIDI key, chord, or pedal to bind.');
+
+        const gear = target.querySelector<HTMLButtonElement>('#settings-btn')!;
+        gear.focus();
+        gear.click();
+        flushSync();
+        await vi.waitFor(() => {
+          expect(
+            target.querySelector('dialog.settings-modal')?.hasAttribute('open'),
+          ).toBe(true);
+          // Opening Settings cleared the fixture's armed target.
+          expect(
+            dockButton('PrevCheckpoint').classList.contains('is-midi-armed'),
+          ).toBe(false);
+          expect(
+            drawerRow('PrevCheckpoint')?.querySelector('.listening-pill'),
+          ).toBeNull();
+          expect(
+            target.querySelector('.midi-map-banner-copy')?.textContent?.trim(),
+          ).toBe('Click any highlighted control or action row to bind');
+        });
+
+        // The modal-open landing and the previously-armed assertions above
+        // are the positive controls, so the absences below are not vacuous;
+        // they are asserted after the standard MIDI hazard window, outside
+        // any waitFor. Preview mode never touches the backend.
+        await waitOutMidiHazardWindow();
+        for (const [name, mockFn] of Object.entries(apiMocks)) {
+          expect(
+            mockFn.mock.calls.length,
+            `${name} must stay uncalled in preview`,
+          ).toBe(0);
+        }
       } finally {
         window.history.replaceState({}, '', '/');
       }
