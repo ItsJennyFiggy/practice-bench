@@ -371,7 +371,14 @@
     }
   }
 
+  /**
+   * Opening Settings cancels any armed MIDI capture synchronously — the store
+   * arm, the pending chord buffer, and the capture session's armed flag — so
+   * no binding can commit while the modal is open. The device listener keeps
+   * running; only capture is cancelled, so the live monitor stays up.
+   */
   function openSettings(): void {
+    cancelArmedCapture();
     settingsOpen = true;
     settingsModalEl?.open();
   }
@@ -1497,7 +1504,7 @@
       if (track.song_id === library.activeSongId) {
         await library.selectTrack(track.id);
       } else {
-        cancelArmedCaptureOnSongChange();
+        cancelArmedCapture();
         await api.setActiveTrack(track.song_id, track.id);
         if (seq !== trackSelectSeq) {
           return;
@@ -1514,8 +1521,25 @@
     }
   }
 
-  /** Cancels any armed MIDI target and abandons pending capture input the moment the song selection changes. */
-  function cancelArmedCaptureOnSongChange(): void {
+  /**
+   * Cancels any armed MIDI target and abandons pending capture input the
+   * moment the song selection changes or Settings opens, so no binding
+   * commits across either transition. Preview fixtures clear their own armed
+   * target and return before any store call; production disarms the store and
+   * the capture session synchronously (the device listener keeps running for
+   * the live monitor).
+   */
+  function cancelArmedCapture(): void {
+    if (previewState) {
+      if (!previewState.midiMap) {
+        return;
+      }
+      previewState = {
+        ...previewState,
+        midiMap: { ...previewState.midiMap, armedTarget: null },
+      };
+      return;
+    }
     midiBindings.cancelArm();
     midiCapture.reset();
     midiCapture.setArmed(false);
@@ -1539,7 +1563,7 @@
       return;
     }
     if (songId !== library.activeSongId) {
-      cancelArmedCaptureOnSongChange();
+      cancelArmedCapture();
     }
     const seq = ++trackSelectSeq;
     clearAllErrors();
@@ -1628,7 +1652,7 @@
       return;
     }
     if (songId === library.activeSongId) {
-      cancelArmedCaptureOnSongChange();
+      cancelArmedCapture();
     }
     clearAllErrors();
     try {
@@ -1838,10 +1862,13 @@
   // time so Map Mode capture owns the input (midiMapOpen is the preview-aware
   // derived, identical to the store flag in production), any open modal —
   // the settings dialog or a confirmation dialog — keeps transport actions
-  // inert while raw MIDI input stays live (matching the keyboard shortcut
-  // gate at handleGlobalKeydown), and nothing dispatches after teardown.
-  // Available routed actions also fire the Active MIDI Trigger feedback
-  // (DESIGN.md:483).
+  // inert (matching the keyboard shortcut gate at handleGlobalKeydown), and
+  // nothing dispatches after teardown. The device listener itself keeps
+  // running while a modal is open, so the live monitor still appends raw
+  // input; opening Settings separately cancels any armed learn capture
+  // synchronously (cancelArmedCapture), so no binding commits while that
+  // modal is open. Available routed actions also fire the Active MIDI
+  // Trigger feedback (DESIGN.md:483).
   const dispatchMidiActions = (actions: readonly PracticeAction[]): void => {
     if (disposed || midiMapOpen || confirmation || settingsOpen) {
       return;
