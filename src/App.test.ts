@@ -4202,7 +4202,9 @@ describe('App studio shell behavior', () => {
           'midi.preferredPort',
         );
       });
-      // The runtime disconnect must land before the saved preference clears.
+      // The runtime disconnect must be requested before the saved preference
+      // clears; invocationCallOrder proves request order, not settlement
+      // order.
       expect(
         apiMocks.disconnectMidiPort.mock.invocationCallOrder[0],
       ).toBeLessThan(apiMocks.deleteSetting.mock.invocationCallOrder[0]);
