@@ -3932,9 +3932,12 @@ describe('App studio shell behavior', () => {
           target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
         ).toBeNull();
         expect(document.activeElement).toBe(midiBtn);
-        // The exit handler runs synchronously up to any IPC invocation, so
-        // this negative is not vacuous: a pending-note-clear fired on this
-        // path would already have reached the mock.
+        // The drawer-closed assertion above is the positive control: the exit
+        // handler ran, so this negative is not vacuous. The negative itself
+        // is asserted only after the standard MIDI hazard window has elapsed,
+        // outside any waitFor, so a pending-note-clear fired on this path —
+        // even one deferred to a microtask — has already reached the mock.
+        await waitOutMidiHazardWindow();
         expect(apiMocks.clearPendingMidiNotes).not.toHaveBeenCalled();
       } finally {
         window.history.replaceState({}, '', '/');
