@@ -38,7 +38,10 @@
   } from './lib/preview-fixtures';
   import { createAudioSettingsStore } from './lib/stores/audio-settings.svelte';
   import { createLibraryStore } from './lib/stores/library.svelte';
-  import { createMidiBindingsStore } from './lib/stores/midi-bindings.svelte';
+  import {
+    createMidiBindingsStore,
+    type EffectiveMidiBinding,
+  } from './lib/stores/midi-bindings.svelte';
   import {
     createMidiStore,
     midiConnectedPortName,
@@ -558,6 +561,12 @@
         stashedPreviewMidiMap = { ...previewState.midiMap, armedTarget: null };
       }
       previewState = { ...previewState, midiMap: null };
+      // The preview exit returns before the production teardown below (no
+      // store exit, no clear_pending_midi_notes IPC), but focus restoration
+      // is backend-free and must not be dropped on this path.
+      if (restoreFocus) {
+        document.getElementById('midi-toggle-btn')?.focus();
+      }
       return;
     }
     midiBindings.exitMapMode();
@@ -644,11 +653,14 @@
   }
 
   /**
-   * Dock click-to-arm rule: the current scope is song scope when a song is
-   * selected, otherwise global scope.
+   * Dock click-to-arm rule: the dock arms at the drawer's current scope
+   * setting (midiMapScope), so the armed row always matches the visible
+   * scope tab — Global Defaults arms globally, This Song arms for the song —
+   * and the stored scope governs even while the drawer is closed. No hidden
+   * arms: the dock ring, bottom banner, and drawer row always agree.
    */
   function handleDockArmMidiAction(action: PracticeAction): void {
-    armMidiActionInScope(action, activeSong ? 'song' : 'global');
+    armMidiActionInScope(action, midiMapScope);
   }
 
   function handleCancelMidiArm(): void {
@@ -663,6 +675,131 @@
       return;
     }
     midiBindings.cancelArm();
+  }
+
+  /**
+   * Map Mode drawer handlers. Like their settings-modal siblings, preview
+   * fixtures mutate fixture state and return before any store call, so a
+   * preview URL opened inside a live Tauri dev shell invokes zero real IPC
+   * or persisted mutations; production delegates to the stores.
+   */
+  function patchPreviewMapBinding(
+    action: PracticeAction,
+    patch: (binding: EffectiveMidiBinding) => EffectiveMidiBinding,
+  ): void {
+    if (!previewState?.midiMap) {
+      return;
+    }
+    previewState = {
+      ...previewState,
+      midiMap: {
+        ...previewState.midiMap,
+        bindings: previewState.midiMap.bindings.map((binding) =>
+          binding.action === action ? patch(binding) : binding,
+        ),
+      },
+    };
+  }
+
+  async function handleClearGlobalBinding(
+    action: PracticeAction,
+  ): Promise<void> {
+    if (previewState) {
+      patchPreviewMapBinding(action, (binding) => ({
+        ...binding,
+        origin: binding.origin === 'global' ? 'unbound' : binding.origin,
+        trigger: binding.origin === 'global' ? null : binding.trigger,
+        label: binding.origin === 'global' ? null : binding.label,
+        globalTrigger: null,
+        globalLabel: null,
+      }));
+      return;
+    }
+    clearAllErrors();
+    await midiBindings.removeGlobalBinding(action);
+  }
+
+  async function handleDisableForSong(action: PracticeAction): Promise<void> {
+    if (!activeSong) {
+      return;
+    }
+    if (previewState) {
+      const songId = activeSong.id;
+      patchPreviewMapBinding(action, (binding) => ({
+        ...binding,
+        origin: 'disabled',
+        trigger: null,
+        label: null,
+        songOverride: {
+          id: `preview-override-${action}`,
+          song_id: songId,
+          action,
+          trigger_spec: null,
+          disabled: true,
+        },
+      }));
+      return;
+    }
+    clearAllErrors();
+    await midiBindings.saveSongOverride({
+      songId: activeSong.id,
+      action,
+      disabled: true,
+    });
+  }
+
+  async function handleResetSongOverride(
+    action: PracticeAction,
+  ): Promise<void> {
+    if (!activeSong) {
+      return;
+    }
+    if (previewState) {
+      patchPreviewMapBinding(action, (binding) => ({
+        ...binding,
+        origin: binding.globalTrigger !== null ? 'global' : 'unbound',
+        trigger: binding.globalTrigger,
+        label: binding.globalLabel,
+        songOverride: null,
+      }));
+      return;
+    }
+    clearAllErrors();
+    await midiBindings.resetSongOverride(activeSong.id, action);
+  }
+
+  async function handleMapSelectPort(portName: string | null): Promise<void> {
+    if (previewState) {
+      previewState = {
+        ...previewState,
+        midiPreferredPort: portName,
+        midiConnectionState: portName
+          ? { Connected: { port_name: portName } }
+          : 'Disconnected',
+        midiMap: previewState.midiMap
+          ? {
+              ...previewState.midiMap,
+              preferredPort: portName,
+              connectionState: portName
+                ? { Connected: { port_name: portName } }
+                : 'Disconnected',
+            }
+          : null,
+      };
+      return;
+    }
+    clearAllErrors();
+    await midi.selectPort(portName);
+    // Persist the preference only after the runtime accepts the selection;
+    // a failed persist surfaces via the settings store error state and
+    // leaves the active connection untouched.
+    await settings.setPreferredPort(portName);
+  }
+
+  async function handleMapRefreshPorts(): Promise<void> {
+    if (!previewState) {
+      await refreshMidiConnection();
+    }
   }
 
   /**
@@ -2226,39 +2363,11 @@
             }}
             onArmAction={armMidiActionInScope}
             onCancelArm={handleCancelMidiArm}
-            onClearGlobal={async (action) => {
-              clearAllErrors();
-              await midiBindings.removeGlobalBinding(action);
-            }}
-            onDisableForSong={async (action) => {
-              if (!activeSong) {
-                return;
-              }
-              clearAllErrors();
-              await midiBindings.saveSongOverride({
-                songId: activeSong.id,
-                action,
-                disabled: true,
-              });
-            }}
-            onResetSongOverride={async (action) => {
-              if (!activeSong) {
-                return;
-              }
-              clearAllErrors();
-              await midiBindings.resetSongOverride(activeSong.id, action);
-            }}
-            onSelectPort={async (portName) => {
-              clearAllErrors();
-              await midi.selectPort(portName);
-              // Persist the preference only after the runtime accepts the
-              // selection; a failed persist surfaces via the settings store
-              // error state and leaves the active connection untouched.
-              await settings.setPreferredPort(portName);
-            }}
-            onRefreshPorts={async () => {
-              await refreshMidiConnection();
-            }}
+            onClearGlobal={handleClearGlobalBinding}
+            onDisableForSong={handleDisableForSong}
+            onResetSongOverride={handleResetSongOverride}
+            onSelectPort={handleMapSelectPort}
+            onRefreshPorts={handleMapRefreshPorts}
           />
         {:else}
           <CheckpointsPanel
