@@ -4328,14 +4328,26 @@ describe('App studio shell behavior', () => {
       });
       refresh.click();
 
-      // The absence assertion rides inside the same waitFor so it is only
-      // evaluated once the whole refresh flow (ports → reconcile → status)
-      // has run.
+      // Positive controls: the whole refresh flow (ports → reconcile →
+      // status) has run.
       await vi.waitFor(() => {
         expect(apiMocks.reconcileMidiPorts).toHaveBeenCalledTimes(1);
         expect(apiMocks.getMidiStatus).toHaveBeenCalled();
-        expect(apiMocks.selectMidiPort).not.toHaveBeenCalled();
       });
+
+      // The negative assertion waits out the standard MIDI hazard window
+      // (the 80ms chord simultaneity window plus one 50ms chord-expiry poll
+      // tick) and sits outside vi.waitFor, which resolves on its first
+      // passing poll. What this proves: no selectMidiPort invocation during
+      // the refresh flow — ports, reconcile, and status are sequentially
+      // awaited store calls, and the path contains no timers (the only
+      // timers in App.svelte are the onMount expiry-poll and hydration
+      // startup timers; the stores define none) — and none within the hazard
+      // window. Residual: a hypothetical future call delayed by a timer
+      // beyond the window would not be caught by this assertion; no such
+      // timer exists in the current production path.
+      await waitOutMidiHazardWindow();
+      expect(apiMocks.selectMidiPort).not.toHaveBeenCalled();
 
       await vi.waitFor(() => {
         const connectionRow = [
