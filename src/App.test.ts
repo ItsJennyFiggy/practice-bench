@@ -3157,8 +3157,9 @@ describe('App studio shell behavior', () => {
       }
 
       // Hazard: close the window while the listen start is still in flight;
-      // the poll cadence must never start once it resolves late.
+      // the listen mock is cleared so the wait below needs this mount's call.
       apiMocks.pollExpiredMidiActions.mockClear();
+      apiMocks.listenMidiInput.mockClear();
       const listenGate = deferred<() => void>();
       apiMocks.listenMidiInput.mockImplementation(() => listenGate.promise);
       mounted = mount(App, { target });
