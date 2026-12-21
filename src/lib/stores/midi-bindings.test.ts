@@ -1,9 +1,34 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { MidiBindingRecord, PracticeAction } from '../api';
 import {
+  PRACTICE_ACTIONS,
   createMidiBindingsStore,
   type MidiBindingsApi,
 } from './midi-bindings.svelte';
+
+/**
+ * Runtime pin of the canonical PascalCase wire format, cross-checked against
+ * the `PracticeAction` union in `../api` at compile time: `satisfies` rejects
+ * any string outside the union, and `UncoveredAction` fails `npm run check`
+ * if the union ever gains a member missing from this list.
+ */
+const CANONICAL_PRACTICE_ACTIONS = [
+  'PlayPause',
+  'PreviousTrack',
+  'NextTrack',
+  'LoopToggle',
+  'PrevCheckpoint',
+  'RestartCheckpoint',
+  'NextCheckpoint',
+  'MetronomeToggle',
+] as const satisfies readonly PracticeAction[];
+
+type UncoveredAction = Exclude<
+  PracticeAction,
+  (typeof CANONICAL_PRACTICE_ACTIONS)[number]
+>;
+const allUnionMembersCovered: UncoveredAction extends never ? true : never =
+  true;
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -606,7 +631,40 @@ describe('MidiBindingsStore', () => {
     expect(store.error).toBeNull();
   });
 
-  it('keeps listening for a global MIDI binding even when switching to another song', async () => {
+  it('stops listening for a global MIDI binding the moment another song is selected, before the new song’s bindings finish loading', async () => {
+    const song2Load = deferred<MidiBindingRecord[]>();
+    const store = createMidiBindingsStore(
+      createFakeApi({
+        listMidiBindings: (songId) =>
+          songId === 'song-2' ? song2Load.promise : Promise.resolve([]),
+        syncMidiBindings: async () => undefined,
+      }),
+    );
+
+    await store.loadForSong('song-1');
+    store.enterMapMode();
+    store.armGlobalAction('PlayPause');
+    expect(store.armedTarget).not.toBeNull();
+
+    const pending = store.loadForSong('song-2');
+    // Cancelled synchronously at selection-change time, not after the load.
+    expect(store.armedTarget).toBeNull();
+
+    song2Load.resolve([]);
+    await pending;
+    expect(store.armedTarget).toBeNull();
+    expect(store.mapModeActive).toBe(true);
+
+    // Positive control: map mode is still live and a fresh arm sticks.
+    expect(store.armGlobalAction('LoopToggle')).toBe(true);
+    expect(store.armedTarget).toEqual({
+      scope: 'global',
+      songId: null,
+      action: 'LoopToggle',
+    });
+  });
+
+  it('keeps listening for a global MIDI binding when the same song’s bindings are reloaded', async () => {
     const store = createMidiBindingsStore(
       createFakeApi({
         listMidiBindings: async () => [],
@@ -618,12 +676,17 @@ describe('MidiBindingsStore', () => {
     store.enterMapMode();
     store.armGlobalAction('PlayPause');
 
-    await store.loadForSong('song-2');
+    await store.loadForSong('song-1');
 
     expect(store.armedTarget).toEqual({
       scope: 'global',
       songId: null,
       action: 'PlayPause',
     });
+  });
+
+  it('lists exactly the eight canonical PascalCase practice actions of the IPC contract', () => {
+    expect(allUnionMembersCovered).toBe(true);
+    expect([...PRACTICE_ACTIONS]).toEqual([...CANONICAL_PRACTICE_ACTIONS]);
   });
 });

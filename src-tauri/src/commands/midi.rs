@@ -8,6 +8,7 @@ use crate::library::MidiBindingRecord;
 use crate::midi::{
     BindingSpecRow, MidiConnectionState, MidiRuntime, MidiStatusSnapshot, PortReconcileAction,
     PracticeAction, list_midi_input_ports, open_midi_input, resolve_binding_specs,
+    validate_chord_window_ms,
 };
 
 fn to_binding_spec(record: MidiBindingRecord) -> BindingSpecRow {
@@ -90,11 +91,19 @@ pub fn select_midi_port(
     port_name: Option<String>,
 ) -> Result<MidiConnectionState, AppError> {
     let _lifecycle = state.lock_midi_lifecycle()?;
+    select_midi_port_state(&state, port_name)?;
+    reconcile_live_connection(&app, &state)
+}
+
+/// Runtime-side body of the `select_midi_port` IPC, split out for direct
+/// testing: an explicit selection clears any user-disconnect latch (so the
+/// subsequent reconcile may connect again) and updates the preferred port.
+pub fn select_midi_port_state(state: &AppState, port_name: Option<String>) -> Result<(), AppError> {
     state.with_midi_runtime(|rt| {
+        rt.clear_reconnect_suppression();
         rt.set_preferred_port(port_name);
         Ok(())
-    })?;
-    reconcile_live_connection(&app, &state)
+    })
 }
 
 #[tauri::command(async)]
@@ -109,9 +118,20 @@ pub fn reconcile_midi_ports(
 #[tauri::command(async)]
 pub fn disconnect_midi_port(state: State<'_, AppState>) -> Result<MidiConnectionState, AppError> {
     let _lifecycle = state.lock_midi_lifecycle()?;
+    disconnect_midi_port_state(&state)
+}
+
+/// Body of the `disconnect_midi_port` IPC, split out for direct testing:
+/// drops the live session, latches a user-initiated disconnect so reconcile
+/// triggers (refreshes, hot-plug returns, mounts) cannot silently re-connect
+/// the port within this session, and clears the runtime's preferred-port pin
+/// so a later status refresh cannot resurrect the stale pin in the UI. An
+/// explicit port selection clears the latch and sets a fresh pin.
+pub fn disconnect_midi_port_state(state: &AppState) -> Result<MidiConnectionState, AppError> {
     state.replace_midi_session(None)?;
     state.with_midi_runtime(|rt| {
-        rt.mark_disconnected();
+        rt.mark_user_disconnected();
+        rt.set_preferred_port(None);
         Ok(rt.status())
     })
 }
@@ -130,12 +150,19 @@ pub fn sync_midi_bindings(
     })
 }
 
-#[tauri::command(async)]
-pub fn set_midi_chord_window(state: State<'_, AppState>, window_ms: u64) -> Result<(), AppError> {
+/// Validates the chord window against the documented range before applying it
+/// to the live matcher.
+pub fn set_midi_chord_window_state(state: &AppState, window_ms: u64) -> Result<(), AppError> {
+    let window_ms = validate_chord_window_ms(window_ms)?;
     state.with_midi_runtime(|rt| {
         rt.set_chord_window_ms(window_ms);
         Ok(())
     })
+}
+
+#[tauri::command(async)]
+pub fn set_midi_chord_window(state: State<'_, AppState>, window_ms: u64) -> Result<(), AppError> {
+    set_midi_chord_window_state(&state, window_ms)
 }
 
 #[tauri::command(async)]
@@ -144,4 +171,19 @@ pub fn poll_expired_midi_actions(
 ) -> Result<Vec<PracticeAction>, AppError> {
     let now_ms = state.midi_now_ms();
     state.with_midi_runtime(|rt| Ok(rt.poll_expired(now_ms)))
+}
+
+/// Body of the `clear_pending_midi_notes` IPC, split out for direct testing:
+/// drops chord-member input the matcher buffered while Map Mode was open so
+/// it can never dispatch after the user exits Map Mode.
+pub fn clear_pending_midi_notes_state(state: &AppState) -> Result<(), AppError> {
+    state.with_midi_runtime(|rt| {
+        rt.clear_pending_notes();
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+pub fn clear_pending_midi_notes(state: State<'_, AppState>) -> Result<(), AppError> {
+    clear_pending_midi_notes_state(&state)
 }

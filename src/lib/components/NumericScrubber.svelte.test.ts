@@ -82,6 +82,38 @@ describe('NumericScrubber', () => {
     expect(onCommit).toHaveBeenNthCalledWith(3, 101);
   });
 
+  it('when a drag-scrub ends on the scrubber, the trailing click does not open text editing', async () => {
+    const { onCommit } = mountScrubber();
+    const button = target.querySelector<HTMLButtonElement>(
+      '[role="spinbutton"]',
+    )!;
+
+    dispatchPointer(button, 'pointerdown', { clientX: 50, clientY: 50 });
+    dispatchPointer(window, 'pointermove', { clientX: 70, clientY: 50 });
+    dispatchPointer(window, 'pointerup', { clientX: 70, clientY: 50 });
+    // Real browsers dispatch the trailing click in a later task, after
+    // microtasks have run; emulate that ordering so a microtask-based guard
+    // reset cannot hide the hazard.
+    await Promise.resolve();
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    flushSync();
+
+    // Positive control: the drag itself committed, so the absence below is
+    // not vacuous.
+    expect(onCommit).toHaveBeenCalledWith(105);
+    expect(target.querySelector('input')).toBeNull();
+    expect(target.querySelector('[role="spinbutton"]')).not.toBeNull();
+
+    // Positive control: a plain press-and-click afterwards still opens the
+    // editor.
+    dispatchPointer(button, 'pointerdown', { clientX: 10, clientY: 10 });
+    dispatchPointer(window, 'pointerup', { clientX: 10, clientY: 10 });
+    await Promise.resolve();
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    flushSync();
+    expect(target.querySelector('input')).not.toBeNull();
+  });
+
   it('uses smaller steps across a wider drag threshold when holding Shift mid-drag', () => {
     const { onCommit } = mountScrubber({
       label: 'Playback speed',

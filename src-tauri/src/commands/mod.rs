@@ -131,6 +131,24 @@ impl From<MidiBridgeError> for AppError {
     }
 }
 
+impl From<crate::midi::InvalidTriggerSpec> for AppError {
+    fn from(err: crate::midi::InvalidTriggerSpec) -> Self {
+        Self {
+            code: AppErrorCode::InvalidInput,
+            message: err.to_string(),
+        }
+    }
+}
+
+impl From<crate::midi::InvalidChordWindow> for AppError {
+    fn from(err: crate::midi::InvalidChordWindow) -> Self {
+        Self {
+            code: AppErrorCode::InvalidInput,
+            message: err.to_string(),
+        }
+    }
+}
+
 /// Thread-safe backend state managed by Tauri for IPC command handlers.
 pub struct AppState {
     library: Mutex<LibraryStore>,

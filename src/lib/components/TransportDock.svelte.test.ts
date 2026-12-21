@@ -1,6 +1,17 @@
 import { flushSync, mount, tick, unmount, type ComponentProps } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MixerSettings, PracticeAction } from '../api';
 import TransportDock from './TransportDock.svelte';
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 describe('TransportDock', () => {
   let target: HTMLElement;
@@ -21,6 +32,8 @@ describe('TransportDock', () => {
       onRefreshOutputDevices: vi.fn(),
       onToggleMidiMap: vi.fn(),
       onToggleTheme: vi.fn(),
+      onOpenSettings: vi.fn(),
+      onArmMidiAction: vi.fn(),
     };
     mounted = mount(TransportDock, {
       target,
@@ -143,6 +156,7 @@ describe('TransportDock', () => {
       onSelectOutputDevice: vi.fn(),
       onToggleMidiMap: vi.fn(),
       onToggleTheme: vi.fn(),
+      onOpenSettings: vi.fn(),
     });
     mounted = mount(TransportDock, { target, props: reactiveProps });
     flushSync();
@@ -186,6 +200,7 @@ describe('TransportDock', () => {
       onSelectOutputDevice: vi.fn(),
       onToggleMidiMap: vi.fn(),
       onToggleTheme: vi.fn(),
+      onOpenSettings: vi.fn(),
     });
     mounted = mount(TransportDock, { target, props: reactiveProps });
     flushSync();
@@ -321,6 +336,51 @@ describe('TransportDock', () => {
     expect(slider.style.getPropertyValue('--control-value')).toBe('0.82');
   });
 
+  it('preserves a second track volume edit even if the first save resolves before the second', async () => {
+    const saves: Array<ReturnType<typeof deferred<void>>> = [];
+    const onUpdateMixer = vi.fn<
+      (patch: Partial<MixerSettings>) => Promise<void>
+    >(() => {
+      const gate = deferred<void>();
+      saves.push(gate);
+      return gate.promise;
+    });
+    mountDock({ onUpdateMixer });
+    target.querySelector<HTMLButtonElement>('#volume-btn')?.click();
+    await tick();
+
+    const slider = target.querySelector<HTMLInputElement>(
+      '#track-volume-slider',
+    )!;
+
+    slider.value = '0.5';
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(onUpdateMixer).toHaveBeenCalledTimes(1);
+    expect(slider.getAttribute('aria-valuetext')).toBe('50%');
+
+    // A second drag while the first save is still in flight.
+    slider.value = '0.9';
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(onUpdateMixer).toHaveBeenCalledTimes(2);
+    expect(slider.getAttribute('aria-valuetext')).toBe('90%');
+
+    // The earlier save resolves first; the newer edit must not snap back to
+    // the persisted mixer value.
+    saves[0].resolve();
+    await saves[0].promise;
+    flushSync();
+    expect(slider.getAttribute('aria-valuetext')).toBe('90%');
+
+    // Positive control: once the newer save itself resolves, the slider
+    // falls back to the mixer value prop.
+    saves[1].resolve();
+    await saves[1].promise;
+    flushSync();
+    expect(slider.getAttribute('aria-valuetext')).toBe('82%');
+  });
+
   it('mutes the track when clicking the track mute button', async () => {
     const { onUpdateMixer } = mountDock();
     target.querySelector<HTMLButtonElement>('#volume-btn')?.click();
@@ -371,7 +431,7 @@ describe('TransportDock', () => {
     await tick();
 
     const softBtn = Array.from(
-      target.querySelectorAll<HTMLButtonElement>('.click-pill'),
+      target.querySelectorAll<HTMLButtonElement>('.segment-btn'),
     ).find((el) => el.textContent?.trim() === 'Soft');
     softBtn?.click();
     expect(onSelectClickSound).toHaveBeenCalledWith('Soft');
@@ -461,5 +521,354 @@ describe('TransportDock', () => {
   it('hides the MIDI Map toggle button when showMidiMap is false', () => {
     mountDock({ showMidiMap: false });
     expect(target.querySelector('#midi-toggle-btn')).toBeNull();
+  });
+
+  function mappableButtons() {
+    return {
+      play: target.querySelector<HTMLElement>('#play-pause-btn')!,
+      prev: target.querySelector<HTMLElement>(
+        '[data-midi-action="PrevCheckpoint"]',
+      )!,
+      restart: target.querySelector<HTMLElement>(
+        '[data-midi-action="RestartCheckpoint"]',
+      )!,
+      next: target.querySelector<HTMLElement>(
+        '[data-midi-action="NextCheckpoint"]',
+      )!,
+    };
+  }
+
+  // NOTE on style assertions: this repo's vitest setup compiles Svelte
+  // components with external CSS that vitest stubs, so no component <style>
+  // ever reaches the happy-dom document (probed: 0 style elements after
+  // mount) and getComputedStyle cannot see component rules. MIDI state
+  // rendering is therefore asserted through the state classes and DOM
+  // structure; the pixel contract (violet box-shadow rings, zero layout
+  // shift) is verified by the real-browser 1280x800 screenshot comparison.
+
+  it('when MIDI Map Mode is active, highlights all four mappable controls for binding even when unbound', () => {
+    mountDock({ midiMapOpen: true });
+    const { play, prev, restart, next } = mappableButtons();
+
+    for (const btn of [play, prev, restart, next]) {
+      expect(btn.classList.contains('is-midi-mappable')).toBe(true);
+      expect(btn.classList.contains('is-midi-armed')).toBe(false);
+      expect(btn.getAttribute('style')).toBeNull();
+    }
+  });
+
+  it('when a mappable control is bound, renders the corner dot on checkpoint nav buttons but never on Play/Pause', () => {
+    mountDock({
+      midiMapOpen: true,
+      midiBoundActions: ['PlayPause', 'PrevCheckpoint', 'NextCheckpoint'],
+    });
+    const { play, prev, restart, next } = mappableButtons();
+
+    expect(play.classList.contains('is-midi-bound')).toBe(false);
+    expect(play.querySelector('.midi-bound-dot')).toBeNull();
+    expect(prev.classList.contains('is-midi-bound')).toBe(true);
+    expect(prev.querySelector('.midi-bound-dot')).not.toBeNull();
+    expect(next.classList.contains('is-midi-bound')).toBe(true);
+    expect(next.querySelector('.midi-bound-dot')).not.toBeNull();
+    expect(restart.classList.contains('is-midi-bound')).toBe(false);
+    expect(restart.querySelector('.midi-bound-dot')).toBeNull();
+  });
+
+  it('when a control is armed, marks only that control with the armed state', () => {
+    mountDock({ midiMapOpen: true, midiArmedAction: 'PrevCheckpoint' });
+    const first = mappableButtons();
+    expect(first.prev.classList.contains('is-midi-armed')).toBe(true);
+    expect(first.play.classList.contains('is-midi-armed')).toBe(false);
+    expect(first.restart.classList.contains('is-midi-armed')).toBe(false);
+    expect(first.next.classList.contains('is-midi-armed')).toBe(false);
+
+    unmount(mounted!);
+    mounted = null;
+    mountDock({ midiMapOpen: true, midiArmedAction: 'PlayPause' });
+    const second = mappableButtons();
+    expect(second.play.classList.contains('is-midi-armed')).toBe(true);
+    expect(second.prev.classList.contains('is-midi-armed')).toBe(false);
+  });
+
+  it('when MIDI Map Mode is inactive, renders no MIDI state on the mappable controls even when bindings and an armed target exist', () => {
+    mountDock({
+      midiMapOpen: false,
+      midiBoundActions: ['PlayPause', 'PrevCheckpoint'],
+      midiArmedAction: 'NextCheckpoint',
+    });
+    const { play, prev, restart, next } = mappableButtons();
+
+    for (const btn of [play, prev, restart, next]) {
+      expect(btn.classList.contains('is-midi-mappable')).toBe(false);
+      expect(btn.classList.contains('is-midi-bound')).toBe(false);
+      expect(btn.classList.contains('is-midi-armed')).toBe(false);
+      expect(btn.getAttribute('style')).toBeNull();
+      expect(btn.querySelector('.midi-bound-dot')).toBeNull();
+    }
+  });
+
+  it('when the armed action clears, removes the armed state from the control while Map Mode stays active', () => {
+    const props = $state({
+      hasTrack: true,
+      isPlaying: false,
+      positionMs: 0,
+      hasCheckpoints: true,
+      sidebarOpen: true,
+      theme: 'dark' as const,
+      mixer: {
+        track_volume: 0.82,
+        cue_volume: 0.65,
+        track_muted: false,
+        cue_muted: false,
+      },
+      clickSound: 'Woodblock' as const,
+      outputDevices: [],
+      preferredDevice: null,
+      activeOutput: null,
+      midiMapOpen: true,
+      midiArmedAction: 'PrevCheckpoint' as string | null,
+      onToggleSidebar: vi.fn(),
+      onTogglePlayPause: vi.fn(),
+      onPreviousCheckpoint: vi.fn(),
+      onRestartCheckpoint: vi.fn(),
+      onNextCheckpoint: vi.fn(),
+      onUpdateMixer: vi.fn(),
+      onSelectClickSound: vi.fn(),
+      onSelectOutputDevice: vi.fn(),
+      onToggleMidiMap: vi.fn(),
+      onToggleTheme: vi.fn(),
+      onOpenSettings: vi.fn(),
+      onArmMidiAction: vi.fn(),
+    });
+    mounted = mount(TransportDock, { target, props });
+    flushSync();
+    const prev = target.querySelector<HTMLElement>(
+      '[data-midi-action="PrevCheckpoint"]',
+    )!;
+    expect(prev.classList.contains('is-midi-armed')).toBe(true);
+
+    props.midiArmedAction = null;
+    flushSync();
+    expect(prev.classList.contains('is-midi-armed')).toBe(false);
+    expect(prev.classList.contains('is-midi-mappable')).toBe(true);
+  });
+
+  it('in Map Mode, includes bound and armed state in the mappable controls’ accessible names', () => {
+    mountDock({
+      midiMapOpen: true,
+      midiBoundActions: ['PlayPause', 'NextCheckpoint'],
+      midiArmedAction: 'PrevCheckpoint',
+    });
+    const { play, prev, restart, next } = mappableButtons();
+
+    expect(play.getAttribute('aria-label')).toBe('Play — bound to MIDI');
+    expect(prev.getAttribute('aria-label')).toBe(
+      'Previous checkpoint — armed for MIDI learn',
+    );
+    expect(restart.getAttribute('aria-label')).toBe('Restart checkpoint');
+    expect(next.getAttribute('aria-label')).toBe(
+      'Next checkpoint — bound to MIDI',
+    );
+  });
+
+  it('outside Map Mode, keeps the plain accessible names even when controls are bound or armed', () => {
+    mountDock({
+      midiMapOpen: false,
+      midiBoundActions: ['PlayPause', 'NextCheckpoint'],
+      midiArmedAction: 'PrevCheckpoint',
+    });
+    const { play, prev, restart, next } = mappableButtons();
+
+    expect(play.getAttribute('aria-label')).toBe('Play');
+    expect(prev.getAttribute('aria-label')).toBe('Previous checkpoint');
+    expect(restart.getAttribute('aria-label')).toBe('Restart checkpoint');
+    expect(next.getAttribute('aria-label')).toBe('Next checkpoint');
+  });
+
+  it('when MIDI Map Mode is active, clicking a mappable control requests arming that action instead of its transport action', () => {
+    const {
+      onArmMidiAction,
+      onTogglePlayPause,
+      onPreviousCheckpoint,
+      onRestartCheckpoint,
+      onNextCheckpoint,
+    } = mountDock({ midiMapOpen: true });
+    const { play, prev, restart, next } = mappableButtons();
+
+    play.click();
+    expect(onArmMidiAction).toHaveBeenCalledWith('PlayPause');
+    expect(onTogglePlayPause).not.toHaveBeenCalled();
+    prev.click();
+    expect(onArmMidiAction).toHaveBeenCalledWith('PrevCheckpoint');
+    expect(onPreviousCheckpoint).not.toHaveBeenCalled();
+    restart.click();
+    expect(onArmMidiAction).toHaveBeenCalledWith('RestartCheckpoint');
+    expect(onRestartCheckpoint).not.toHaveBeenCalled();
+    next.click();
+    expect(onArmMidiAction).toHaveBeenCalledWith('NextCheckpoint');
+    expect(onNextCheckpoint).not.toHaveBeenCalled();
+    expect(onArmMidiAction).toHaveBeenCalledTimes(4);
+  });
+
+  it('when Map Mode is active without an arm callback, clicking a mappable control is inert and never performs its transport action', () => {
+    const withoutArm = mountDock({
+      midiMapOpen: true,
+      onArmMidiAction: undefined,
+    });
+    const { play, prev, restart, next } = mappableButtons();
+
+    for (const btn of [play, prev, restart, next]) {
+      expect(() => btn.click()).not.toThrow();
+    }
+    flushSync();
+    expect(withoutArm.onTogglePlayPause).not.toHaveBeenCalled();
+    expect(withoutArm.onPreviousCheckpoint).not.toHaveBeenCalled();
+    expect(withoutArm.onRestartCheckpoint).not.toHaveBeenCalled();
+    expect(withoutArm.onNextCheckpoint).not.toHaveBeenCalled();
+
+    // Positive control: with an arm callback present, the same click arms.
+    unmount(mounted!);
+    mounted = null;
+    const withArm = mountDock({ midiMapOpen: true });
+    mappableButtons().play.click();
+    expect(withArm.onArmMidiAction).toHaveBeenCalledWith('PlayPause');
+  });
+
+  it('when MIDI Map Mode is inactive, clicking a mappable control performs its transport action and never requests arming', () => {
+    const {
+      onArmMidiAction,
+      onTogglePlayPause,
+      onPreviousCheckpoint,
+      onRestartCheckpoint,
+      onNextCheckpoint,
+    } = mountDock({ midiMapOpen: false });
+    const { play, prev, restart, next } = mappableButtons();
+
+    play.click();
+    prev.click();
+    restart.click();
+    next.click();
+
+    expect(onTogglePlayPause).toHaveBeenCalledTimes(1);
+    expect(onPreviousCheckpoint).toHaveBeenCalledTimes(1);
+    expect(onRestartCheckpoint).toHaveBeenCalledTimes(1);
+    expect(onNextCheckpoint).toHaveBeenCalledTimes(1);
+    expect(onArmMidiAction).not.toHaveBeenCalled();
+  });
+
+  it('when no track is loaded, Map Mode keeps the four mappable controls enabled and undimmed for arming', () => {
+    const { onArmMidiAction, onTogglePlayPause } = mountDock({
+      hasTrack: false,
+      midiMapOpen: true,
+    });
+    const { play, prev, restart, next } = mappableButtons();
+
+    for (const btn of [play, prev, restart, next]) {
+      expect((btn as HTMLButtonElement).disabled).toBe(false);
+    }
+    expect(play.classList.contains('is-dimmed')).toBe(false);
+    expect(
+      target
+        .querySelector('.checkpoint-nav-group')
+        ?.classList.contains('is-dimmed'),
+    ).toBe(false);
+
+    play.click();
+    expect(onArmMidiAction).toHaveBeenCalledWith('PlayPause');
+    expect(onTogglePlayPause).not.toHaveBeenCalled();
+  });
+
+  it('when a dispatch pulse targets a checkpoint action, renders the inset pulse overlay only on that control', () => {
+    mountDock({ midiDispatchPulse: { action: 'NextCheckpoint', seq: 1 } });
+    const overlay = (action: string) =>
+      target.querySelector(
+        `[data-midi-action="${action}"] .midi-dispatch-pulse`,
+      );
+
+    expect(overlay('NextCheckpoint')).not.toBeNull();
+    expect(overlay('PlayPause')).toBeNull();
+    expect(overlay('PrevCheckpoint')).toBeNull();
+    expect(overlay('RestartCheckpoint')).toBeNull();
+    // Checkpoint nav buttons take the inset ring variant.
+    expect(
+      overlay('NextCheckpoint')?.classList.contains(
+        'midi-dispatch-pulse-inset',
+      ),
+    ).toBe(true);
+  });
+
+  it('when a dispatch pulse targets Play/Pause, renders the outset pulse overlay on the play control', () => {
+    mountDock({ midiDispatchPulse: { action: 'PlayPause', seq: 1 } });
+    const overlay = target.querySelector(
+      '[data-midi-action="PlayPause"] .midi-dispatch-pulse',
+    );
+
+    expect(overlay).not.toBeNull();
+    expect(overlay?.classList.contains('midi-dispatch-pulse-inset')).toBe(
+      false,
+    );
+    expect(
+      target.querySelector(
+        '[data-midi-action="NextCheckpoint"] .midi-dispatch-pulse',
+      ),
+    ).toBeNull();
+  });
+
+  it('when the same control is pulsed again, replaces the pulse overlay so the feedback re-fires, and removes it when the pulse ends', () => {
+    const reactiveProps = $state({
+      hasTrack: true,
+      isPlaying: false,
+      positionMs: 44_600,
+      hasCheckpoints: true,
+      sidebarOpen: true,
+      theme: 'dark' as const,
+      mixer: {
+        track_volume: 0.82,
+        cue_volume: 0.65,
+        track_muted: false,
+        cue_muted: false,
+      },
+      clickSound: 'Woodblock' as const,
+      outputDevices: [],
+      preferredDevice: null,
+      activeOutput: null,
+      midiDispatchPulse: null as {
+        action: PracticeAction;
+        seq: number;
+      } | null,
+      onToggleSidebar: vi.fn(),
+      onTogglePlayPause: vi.fn(),
+      onPreviousCheckpoint: vi.fn(),
+      onRestartCheckpoint: vi.fn(),
+      onNextCheckpoint: vi.fn(),
+      onUpdateMixer: vi.fn(),
+      onSelectClickSound: vi.fn(),
+      onSelectOutputDevice: vi.fn(),
+      onToggleMidiMap: vi.fn(),
+      onToggleTheme: vi.fn(),
+      onOpenSettings: vi.fn(),
+    });
+    mounted = mount(TransportDock, { target, props: reactiveProps });
+    flushSync();
+    const overlay = () =>
+      target.querySelector(
+        '[data-midi-action="PlayPause"] .midi-dispatch-pulse',
+      );
+    expect(overlay()).toBeNull();
+
+    reactiveProps.midiDispatchPulse = { action: 'PlayPause', seq: 1 };
+    flushSync();
+    const first = overlay();
+    expect(first).not.toBeNull();
+
+    reactiveProps.midiDispatchPulse = { action: 'PlayPause', seq: 2 };
+    flushSync();
+    const second = overlay();
+    expect(second).not.toBeNull();
+    expect(second).not.toBe(first);
+
+    reactiveProps.midiDispatchPulse = null;
+    flushSync();
+    expect(overlay()).toBeNull();
   });
 });

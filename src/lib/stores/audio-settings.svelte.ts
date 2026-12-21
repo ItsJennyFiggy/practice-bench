@@ -6,6 +6,7 @@ import type {
   ClickSound,
   MixerSettings,
 } from '../api';
+import { DEFAULT_CUE_VOLUME, DEFAULT_TRACK_VOLUME } from '../settings-contract';
 
 export type AudioSettingsApi = Pick<
   typeof api,
@@ -16,8 +17,8 @@ export type AudioSettingsApi = Pick<
 >;
 
 export const DEFAULT_MIXER_SETTINGS: Readonly<MixerSettings> = {
-  track_volume: 1,
-  cue_volume: 0.8,
+  track_volume: DEFAULT_TRACK_VOLUME,
+  cue_volume: DEFAULT_CUE_VOLUME,
   track_muted: false,
   cue_muted: false,
 };
@@ -140,6 +141,34 @@ export class AudioSettingsStore {
         return sound;
       }),
     );
+  }
+
+  /**
+   * Applies the persisted default volumes read from settings at startup.
+   * Best-effort and last-known-good, mirroring
+   * `MidiStore.applyHydratedChordWindow`: a rejected update leaves the
+   * current mixer in place, resolves `false`, and stays out of the error
+   * strip so app start stays quiet.
+   */
+  applyHydratedDefaultVolumes(
+    trackVolume: number,
+    cueVolume: number,
+  ): Promise<boolean> {
+    return this.#enqueue('mixer', () =>
+      this.#run(
+        async () => {
+          const next = {
+            ...this.mixer,
+            track_volume: trackVolume,
+            cue_volume: cueVolume,
+          };
+          await this.#api.setMixer(next);
+          this.mixer = next;
+          return true;
+        },
+        { clearExistingError: false, canReportError: () => false },
+      ),
+    ).catch(() => false);
   }
 
   #needsDefaultOutputReconcile(): boolean {

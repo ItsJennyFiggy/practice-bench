@@ -6,9 +6,19 @@ import type {
   MidiStatusSnapshot,
   PracticeAction,
 } from '../api';
+import { DEFAULT_CHORD_WINDOW_MS } from '../settings-contract';
 
-export const DEFAULT_CHORD_WINDOW_MS = 80;
+export { DEFAULT_CHORD_WINDOW_MS };
 export const MAX_MONITOR_ENTRIES = 50;
+
+/** Extracts the connected port name from a connection state snapshot. */
+export function midiConnectedPortName(
+  status: MidiConnectionState,
+): string | null {
+  return typeof status === 'object' && status !== null && 'Connected' in status
+    ? status.Connected.port_name
+    : null;
+}
 
 export type MidiStoreApi = Pick<
   typeof api,
@@ -19,6 +29,7 @@ export type MidiStoreApi = Pick<
   | 'disconnectMidiPort'
   | 'setMidiChordWindow'
   | 'pollExpiredMidiActions'
+  | 'clearPendingMidiNotes'
   | 'listenMidiInput'
 >;
 
@@ -48,6 +59,7 @@ export class MidiStore {
   #pendingPortLoads = 0;
   #listenToken = 0;
   #unlisten: (() => void) | null = null;
+  #lastPollErrorKey: string | null = null;
   #queues: Record<QueueLane, Promise<void>> = {
     connection: Promise.resolve(),
     settings: Promise.resolve(),
@@ -62,13 +74,7 @@ export class MidiStore {
   listening = $state(false);
   error = $state<AppError | null>(null);
 
-  connectedPort = $derived(
-    typeof this.status === 'object' &&
-      this.status !== null &&
-      'Connected' in this.status
-      ? this.status.Connected.port_name
-      : null,
-  );
+  connectedPort = $derived(midiConnectedPortName(this.status));
 
   constructor(client: MidiStoreApi = api) {
     this.#api = client;
@@ -204,6 +210,10 @@ export class MidiStore {
         const nextStatus = await this.#api.disconnectMidiPort();
         this.#statusToken += 1;
         this.status = nextStatus;
+        // An explicit disconnect clears the pin here and in the runtime, so
+        // the port select resets to Auto, a same-port reselection fires a
+        // change event, and a later status refresh cannot resurrect the pin.
+        this.preferredPort = null;
         return nextStatus;
       }),
     );
@@ -218,16 +228,67 @@ export class MidiStore {
     );
   }
 
-  pollExpiredActions(
+  /**
+   * Applies a chord window read from persisted settings at startup. Best-effort
+   * and last-known-good: a rejected update leaves the current value in place,
+   * resolves `false`, and stays out of the error strip so app start stays quiet.
+   */
+  applyHydratedChordWindow(windowMs: number): Promise<boolean> {
+    return this.#enqueue('settings', () =>
+      this.#run(
+        async () => {
+          await this.#api.setMidiChordWindow(windowMs);
+          this.chordWindowMs = windowMs;
+          return true;
+        },
+        { clearExistingError: false, canReportError: () => false },
+      ),
+    ).catch(() => false);
+  }
+
+  /**
+   * Polls the runtime for chord-expired actions. A failure surfaces through
+   * the error state once per distinct error: an identical repeat — including
+   * after the banner was dismissed — is deduplicated so a persistent failure
+   * cannot re-fire the banner on every poll tick, while a successful poll
+   * re-arms reporting so a fresh failure after recovery surfaces again. A
+   * rejection that arrives after a newer operation has taken over (for
+   * example a poll still in flight when the banner was dismissed) is fenced
+   * out by the epoch and neither surfaces nor consumes the dedupe budget, so
+   * the same failure on the next poll still reports.
+   */
+  async pollExpiredActions(
     onActions?: (actions: readonly PracticeAction[]) => void,
   ): Promise<readonly PracticeAction[]> {
+    const opSeq = ++this.#opSeq;
+    try {
+      const actions = await this.#api.pollExpiredMidiActions();
+      this.#lastPollErrorKey = null;
+      if (actions.length > 0) {
+        onActions?.(actions);
+      }
+      return actions;
+    } catch (err) {
+      const appError = api.toAppError(err);
+      const errorKey = `${appError.code}:${appError.message}`;
+      const isRepeat = errorKey === this.#lastPollErrorKey;
+      if (!isRepeat && opSeq > this.#errorEpoch) {
+        this.#lastPollErrorKey = errorKey;
+        this.error = appError;
+        this.#errorEpoch = opSeq;
+      }
+      throw appError;
+    }
+  }
+
+  /**
+   * Asks the runtime to drop chord-member input buffered while Map Mode was
+   * open, so that input can never dispatch after the user exits Map Mode.
+   */
+  clearPendingNotes(): Promise<void> {
     return this.#run(
       async () => {
-        const actions = await this.#api.pollExpiredMidiActions();
-        if (actions.length > 0) {
-          onActions?.(actions);
-        }
-        return actions;
+        await this.#api.clearPendingMidiNotes();
       },
       { clearExistingError: false },
     );

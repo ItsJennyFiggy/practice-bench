@@ -55,7 +55,7 @@ describe('EmptyState', () => {
     expect(target.querySelector('.midi-secondary-btn')).toBeNull();
   });
 
-  it('opens MIDI setup when clicking the optional configure MIDI button', () => {
+  it('requests MIDI setup when clicking the Configure MIDI button', () => {
     const onConfigureMidi = vi.fn();
     mountEmptyState({ onConfigureMidi });
 

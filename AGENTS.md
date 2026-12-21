@@ -4,6 +4,7 @@
 
 - Keep this repository 100% standalone and organization-agnostic.
 - Never commit internal infrastructure references, private CI or workflow dependencies, proprietary hostnames, or internal issue-tracker IDs.
+- Public text — commit messages, PR titles, PR bodies, and documentation — uses plain behavioral language only: no internal review-artifact IDs, no decision labels, no internal plan or slice numbering. The one exception is agent-to-agent review findings, which keep the `[MUTATION]`/`[PROBE]`/`[TRACE]` labels required by the review rules; that vocabulary stays in review reports, never in repo text.
 - Keep all public documentation self-contained and truthful to what is currently implemented.
 
 ## Module Boundaries
@@ -20,6 +21,14 @@
 - Require explicit mutation evidence (`breaking X makes test Y fail`) for tests guarding concurrency, data-loss, or trust-boundary invariants (such as overlapping in-flight edits, stale-load guards, or IPC validation); use reviewer-discretion sampling for other tests.
 - Audit every PR's tests against a 5-point checklist: (1) mock contracts match real module exports, (2) every clause in a test title maps to a fallible assertion, (3) negative assertions await quiescence and absence-only tests include a positive control, (4) dispatched events carry realistic browser properties and handle happy-dom gaps explicitly, and (5) global stubs are restored unconditionally and `mockResolvedValueOnce` chains are calibrated.
 - Verify that every new component prop has a production caller; drive real UI triggers in tests rather than adding test-only props.
+
+## Merge Policy
+
+- Stacked PRs are merged with GitHub's native whole-stack squash: merging a contiguous group or the whole stack at once runs as one coordinated bottom-up operation producing one squash commit per PR (not one giant commit), under the unchanged Protect Main branch ruleset (linear history required; strict required status checks are exactly `frontend` and `rust (ubuntu-latest)` — the rust CI job runs on a matrix of `ubuntu-latest` and `macos-latest`, and only the `ubuntu-latest` leg is a required check, while the `macos-latest` leg runs but does not gate merges; no merge queue; auto-merge disabled).
+- Merging stack PRs one at a time forces GitHub to rebase the remaining upper PRs and re-run CI after every merge — avoid it; use the whole-stack operation.
+- Rebase-and-merge always rewrites commit SHAs, and squash-merging stack PRs one at a time breaks stack ancestry — hygiene rule: rebase linearly and never update a mid-stack PR with a merge commit or the Update-branch button.
+- The human user performs ALL merges; agents never merge, never rebase or force-push without separate explicit human authorization each time, and never touch repo settings, rulesets, or the release-please/dependabot PRs.
+- The repo owner squash-merges without editing the dialog message — the repository default prefills the full branch commit bodies, so every commit message on a stack branch must be plain-language clean before merge (verified in review); the owner may reword and force-push branch commits when needed.
 
 ## Behavioral Testing
 

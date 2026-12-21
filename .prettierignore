@@ -7,3 +7,4 @@ package-lock.json
 DESIGN.md
 design/
 docs/
+.agent-findings/

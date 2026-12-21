@@ -232,6 +232,12 @@ export class MidiBindingsStore {
 
   loadForSong(songId: string | null): Promise<readonly MidiBindingRecord[]> {
     const token = ++this.#loadToken;
+    // A song selection change cancels any armed target (global or song-scoped)
+    // immediately, before the new song's bindings finish loading, so stale
+    // MIDI input cannot commit into the new song.
+    if (songId !== this.activeSongId) {
+      this.learn = cancelMidiArm(this.learn);
+    }
     const errorEpochAtStart = this.#errorEpoch;
     let mutEpoch = this.#mutationEpoch;
     this.#pendingSongId = songId;
