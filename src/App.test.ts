@@ -2988,7 +2988,7 @@ describe('App studio shell behavior', () => {
   });
 
   describe('persisted settings and MIDI connection startup', () => {
-    it('when a preferred MIDI port is saved, requests connecting it on startup, and when Map Mode opens, requests reconciling the port list again', async () => {
+    it('when a preferred MIDI port is saved, requests connecting it on startup', async () => {
       apiMocks.listSettings.mockResolvedValue({
         'midi.preferredPort': 'Nord Stage',
       });
@@ -2996,6 +2996,21 @@ describe('App studio shell behavior', () => {
       mounted = mount(App, { target });
       flushSync();
 
+      await vi.waitFor(() => {
+        expect(apiMocks.selectMidiPort).toHaveBeenCalledWith('Nord Stage');
+      });
+    });
+
+    it('when Map Mode opens, requests reconciling the port list again', async () => {
+      apiMocks.listSettings.mockResolvedValue({
+        'midi.preferredPort': 'Nord Stage',
+      });
+      apiMocks.listMidiPorts.mockResolvedValue(['Nord Stage']);
+      mounted = mount(App, { target });
+      flushSync();
+
+      // Let startup finish connecting before counting reconciles, so the
+      // increase below can only come from opening Map Mode.
       await vi.waitFor(() => {
         expect(apiMocks.selectMidiPort).toHaveBeenCalledWith('Nord Stage');
       });
