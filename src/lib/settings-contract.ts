@@ -16,10 +16,6 @@ export const SETTINGS_KEYS = {
   midiPreferredPort: 'midi.preferredPort',
   practiceDefaultTrackVolume: 'practice.defaultTrackVolume',
   practiceDefaultCueVolume: 'practice.defaultCueVolume',
-  // Reserved for later settings UI slices; defined now so the key names are
-  // stable before any reader or writer exists.
-  audioOutputDevice: 'audio.outputDevice',
-  practiceCountInBeats: 'practice.countInBeats',
 } as const;
 
 /**
