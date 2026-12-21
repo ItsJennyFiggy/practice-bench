@@ -1,0 +1,103 @@
+/*
+ * Shared settings-row primitives, global by decision (DESIGN_DELTAS.md,
+ * 7C-3a): Svelte scoped styles do not cross component boundaries, and the
+ * settings modal renders several section components that all use these row
+ * patterns. tokens.css remains the only other global sheet.
+ */
+
+.row,
+.row-group {
+  padding: var(--space-sm) var(--space-lg);
+}
+
+.row,
+.row-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+
+.row-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.row-label {
+  flex: none;
+  font-size: var(--text-body-md-size);
+  color: var(--color-ink-primary);
+}
+
+.row-label-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xxs);
+  min-width: 0;
+}
+
+.row-hint {
+  font-size: var(--text-label-sm-size);
+  color: var(--color-ink-muted);
+}
+
+.row-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.row-value {
+  font-size: var(--text-keycap-size);
+  color: var(--color-ink-muted);
+}
+
+/* Section chrome shared by every settings modal section component. */
+.settings-section {
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.settings-section:last-child {
+  border-bottom: 0;
+}
+
+.section-header {
+  margin: 0;
+  padding: 6px var(--space-lg);
+  background: var(--color-surface-panel);
+  font-size: var(--text-label-sm-size);
+  font-weight: 600;
+  letter-spacing: var(--text-label-sm-tracking);
+  text-transform: uppercase;
+  color: var(--color-ink-muted);
+}
+
+/* Connection status dot (audio output, MIDI input). */
+.status-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: var(--radius-full);
+  background: var(--color-ink-subtle);
+}
+
+.status-dot.is-connected {
+  background: var(--color-accent-step-ramp);
+}
+
+/* Native select used inside settings rows and the dock popover. */
+.select-control {
+  flex: 1;
+  min-width: 224px;
+  max-width: 260px;
+  height: 28px;
+  padding: 0 var(--space-sm);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-panel);
+  color: var(--color-ink-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-keycap-size);
+}

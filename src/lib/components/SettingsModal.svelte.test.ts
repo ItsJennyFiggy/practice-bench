@@ -33,6 +33,11 @@ describe('SettingsModal', () => {
       onSelectClickSound: vi.fn(),
       onSelectOutputDevice: vi.fn(),
       onRefreshOutputDevices: vi.fn(),
+      onSelectMidiPort: vi.fn(),
+      onDisconnectMidiPort: vi.fn(),
+      onRefreshMidiPorts: vi.fn(),
+      onChordWindowChange: vi.fn(),
+      onSelectTheme: vi.fn(),
       onClose: vi.fn(),
     };
     const instance = mount(SettingsModal, {
@@ -50,6 +55,11 @@ describe('SettingsModal', () => {
           sample_rate: 48_000,
           channels: 2,
         },
+        midiPorts: ['Roland FP-60X (USB)', 'KeyLab 61'],
+        midiConnectedPort: 'Roland FP-60X (USB)',
+        midiPreferredPort: 'Roland FP-60X (USB)',
+        chordWindowMs: 80,
+        theme: 'dark',
         ...callbacks,
         ...props,
       },
@@ -237,8 +247,11 @@ describe('SettingsModal', () => {
     instance.open();
     flushSync();
 
+    const audioSection = target.querySelector<HTMLElement>(
+      '[data-section="audio"]',
+    )!;
     const pills = [
-      ...target.querySelectorAll<HTMLButtonElement>('.segment-btn'),
+      ...audioSection.querySelectorAll<HTMLButtonElement>('.segment-btn'),
     ];
     const pressed = pills.filter(
       (pill) => pill.getAttribute('aria-pressed') === 'true',
@@ -274,7 +287,7 @@ describe('SettingsModal', () => {
     expect(muteButtons[0].getAttribute('aria-pressed')).toBe('false');
     expect(muteButtons[1].getAttribute('aria-pressed')).toBe('true');
     expect(
-      target.querySelector('.output-dot')?.classList.contains('is-connected'),
+      target.querySelector('.status-dot')?.classList.contains('is-connected'),
     ).toBe(true);
   });
 

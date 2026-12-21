@@ -254,4 +254,82 @@ describe('SettingsStore', () => {
     expect(setSetting).toHaveBeenCalledTimes(1);
     expect(store.preferredPort).toBeNull();
   });
+
+  it.each([0, 150, 500])(
+    'when the chord window save is in range, persists it and updates the current window (%#)',
+    async (input) => {
+      const setSetting = vi
+        .fn<SettingsStoreApi['setSetting']>()
+        .mockResolvedValue(undefined);
+      const store = createSettingsStore(createFakeApi({ setSetting }));
+
+      await store.setChordWindowMs(input);
+
+      expect(setSetting).toHaveBeenCalledWith(
+        'midi.chordWindowMs',
+        String(input),
+      );
+      expect(store.chordWindowMs).toBe(input);
+      expect(store.error).toBeNull();
+    },
+  );
+
+  it.each([-1, 501, 80.5])(
+    'when the chord window save is out of range or not a whole number, rejects it without persisting (%#)',
+    async (input) => {
+      const setSetting = vi
+        .fn<SettingsStoreApi['setSetting']>()
+        .mockResolvedValue(undefined);
+      const store = createSettingsStore(createFakeApi({ setSetting }));
+
+      await expect(store.setChordWindowMs(input)).rejects.toMatchObject({
+        code: 'invalid_input',
+      });
+
+      expect(setSetting).not.toHaveBeenCalled();
+      expect(store.chordWindowMs).toBe(80);
+      expect(store.error?.code).toBe('invalid_input');
+    },
+  );
+
+  it('when saving a chord window fails, shows the error and keeps the last saved value', async () => {
+    const setSetting = vi
+      .fn<SettingsStoreApi['setSetting']>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce({ code: 'db', message: 'write failed' });
+    const store = createSettingsStore(createFakeApi({ setSetting }));
+    await store.setChordWindowMs(150);
+    expect(store.chordWindowMs).toBe(150);
+
+    await expect(store.setChordWindowMs(200)).rejects.toMatchObject({
+      code: 'db',
+    });
+
+    expect(store.error?.code).toBe('db');
+    expect(store.error?.message).toBe('write failed');
+    expect(store.chordWindowMs).toBe(150);
+  });
+
+  it('keeps an interactive chord window change that lands while the startup read is still pending', async () => {
+    const read = deferred<Record<string, string>>();
+    const setSetting = vi
+      .fn<SettingsStoreApi['setSetting']>()
+      .mockResolvedValue(undefined);
+    const store = createSettingsStore(
+      createFakeApi({ listSettings: () => read.promise, setSetting }),
+    );
+
+    // The startup read hangs past the caller's bound; the session proceeds
+    // and the user changes the chord window before the read ever resolves.
+    const hydration = store.hydrate();
+    await store.setChordWindowMs(200);
+    expect(store.chordWindowMs).toBe(200);
+
+    // The hung read finally resolves with the pre-write persisted value; the
+    // late overwrite must not clobber the interactive choice.
+    read.resolve({ 'midi.chordWindowMs': '90' });
+    await hydration;
+
+    expect(store.chordWindowMs).toBe(200);
+  });
 });
