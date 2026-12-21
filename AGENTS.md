@@ -28,7 +28,7 @@
 - Merging stack PRs one at a time forces GitHub to rebase the remaining upper PRs and re-run CI after every merge — avoid it; use the whole-stack operation.
 - Rebase-and-merge always rewrites commit SHAs, and squash-merging stack PRs one at a time breaks stack ancestry — hygiene rule: rebase linearly and never update a mid-stack PR with a merge commit or the Update-branch button.
 - The human user performs ALL merges; agents never merge, never rebase or force-push without separate explicit human authorization each time, and never touch repo settings, rulesets, or the release-please/dependabot PRs.
-- When squash-merging, edit the squash dialog's commit message to plain language — the repository default prefills the full branch commit bodies.
+- The repo owner squash-merges without editing the dialog message — the repository default prefills the full branch commit bodies, so every commit message on a stack branch must be plain-language clean before merge (verified in review); the owner may reword and force-push branch commits when needed.
 
 ## Behavioral Testing
 
