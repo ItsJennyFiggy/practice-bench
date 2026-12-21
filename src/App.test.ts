@@ -3176,7 +3176,30 @@ describe('App studio shell behavior', () => {
       );
     }
 
-    it('when a song is selected, clicking a dock transport control in Map Mode arms that action for the song scope instead of performing it', async () => {
+    async function mountMidiMapPreview() {
+      window.history.replaceState({}, '', '/?preview=midi-map');
+      mounted = mount(App, { target });
+      flushSync();
+      await vi.waitFor(() => {
+        expect(
+          target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+        ).not.toBeNull();
+      });
+    }
+
+    function drawerButton(ariaLabel: string): HTMLButtonElement | null {
+      return target.querySelector<HTMLButtonElement>(
+        `button[aria-label="${ariaLabel}"]`,
+      );
+    }
+
+    function midiPortSelect(): HTMLSelectElement {
+      return target.querySelector<HTMLSelectElement>(
+        'select[aria-label="MIDI input device"]',
+      )!;
+    }
+
+    it('when the drawer is on the This Song tab, clicking a dock transport control in Map Mode arms that action for the song scope instead of performing it', async () => {
       await mountWithReadyTrack();
       await openMapMode();
       target.querySelector<HTMLButtonElement>('#midi-scope-tab-song')?.click();
@@ -3197,6 +3220,109 @@ describe('App studio shell behavior', () => {
         ).not.toBeNull();
       });
       expect(apiMocks.setPlaying).not.toHaveBeenCalled();
+    });
+
+    it('when the drawer is on the Global Defaults tab, clicking a dock transport control in Map Mode arms that action globally even though a song is selected', async () => {
+      await mountWithReadyTrack();
+      await openMapMode();
+      // The drawer opens on Global Defaults while a song is selected.
+      expect(
+        target
+          .querySelector('#midi-scope-tab-global')
+          ?.getAttribute('aria-selected'),
+      ).toBe('true');
+
+      dockButton('PlayPause').click();
+      flushSync();
+
+      await vi.waitFor(() => {
+        expect(
+          dockButton('PlayPause').classList.contains('is-midi-armed'),
+        ).toBe(true);
+      });
+      // The armed row and its Cancel stay visible on the active Global
+      // Defaults tab; a song-scope arm here would be hidden (no row, no
+      // Cancel) while the dock ring and banner still showed it.
+      await vi.waitFor(() => {
+        expect(
+          drawerRow('PlayPause')?.querySelector('.listening-pill'),
+        ).not.toBeNull();
+        expect(
+          drawerRow('PlayPause')?.querySelector('.row-cancel-btn'),
+        ).not.toBeNull();
+      });
+      expect(
+        target.querySelector('.midi-map-banner-copy')?.textContent?.trim(),
+      ).toBe('Press a MIDI key, chord, or pedal to bind.');
+      expect(apiMocks.setPlaying).not.toHaveBeenCalled();
+    });
+
+    it('when the drawer scope tab is switched while a dock control is armed, cancels the arm without exiting Map Mode', async () => {
+      await mountWithReadyTrack();
+      await openMapMode();
+
+      dockButton('PlayPause').click();
+      flushSync();
+      await vi.waitFor(() => {
+        expect(
+          dockButton('PlayPause').classList.contains('is-midi-armed'),
+        ).toBe(true);
+      });
+
+      target.querySelector<HTMLButtonElement>('#midi-scope-tab-song')?.click();
+      flushSync();
+
+      expect(dockButton('PlayPause').classList.contains('is-midi-armed')).toBe(
+        false,
+      );
+      expect(
+        drawerRow('PlayPause')?.querySelector('.listening-pill'),
+      ).toBeNull();
+      expect(
+        target.querySelector('.midi-map-banner-copy')?.textContent?.trim(),
+      ).toBe('Click any highlighted control or action row to bind');
+      // Map Mode stays open; only the arm is canceled.
+      expect(
+        target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+      ).not.toBeNull();
+    });
+
+    it('when Map Mode is re-entered after the drawer closed on the This Song tab, clicking a dock control arms at the stored song scope', async () => {
+      await mountWithReadyTrack();
+      await openMapMode();
+      target.querySelector<HTMLButtonElement>('#midi-scope-tab-song')?.click();
+      flushSync();
+
+      // Close and re-enter Map Mode; the stored scope survives the drawer
+      // being unmounted.
+      target.querySelector<HTMLButtonElement>('.midi-map-done-btn')?.click();
+      flushSync();
+      expect(
+        target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+      ).toBeNull();
+      target.querySelector<HTMLButtonElement>('#midi-toggle-btn')?.click();
+      flushSync();
+      await vi.waitFor(() => {
+        expect(
+          target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+        ).not.toBeNull();
+      });
+      expect(
+        target
+          .querySelector('#midi-scope-tab-song')
+          ?.getAttribute('aria-selected'),
+      ).toBe('true');
+
+      dockButton('RestartCheckpoint').click();
+      flushSync();
+      await vi.waitFor(() => {
+        expect(
+          dockButton('RestartCheckpoint').classList.contains('is-midi-armed'),
+        ).toBe(true);
+        expect(
+          drawerRow('RestartCheckpoint')?.querySelector('.listening-pill'),
+        ).not.toBeNull();
+      });
     });
 
     it('when no song is selected, Configure MIDI enters Map Mode and clicking a dock control arms the action globally', async () => {
@@ -3456,6 +3582,181 @@ describe('App studio shell behavior', () => {
         expect(
           target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
         ).not.toBeNull();
+      } finally {
+        window.history.replaceState({}, '', '/');
+      }
+    });
+
+    it('when Clear is clicked in the midi-map preview, clears the fixture binding without backend calls', async () => {
+      try {
+        await mountMidiMapPreview();
+        // The fixture opens on the This Song tab with Previous checkpoint
+        // armed; switching to Global Defaults cancels the arm and reveals
+        // the Clear buttons.
+        target
+          .querySelector<HTMLButtonElement>('#midi-scope-tab-global')
+          ?.click();
+        flushSync();
+
+        drawerButton('Clear global binding for Play / Pause')?.click();
+        flushSync();
+
+        await vi.waitFor(() => {
+          // Zero IPC: a preview URL must never reach the backend, even inside
+          // a live Tauri dev shell.
+          expect(apiMocks.deleteGlobalMidiBinding).not.toHaveBeenCalled();
+          expect(apiMocks.listMidiBindings).not.toHaveBeenCalled();
+          expect(apiMocks.syncMidiBindings).not.toHaveBeenCalled();
+          // Positive control: the fixture binding cleared, so the row falls
+          // back to "+ Bind" — proving the click handler actually ran.
+          expect(
+            drawerButton('Clear global binding for Play / Pause'),
+          ).toBeNull();
+          expect(
+            drawerRow('PlayPause')?.querySelector('.bind-btn'),
+          ).not.toBeNull();
+        });
+      } finally {
+        window.history.replaceState({}, '', '/');
+      }
+    });
+
+    it('when Disable is clicked in the midi-map preview, disables the action for the song in the fixture without backend calls', async () => {
+      try {
+        await mountMidiMapPreview();
+        // The fixture opens on the This Song tab, where Play/Pause inherits
+        // its global binding and offers Disable.
+        drawerButton('Disable Play / Pause for this song')?.click();
+        flushSync();
+
+        await vi.waitFor(() => {
+          expect(apiMocks.upsertSongMidiOverride).not.toHaveBeenCalled();
+          expect(apiMocks.listMidiBindings).not.toHaveBeenCalled();
+          expect(apiMocks.syncMidiBindings).not.toHaveBeenCalled();
+          // Positive control: the row now shows the disabled state and a
+          // Reset button, proving the click handler actually ran.
+          expect(drawerButton('Disable Play / Pause for this song')).toBeNull();
+          expect(
+            drawerRow('PlayPause')?.querySelector('.disabled-pill')
+              ?.textContent,
+          ).toContain('Disabled for song');
+          expect(drawerButton('Reset Play / Pause override')).not.toBeNull();
+        });
+      } finally {
+        window.history.replaceState({}, '', '/');
+      }
+    });
+
+    it('when Reset is clicked in the midi-map preview, restores the inherited fixture binding without backend calls', async () => {
+      try {
+        await mountMidiMapPreview();
+        // Setup: disable Play/Pause for the song so the Reset button appears.
+        drawerButton('Disable Play / Pause for this song')?.click();
+        flushSync();
+        await vi.waitFor(() => {
+          expect(drawerButton('Reset Play / Pause override')).not.toBeNull();
+        });
+
+        drawerButton('Reset Play / Pause override')?.click();
+        flushSync();
+
+        await vi.waitFor(() => {
+          expect(apiMocks.resetSongMidiOverride).not.toHaveBeenCalled();
+          expect(apiMocks.upsertSongMidiOverride).not.toHaveBeenCalled();
+          expect(apiMocks.listMidiBindings).not.toHaveBeenCalled();
+          expect(apiMocks.syncMidiBindings).not.toHaveBeenCalled();
+          // Positive control: the row falls back to the inherited global
+          // binding, proving the click handler actually ran.
+          expect(drawerButton('Reset Play / Pause override')).toBeNull();
+          expect(
+            drawerButton('Disable Play / Pause for this song'),
+          ).not.toBeNull();
+        });
+      } finally {
+        window.history.replaceState({}, '', '/');
+      }
+    });
+
+    it('when the MIDI input device is set to Auto in the midi-map preview, disconnects the fixture connection without backend calls', async () => {
+      try {
+        await mountMidiMapPreview();
+        // The fixture starts connected to the Roland; picking Auto (the empty
+        // option) disconnects it.
+        const select = midiPortSelect();
+        select.value = '';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        flushSync();
+
+        await vi.waitFor(() => {
+          expect(apiMocks.selectMidiPort).not.toHaveBeenCalled();
+          expect(apiMocks.setSetting).not.toHaveBeenCalled();
+          expect(apiMocks.deleteSetting).not.toHaveBeenCalled();
+          // Positive control: the fixture connection dropped, so the Auto
+          // option no longer names the connected port.
+          const autoOption = midiPortSelect().querySelector('option');
+          expect(autoOption?.textContent?.trim()).toBe(
+            'Input: Auto / Disconnected',
+          );
+        });
+      } finally {
+        window.history.replaceState({}, '', '/');
+      }
+    });
+
+    it('when the MIDI input device picker is focused, refreshes the port list over IPC in production but never in the midi-map preview', async () => {
+      // Positive control: in production the same focus refreshes ports.
+      mounted = mount(App, { target });
+      flushSync();
+      target.querySelector<HTMLButtonElement>('#midi-toggle-btn')?.click();
+      flushSync();
+      // Let the startup and Map Mode entry refreshes settle before isolating
+      // the focus-triggered refresh.
+      await waitOutMidiHazardWindow();
+      apiMocks.listMidiPorts.mockClear();
+      apiMocks.reconcileMidiPorts.mockClear();
+      apiMocks.getMidiStatus.mockClear();
+
+      midiPortSelect().focus();
+      await vi.waitFor(() => {
+        expect(apiMocks.listMidiPorts).toHaveBeenCalled();
+        expect(apiMocks.reconcileMidiPorts).toHaveBeenCalled();
+        expect(apiMocks.getMidiStatus).toHaveBeenCalled();
+      });
+
+      // Hazard: the same focus in the midi-map preview must invoke zero IPC.
+      if (mounted) {
+        unmount(mounted);
+        mounted = null;
+      }
+      apiMocks.listMidiPorts.mockClear();
+      apiMocks.reconcileMidiPorts.mockClear();
+      apiMocks.getMidiStatus.mockClear();
+      try {
+        await mountMidiMapPreview();
+        midiPortSelect().focus();
+        flushSync();
+        await waitOutMidiHazardWindow();
+        expect(apiMocks.listMidiPorts).not.toHaveBeenCalled();
+        expect(apiMocks.reconcileMidiPorts).not.toHaveBeenCalled();
+        expect(apiMocks.getMidiStatus).not.toHaveBeenCalled();
+      } finally {
+        window.history.replaceState({}, '', '/');
+      }
+    });
+
+    it('when Map Mode is exited in the midi-map preview, restores focus to the MIDI Map button', async () => {
+      try {
+        await mountMidiMapPreview();
+        const midiBtn =
+          target.querySelector<HTMLButtonElement>('#midi-toggle-btn')!;
+
+        target.querySelector<HTMLButtonElement>('.midi-map-done-btn')?.click();
+        flushSync();
+
+        expect(
+          target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+        ).toBeNull();
+        expect(document.activeElement).toBe(midiBtn);
       } finally {
         window.history.replaceState({}, '', '/');
       }
