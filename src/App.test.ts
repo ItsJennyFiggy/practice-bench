@@ -16,6 +16,10 @@ const apiMocks = vi.hoisted(
       moveTrack: vi.fn(),
       setActiveTrack: vi.fn(),
       pickAudioFiles: vi.fn(),
+      pickJsonSavePath: vi.fn(),
+      pickJsonOpenPath: vi.fn(),
+      exportLibraryToFile: vi.fn(),
+      importLibraryFromFile: vi.fn(),
       relinkTrack: vi.fn(),
       discoverSiblingRelinks: vi.fn(),
       getSetting: vi.fn(),
@@ -67,6 +71,10 @@ vi.mock('./lib/api', async () => {
     moveTrack: apiMocks.moveTrack,
     setActiveTrack: apiMocks.setActiveTrack,
     pickAudioFiles: apiMocks.pickAudioFiles,
+    pickJsonSavePath: apiMocks.pickJsonSavePath,
+    pickJsonOpenPath: apiMocks.pickJsonOpenPath,
+    exportLibraryToFile: apiMocks.exportLibraryToFile,
+    importLibraryFromFile: apiMocks.importLibraryFromFile,
     relinkTrack: apiMocks.relinkTrack,
     discoverSiblingRelinks: apiMocks.discoverSiblingRelinks,
     getSetting: apiMocks.getSetting,
@@ -209,6 +217,13 @@ describe('App studio shell behavior', () => {
     apiMocks.listCheckpoints.mockResolvedValue([]);
     apiMocks.listOfflineTracks.mockResolvedValue([]);
     apiMocks.pickAudioFiles.mockResolvedValue([]);
+    apiMocks.pickJsonSavePath.mockResolvedValue(null);
+    apiMocks.pickJsonOpenPath.mockResolvedValue(null);
+    apiMocks.exportLibraryToFile.mockResolvedValue(undefined);
+    apiMocks.importLibraryFromFile.mockResolvedValue({
+      songs_imported: 0,
+      songs_skipped: 0,
+    });
     apiMocks.discoverSiblingRelinks.mockResolvedValue([]);
     apiMocks.getSetting.mockResolvedValue(null);
     apiMocks.listSettings.mockResolvedValue({});
@@ -3362,6 +3377,180 @@ describe('App studio shell behavior', () => {
           ).toBe('50%');
           expect(apiMocks.setSetting).not.toHaveBeenCalled();
           expect(apiMocks.setMixer).not.toHaveBeenCalled();
+        });
+      } finally {
+        window.history.replaceState({}, '', '/');
+      }
+    });
+
+    function libraryButton(label: string): HTMLButtonElement {
+      return [
+        ...settingsDialog().querySelectorAll<HTMLButtonElement>(
+          '[data-section="library"] button',
+        ),
+      ].find((button) => button.textContent?.trim() === label)!;
+    }
+
+    it('when an export is chosen in the settings modal, exports the library to the picked JSON path and confirms the file name', async () => {
+      apiMocks.pickJsonSavePath.mockResolvedValue('/tmp/backup.json');
+      mounted = mount(App, { target });
+      flushSync();
+      openSettingsModal();
+
+      libraryButton('Export library JSON…').click();
+
+      await vi.waitFor(() => {
+        expect(apiMocks.exportLibraryToFile).toHaveBeenCalledWith(
+          '/tmp/backup.json',
+        );
+        const status = settingsDialog().querySelector(
+          '[data-section="library"] [role="status"]',
+        );
+        expect(status?.textContent?.trim()).toBe('Exported to backup.json');
+      });
+      expect(apiMocks.pickJsonSavePath).toHaveBeenCalledTimes(1);
+    });
+
+    it('when the export picker is dismissed, skips the export IPC without an error surface', async () => {
+      const gate = deferred<string | null>();
+      apiMocks.pickJsonSavePath.mockReturnValue(gate.promise);
+      mounted = mount(App, { target });
+      flushSync();
+      openSettingsModal();
+
+      libraryButton('Export library JSON…').click();
+      flushSync();
+      expect(apiMocks.pickJsonSavePath).toHaveBeenCalledTimes(1);
+      expect(libraryButton('Export library JSON…').disabled).toBe(true);
+
+      // Dismiss the picker; the re-enabled controls signal the flow has
+      // fully settled, so the absence assertions below are quiescent.
+      gate.resolve(null);
+      await vi.waitFor(() => {
+        expect(libraryButton('Export library JSON…').disabled).toBe(false);
+      });
+      expect(apiMocks.exportLibraryToFile).not.toHaveBeenCalled();
+      expect(
+        settingsDialog().querySelector(
+          '[data-section="library"] .backup-status',
+        ),
+      ).toBeNull();
+      expect(target.querySelector('.error-strip')).toBeNull();
+    });
+
+    it('when an import is chosen in the settings modal, imports from the picked JSON path, shows the summary, and refreshes the library', async () => {
+      apiMocks.pickJsonOpenPath.mockResolvedValue('/tmp/backup.json');
+      apiMocks.importLibraryFromFile.mockResolvedValue({
+        songs_imported: 2,
+        songs_skipped: 1,
+      });
+      mounted = mount(App, { target });
+      flushSync();
+      openSettingsModal();
+
+      // Let startup hydration settle, then track only the post-import
+      // refreshes.
+      await vi.waitFor(() => {
+        expect(apiMocks.listSongs).toHaveBeenCalled();
+      });
+      apiMocks.listSongs.mockClear();
+      apiMocks.listOfflineTracks.mockClear();
+
+      libraryButton('Import…').click();
+
+      await vi.waitFor(() => {
+        expect(apiMocks.importLibraryFromFile).toHaveBeenCalledWith(
+          '/tmp/backup.json',
+        );
+        const status = settingsDialog().querySelector(
+          '[data-section="library"] [role="status"]',
+        );
+        expect(status?.textContent?.trim()).toBe(
+          'Imported 2 songs · skipped 1 already in library',
+        );
+        // Post-import refreshes: the store re-syncs songs/offline tracks
+        // and the app-level offline refresh runs again.
+        expect(apiMocks.listSongs).toHaveBeenCalled();
+        expect(apiMocks.listOfflineTracks).toHaveBeenCalled();
+      });
+    });
+
+    it('when the import picker is dismissed, skips the import IPC without an error surface', async () => {
+      const gate = deferred<string | null>();
+      apiMocks.pickJsonOpenPath.mockReturnValue(gate.promise);
+      mounted = mount(App, { target });
+      flushSync();
+      openSettingsModal();
+
+      libraryButton('Import…').click();
+      flushSync();
+      expect(apiMocks.pickJsonOpenPath).toHaveBeenCalledTimes(1);
+      expect(libraryButton('Import…').disabled).toBe(true);
+
+      gate.resolve(null);
+      await vi.waitFor(() => {
+        expect(libraryButton('Import…').disabled).toBe(false);
+      });
+      expect(apiMocks.importLibraryFromFile).not.toHaveBeenCalled();
+      expect(
+        settingsDialog().querySelector(
+          '[data-section="library"] .backup-status',
+        ),
+      ).toBeNull();
+      expect(target.querySelector('.error-strip')).toBeNull();
+    });
+
+    it('when an export is chosen in the settings preview, shows the fixture confirmation without backend calls', async () => {
+      window.history.replaceState({}, '', '/?preview=settings');
+      try {
+        mounted = mount(App, { target });
+        flushSync();
+
+        const dialog = settingsDialog();
+        await vi.waitFor(() => {
+          expect(dialog.hasAttribute('open')).toBe(true);
+        });
+
+        libraryButton('Export library JSON…').click();
+
+        await vi.waitFor(() => {
+          const status = dialog.querySelector(
+            '[data-section="library"] [role="status"]',
+          );
+          expect(status?.textContent?.trim()).toBe(
+            'Exported to practice-bench-library.json',
+          );
+          expect(apiMocks.pickJsonSavePath).not.toHaveBeenCalled();
+          expect(apiMocks.exportLibraryToFile).not.toHaveBeenCalled();
+        });
+      } finally {
+        window.history.replaceState({}, '', '/');
+      }
+    });
+
+    it('when an import is chosen in the settings preview, shows the fixture summary without backend calls', async () => {
+      window.history.replaceState({}, '', '/?preview=settings');
+      try {
+        mounted = mount(App, { target });
+        flushSync();
+
+        const dialog = settingsDialog();
+        await vi.waitFor(() => {
+          expect(dialog.hasAttribute('open')).toBe(true);
+        });
+
+        libraryButton('Import…').click();
+
+        await vi.waitFor(() => {
+          const status = dialog.querySelector(
+            '[data-section="library"] [role="status"]',
+          );
+          expect(status?.textContent?.trim()).toBe(
+            'Imported 2 songs · skipped 1 already in library',
+          );
+          expect(apiMocks.pickJsonOpenPath).not.toHaveBeenCalled();
+          expect(apiMocks.importLibraryFromFile).not.toHaveBeenCalled();
+          expect(apiMocks.listSongs).not.toHaveBeenCalled();
         });
       } finally {
         window.history.replaceState({}, '', '/');

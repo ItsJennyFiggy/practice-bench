@@ -4,18 +4,20 @@
     AudioOutputDeviceInfo,
     AudioStreamInfo,
     ClickSound,
+    LibraryImportSummary,
     MixerSettings,
   } from '../api';
   import type { ThemeMode } from '../theme';
   import AppearanceSection from './AppearanceSection.svelte';
   import AudioOutputSection from './AudioOutputSection.svelte';
+  import LibrarySection from './LibrarySection.svelte';
   import MidiControllerSection from './MidiControllerSection.svelte';
   import PracticeDefaultsSection from './PracticeDefaultsSection.svelte';
+  import { createSettingsScrollSpy } from './settings-scroll-spy';
 
   // Rail categories follow the settings-v1 export; Tablet Companion is
   // omitted because no companion client exists. The stacked pane mounts a
-  // dedicated section component per category that has controls; the
-  // remaining categories render as anchored headers until their slices land.
+  // dedicated section component per category.
   const CATEGORIES = [
     { id: 'audio', label: 'Audio & output' },
     { id: 'midi', label: 'MIDI controller' },
@@ -53,6 +55,8 @@
     onRefreshMidiPorts: () => Promise<void> | void;
     onChordWindowChange: (windowMs: number) => Promise<void> | void;
     onSelectTheme: (theme: ThemeMode) => void;
+    onExportLibrary: () => Promise<string | null>;
+    onImportLibrary: () => Promise<LibraryImportSummary | null>;
     onClose: () => void;
   }
 
@@ -81,6 +85,8 @@
     onRefreshMidiPorts,
     onChordWindowChange,
     onSelectTheme,
+    onExportLibrary,
+    onImportLibrary,
     onClose,
   }: Props = $props();
 
@@ -141,102 +147,32 @@
     }
   }
 
-  // Scroll-spy constants and state (see handlePaneScroll for the mechanism
-  // rationale). Declared before activateCategory, which arms the
-  // programmatic-scroll suppression.
-  const SCROLL_SPY_TRIGGER_LINE_RATIO = 0.25;
-  const SCROLL_SPY_PROGRAMMATIC_MS = 250;
-  let programmaticScroll = false;
-  let programmaticScrollTimer: ReturnType<typeof setTimeout> | null = null;
-
-  onDestroy(() => {
-    if (programmaticScrollTimer !== null) {
-      clearTimeout(programmaticScrollTimer);
-    }
+  // Scroll-spy lives in settings-scroll-spy.ts (extracted in 7C-4; mechanism
+  // rationale in DESIGN_DELTAS.md). The shell owns the rail-click path.
+  const scrollSpy = createSettingsScrollSpy({
+    getPane: () => paneEl,
+    onActivate: (id) => (activeCategory = id as CategoryId),
   });
+
+  onDestroy(() => scrollSpy.destroy());
 
   function activateCategory(id: CategoryId): void {
     activeCategory = id;
-    // Rail clicks own the highlight: suppress the scroll-spy handler while
-    // the programmatic scroll settles, so a click always wins even when the
-    // pane cannot scroll far enough to put the section at the trigger line
-    // (short overflow). A wheel or pointer interaction inside the pane
-    // re-enables the handler immediately; the timer is a fallback for
-    // keyboard-driven scrolls.
-    programmaticScroll = true;
-    if (programmaticScrollTimer !== null) {
-      clearTimeout(programmaticScrollTimer);
-    }
-    programmaticScrollTimer = setTimeout(() => {
-      programmaticScroll = false;
-      programmaticScrollTimer = null;
-    }, SCROLL_SPY_PROGRAMMATIC_MS);
+    scrollSpy.suppressForProgrammaticScroll();
     const target = paneEl?.querySelector<HTMLElement>(`[data-section="${id}"]`);
     if (target && typeof target.scrollIntoView === 'function') {
       target.scrollIntoView({ block: 'start' });
     }
   }
 
-  // Scroll-spy: manually scrolling the detail pane moves the rail highlight
-  // to the section crossing the pane's upper-quarter trigger line. Mechanism
-  // choice: a scroll listener rather than IntersectionObserver — deterministic
-  // under test and the trigger policy stays explicit (DESIGN_DELTAS.md,
-  // 7C-3b). Measured at 1280×800 the pane shows 474px of 530px content
-  // (56px overflow), so a top-edge-only rule could never move the highlight
-  // on manual scroll and a scrolled-to-bottom rule misfires on short
-  // overflows; the quarter line sits inside the observable boundary range.
-  function handlePaneScroll(): void {
-    if (programmaticScroll) {
-      return;
-    }
-    const pane = paneEl;
-    if (!pane) {
-      return;
-    }
-    const sections = [...pane.querySelectorAll<HTMLElement>('[data-section]')];
-    const first = sections[0];
-    if (!first) {
-      return;
-    }
-    const paneTop = pane.getBoundingClientRect().top;
-    const triggerLine =
-      paneTop + pane.clientHeight * SCROLL_SPY_TRIGGER_LINE_RATIO;
-    let current = first;
-    for (const section of sections) {
-      if (section.getBoundingClientRect().top <= triggerLine) {
-        current = section;
-      } else {
-        break;
-      }
-    }
-    activeCategory = current.dataset.section as CategoryId;
-  }
-
-  function handlePaneUserScrollIntent(): void {
-    programmaticScroll = false;
-    if (programmaticScrollTimer !== null) {
-      clearTimeout(programmaticScrollTimer);
-      programmaticScrollTimer = null;
-    }
-  }
-
-  // User scroll intent inside the pane re-enables the scroll-spy handler
-  // immediately, ahead of the scroll it causes. Attached imperatively so the
-  // static pane div carries no pointer interaction handlers (a11y lint) and
-  // the accessibility tree is unchanged.
+  // User scroll intent re-enables the scroll-spy immediately, ahead of the
+  // scroll it causes (listener attachment lives in the scroll-spy module).
   $effect(() => {
     const pane = paneEl;
     if (!pane) {
       return;
     }
-    pane.addEventListener('wheel', handlePaneUserScrollIntent, {
-      passive: true,
-    });
-    pane.addEventListener('pointerdown', handlePaneUserScrollIntent);
-    return () => {
-      pane.removeEventListener('wheel', handlePaneUserScrollIntent);
-      pane.removeEventListener('pointerdown', handlePaneUserScrollIntent);
-    };
+    return scrollSpy.attachUserIntentListeners(pane);
   });
 </script>
 
@@ -282,7 +218,11 @@
       {/each}
     </nav>
 
-    <div bind:this={paneEl} class="detail-pane" onscroll={handlePaneScroll}>
+    <div
+      bind:this={paneEl}
+      class="detail-pane"
+      onscroll={scrollSpy.handleScroll}
+    >
       {#each CATEGORIES as category (category.id)}
         {#if category.id === 'audio'}
           <AudioOutputSection
@@ -319,13 +259,7 @@
         {:else if category.id === 'appearance'}
           <AppearanceSection {theme} {onSelectTheme} />
         {:else}
-          <section
-            data-section={category.id}
-            aria-label={category.label}
-            class="settings-section"
-          >
-            <h3 class="section-header">{category.label}</h3>
-          </section>
+          <LibrarySection {onExportLibrary} {onImportLibrary} />
         {/if}
       {/each}
     </div>

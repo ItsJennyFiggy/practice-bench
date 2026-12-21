@@ -4,6 +4,7 @@
   import type {
     Checkpoint,
     ClickSound,
+    LibraryImportSummary,
     MixerSettings,
     PracticeAction,
     SiblingRelinkCandidate,
@@ -481,6 +482,41 @@
   function handleSelectTheme(mode: ThemeMode): void {
     theme = mode;
     persistTheme(mode);
+  }
+
+  /**
+   * Library backup handlers for the settings modal's Library section. The
+   * pickers live here (not in the section) so preview mode never touches
+   * Tauri dialogs: in preview the handlers return fixture results, which
+   * simulates the section's confirmation/summary states with zero IPC
+   * (DESIGN_DELTAS.md, 7C-4). A dismissed picker resolves null — a clean
+   * no-op with no error surface. Post-import refreshes mirror the store's
+   * own sync plus the app-level track-map/offline refreshes every other
+   * library mutation performs.
+   */
+  async function handleExportLibrary(): Promise<string | null> {
+    if (previewState) {
+      return 'practice-bench-library.json';
+    }
+    const path = await api.pickJsonSavePath({ title: 'Export library' });
+    if (path === null) {
+      return null;
+    }
+    await library.exportLibrary(path);
+    return path.split(/[/\\]/).pop() ?? path;
+  }
+
+  async function handleImportLibrary(): Promise<LibraryImportSummary | null> {
+    if (previewState) {
+      return { songs_imported: 2, songs_skipped: 1 };
+    }
+    const path = await api.pickJsonOpenPath({ title: 'Import library' });
+    if (path === null) {
+      return null;
+    }
+    const summary = await library.importLibrary(path);
+    await Promise.all([syncAllSongTracks(), refreshOfflineStatus()]);
+    return summary;
   }
 
   function exitMidiMapMode(restoreFocus = false): void {
@@ -2245,6 +2281,8 @@
     onRefreshMidiPorts={handleRefreshMidiPorts}
     onChordWindowChange={handleChordWindowChange}
     onSelectTheme={handleSelectTheme}
+    onExportLibrary={handleExportLibrary}
+    onImportLibrary={handleImportLibrary}
     onClose={() => {
       settingsOpen = false;
     }}
