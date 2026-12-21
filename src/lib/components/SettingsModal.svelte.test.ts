@@ -221,9 +221,13 @@ describe('SettingsModal', () => {
     instance.open();
     flushSync();
 
-    dialog().dispatchEvent(new Event('cancel', { cancelable: true }));
+    const notPrevented = dialog().dispatchEvent(
+      new Event('cancel', { cancelable: true }),
+    );
     flushSync();
 
+    // preventDefault must run so the native dismissal never double-fires.
+    expect(notPrevented).toBe(false);
     expect(dialog().hasAttribute('open')).toBe(false);
     expect(callbacks.onClose).toHaveBeenCalledTimes(1);
     expect(document.activeElement).toBe(trigger);
@@ -387,6 +391,40 @@ describe('SettingsModal', () => {
     expect(
       categoryButton('Practice defaults').getAttribute('aria-current'),
     ).toBeNull();
+  });
+
+  it('when the pane is scrolled by keyboard after a rail click, the highlight follows the scroll position once the fallback window elapses', () => {
+    vi.useFakeTimers();
+    try {
+      const { instance } = mountModal();
+      instance.open();
+      flushSync();
+
+      categoryButton('Practice defaults').click();
+      flushSync();
+
+      // Keyboard-driven scrolls fire no wheel or pointer events, so the
+      // scroll-spy stays suppressed until the 250ms fallback timer lifts it.
+      const pane = stubPaneLayout(measuredLayout(0));
+      pane.dispatchEvent(new Event('scroll'));
+      flushSync();
+      expect(
+        categoryButton('Practice defaults').getAttribute('aria-current'),
+      ).toBe('page');
+
+      vi.advanceTimersByTime(250);
+      pane.dispatchEvent(new Event('scroll'));
+      flushSync();
+
+      expect(
+        categoryButton('Audio & output').getAttribute('aria-current'),
+      ).toBe('page');
+      expect(
+        categoryButton('Practice defaults').getAttribute('aria-current'),
+      ).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('when the pane has no scrollable range, keeps the current highlight on scroll events', () => {

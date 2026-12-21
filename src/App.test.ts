@@ -2351,6 +2351,32 @@ describe('App studio shell behavior', () => {
       );
     });
 
+    it('when the window is closed while a chord-expiry poll is in flight, schedules no further polls once it settles', async () => {
+      const inFlightPoll = deferred<import('./lib/api').PracticeAction[]>();
+      apiMocks.pollExpiredMidiActions.mockImplementation(
+        () => inFlightPoll.promise,
+      );
+      mounted = mount(App, { target });
+      flushSync();
+
+      // The first poll hangs in flight; at most one poll is ever in flight,
+      // so no second request can start while it runs.
+      await vi.waitFor(() => {
+        expect(apiMocks.pollExpiredMidiActions).toHaveBeenCalledTimes(1);
+      });
+
+      if (mounted) {
+        unmount(mounted);
+        mounted = null;
+      }
+
+      // The in-flight poll fails after teardown (the backoff path); the
+      // reschedule guard must keep the cadence dead once it settles.
+      inFlightPoll.reject({ code: 'internal', message: 'poll failed' });
+      await waitOutMidiHazardWindow(400);
+      expect(apiMocks.pollExpiredMidiActions).toHaveBeenCalledTimes(1);
+    });
+
     it('when chord-expiry polling keeps failing, backs off the retry cadence even though a successful poll restores the fast tick', async () => {
       vi.useFakeTimers();
       const pollTimes: number[] = [];
@@ -2615,6 +2641,10 @@ describe('App studio shell behavior', () => {
         flushSync();
         const first = pulseOverlay('PlayPause');
         expect(first).not.toBeNull();
+        const firstDot = target.querySelector(
+          '.bottom-midi-status .bottom-output-dot',
+        );
+        expect(firstDot).not.toBeNull();
 
         vi.advanceTimersByTime(100);
         emitActions(['PlayPause']);
@@ -2623,6 +2653,12 @@ describe('App studio shell behavior', () => {
         expect(second).not.toBeNull();
         // The overlay is recreated so the animation restarts.
         expect(second).not.toBe(first);
+        // The keyed status dot is recreated as well, so its flash re-fires.
+        const secondDot = target.querySelector(
+          '.bottom-midi-status .bottom-output-dot',
+        );
+        expect(secondDot).not.toBeNull();
+        expect(secondDot).not.toBe(firstDot);
 
         // The first fire's decay must not clear the retriggered pulse.
         vi.advanceTimersByTime(80);
@@ -2632,6 +2668,31 @@ describe('App studio shell behavior', () => {
         vi.advanceTimersByTime(100);
         flushSync();
         expect(pulseOverlay('PlayPause')).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('when the window is closed mid-pulse, clears the pending feedback decay so nothing fires after teardown', async () => {
+      vi.useFakeTimers();
+      try {
+        await mountWithReadyTrackAndMidi();
+        // PrevCheckpoint pulses without starting playback, so no animation
+        // frame loop joins the timer landscape under test.
+        emitActions(['PrevCheckpoint']);
+        flushSync();
+        expect(pulseOverlay('PrevCheckpoint')).not.toBeNull();
+        expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+        if (mounted) {
+          unmount(mounted);
+          mounted = null;
+        }
+
+        // Teardown disposes the feedback store and clears the poll timer.
+        expect(vi.getTimerCount()).toBe(0);
+        vi.advanceTimersByTime(1000);
+        expect(vi.getTimerCount()).toBe(0);
       } finally {
         vi.useRealTimers();
       }
@@ -3081,6 +3142,39 @@ describe('App studio shell behavior', () => {
       applyGate.resolve();
       await waitOutMidiHazardWindow();
       expect(apiMocks.selectMidiPort).not.toHaveBeenCalled();
+    });
+
+    it('when the window is closed while the MIDI listener is still starting, requests no chord-expiry polls afterward', async () => {
+      // Positive control: while mounted, a resolved listen starts the polls.
+      mounted = mount(App, { target });
+      flushSync();
+      await vi.waitFor(() => {
+        expect(apiMocks.pollExpiredMidiActions).toHaveBeenCalled();
+      });
+      if (mounted) {
+        unmount(mounted);
+        mounted = null;
+      }
+
+      // Hazard: close the window while the listen start is still in flight;
+      // the listen mock is cleared so the wait below needs this mount's call.
+      apiMocks.pollExpiredMidiActions.mockClear();
+      apiMocks.listenMidiInput.mockClear();
+      const listenGate = deferred<() => void>();
+      apiMocks.listenMidiInput.mockImplementation(() => listenGate.promise);
+      mounted = mount(App, { target });
+      flushSync();
+      await vi.waitFor(() => {
+        expect(apiMocks.listenMidiInput).toHaveBeenCalled();
+      });
+      if (mounted) {
+        unmount(mounted);
+        mounted = null;
+      }
+
+      listenGate.resolve(() => {});
+      await waitOutMidiHazardWindow();
+      expect(apiMocks.pollExpiredMidiActions).not.toHaveBeenCalled();
     });
 
     it('when the MIDI input selection changes in Map Mode, requests saving the picked port and clearing the saved preference when Auto is picked', async () => {
@@ -3761,6 +3855,27 @@ describe('App studio shell behavior', () => {
         window.history.replaceState({}, '', '/');
       }
     });
+
+    it('when Map Mode is exited in the midi-map preview, closes without asking the backend to discard buffered chord input', async () => {
+      window.history.replaceState({}, '', '/?preview=midi-map');
+      try {
+        await mountMidiMapPreview();
+
+        target.querySelector<HTMLButtonElement>('.midi-map-done-btn')?.click();
+        flushSync();
+
+        // The exit itself lands (positive control), so the absence below is
+        // not vacuous; the production exit's counterpart test proves the same
+        // button fires the clear-pending-notes IPC outside preview.
+        expect(
+          target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+        ).toBeNull();
+        expect(apiMocks.clearPendingMidiNotes).not.toHaveBeenCalled();
+        expect(apiMocks.listSongs).not.toHaveBeenCalled();
+      } finally {
+        window.history.replaceState({}, '', '/');
+      }
+    });
   });
 
   describe('settings modal', () => {
@@ -3982,6 +4097,47 @@ describe('App studio shell behavior', () => {
       });
     });
 
+    it('when MIDI input arrives while the settings modal is open over Map Mode, still appends the live monitor entry', async () => {
+      let emitMidiInput:
+        ((payload: import('./lib/api').MidiIngestResult) => void) | null = null;
+      apiMocks.listenMidiInput.mockImplementation(async (handler) => {
+        emitMidiInput = handler;
+        return () => {
+          emitMidiInput = null;
+        };
+      });
+
+      mounted = mount(App, { target });
+      await vi.waitFor(() => {
+        expect(emitMidiInput).not.toBeNull();
+      });
+
+      target.querySelector<HTMLButtonElement>('#midi-toggle-btn')?.click();
+      flushSync();
+      await vi.waitFor(() => {
+        expect(
+          target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+        ).not.toBeNull();
+      });
+
+      openSettingsModal();
+      await vi.waitFor(() => {
+        expect(settingsDialog().hasAttribute('open')).toBe(true);
+      });
+
+      emitMidiInput!({
+        event: { NoteOn: { channel: 0, note: 21, velocity: 92 } },
+        monitor_entry: 'Note On · A0 · vel 92',
+        triggered_actions: [],
+      });
+      flushSync();
+
+      // Raw input stays live while the modal gates transport dispatch.
+      expect(target.querySelector('.monitor-text')?.textContent?.trim()).toBe(
+        'Note On · A0 · vel 92',
+      );
+    });
+
     it('when the disconnect control is clicked in the settings modal, requests disconnection and clears the saved preference', async () => {
       apiMocks.listMidiPorts.mockResolvedValue(['Roland FP-60X (USB)']);
       apiMocks.getMidiStatus.mockResolvedValue({
@@ -4007,6 +4163,44 @@ describe('App studio shell behavior', () => {
           'midi.preferredPort',
         );
       });
+      // The runtime disconnect must land before the saved preference clears.
+      expect(
+        apiMocks.disconnectMidiPort.mock.invocationCallOrder[0],
+      ).toBeLessThan(apiMocks.deleteSetting.mock.invocationCallOrder[0]);
+    });
+
+    it('when the disconnect request fails, leaves the saved preference untouched and surfaces the error', async () => {
+      apiMocks.listMidiPorts.mockResolvedValue(['Roland FP-60X (USB)']);
+      apiMocks.getMidiStatus.mockResolvedValue({
+        status: { Connected: { port_name: 'Roland FP-60X (USB)' } },
+        preferred_port: 'Roland FP-60X (USB)',
+        monitor_entries: [],
+      });
+      apiMocks.disconnectMidiPort.mockRejectedValue({
+        code: 'midi_connect',
+        message: 'device busy',
+      });
+      mounted = mount(App, { target });
+      flushSync();
+      openSettingsModal();
+
+      let disconnect: HTMLButtonElement | null = null;
+      await vi.waitFor(() => {
+        disconnect =
+          settingsDialog().querySelector<HTMLButtonElement>('.disconnect-btn');
+        expect(disconnect).not.toBeNull();
+      });
+      disconnect!.click();
+
+      await vi.waitFor(() => {
+        expect(apiMocks.disconnectMidiPort).toHaveBeenCalledTimes(1);
+        expect(target.querySelector('.error-strip')?.textContent).toContain(
+          'device busy',
+        );
+      });
+      // Quiescent: the failed runtime call never reached the persist step.
+      expect(apiMocks.deleteSetting).not.toHaveBeenCalled();
+      expect(apiMocks.setSetting).not.toHaveBeenCalled();
     });
 
     it('when the user disconnects, resets the port select to Auto so reselecting the same port requests reconnection', async () => {
@@ -4387,6 +4581,38 @@ describe('App studio shell behavior', () => {
         // and the app-level offline refresh runs again.
         expect(apiMocks.listSongs).toHaveBeenCalled();
         expect(apiMocks.listOfflineTracks).toHaveBeenCalled();
+      });
+    });
+
+    it('when an import completes in the settings modal, re-requests the track lists of the non-active songs', async () => {
+      const s1 = makeSong('s1', 'Alicia', 't1');
+      const s2 = makeSong('s2', 'Clair de Lune', 't2');
+      const t1 = makeTrack('t1', 's1', 'Master');
+      const t2 = makeTrack('t2', 's2', 'Studio');
+      apiMocks.listSongs.mockResolvedValue([s1, s2]);
+      apiMocks.listTracks.mockImplementation(async (songId: string) =>
+        songId === 's1' ? [t1] : [t2],
+      );
+      apiMocks.pickJsonOpenPath.mockResolvedValue('/tmp/backup.json');
+      mounted = mount(App, { target });
+      flushSync();
+      openSettingsModal();
+
+      // Let startup settle, then track only the post-import refreshes.
+      await vi.waitFor(() => {
+        expect(apiMocks.listTracks).toHaveBeenCalledWith('s2');
+      });
+      apiMocks.listTracks.mockClear();
+
+      libraryButton('Import…').click();
+
+      // The store's own post-import sync re-reads only the active song's
+      // tracks; the app-level refresh must re-fire the read for the others.
+      await vi.waitFor(() => {
+        expect(apiMocks.importLibraryFromFile).toHaveBeenCalledWith(
+          '/tmp/backup.json',
+        );
+        expect(apiMocks.listTracks).toHaveBeenCalledWith('s2');
       });
     });
 

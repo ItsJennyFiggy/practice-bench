@@ -710,6 +710,30 @@ describe('TransportDock', () => {
     expect(onArmMidiAction).toHaveBeenCalledTimes(4);
   });
 
+  it('when Map Mode is active without an arm callback, clicking a mappable control is inert and never performs its transport action', () => {
+    const withoutArm = mountDock({
+      midiMapOpen: true,
+      onArmMidiAction: undefined,
+    });
+    const { play, prev, restart, next } = mappableButtons();
+
+    for (const btn of [play, prev, restart, next]) {
+      expect(() => btn.click()).not.toThrow();
+    }
+    flushSync();
+    expect(withoutArm.onTogglePlayPause).not.toHaveBeenCalled();
+    expect(withoutArm.onPreviousCheckpoint).not.toHaveBeenCalled();
+    expect(withoutArm.onRestartCheckpoint).not.toHaveBeenCalled();
+    expect(withoutArm.onNextCheckpoint).not.toHaveBeenCalled();
+
+    // Positive control: with an arm callback present, the same click arms.
+    unmount(mounted!);
+    mounted = null;
+    const withArm = mountDock({ midiMapOpen: true });
+    mappableButtons().play.click();
+    expect(withArm.onArmMidiAction).toHaveBeenCalledWith('PlayPause');
+  });
+
   it('when MIDI Map Mode is inactive, clicking a mappable control performs its transport action and never requests arming', () => {
     const {
       onArmMidiAction,

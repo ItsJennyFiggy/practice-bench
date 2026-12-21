@@ -209,6 +209,29 @@ describe('LibrarySection', () => {
     });
   });
 
+  it('when an export is already in flight, ignores a second export activation', async () => {
+    const gate = deferred<string | null>();
+    const { callbacks } = mountSection();
+    callbacks.onExportLibrary.mockReturnValue(gate.promise);
+
+    // Both activations land in the same task, before the disabled state
+    // renders — the in-flight guard is what blocks the second one.
+    button('Export library JSON…').click();
+    button('Export library JSON…').click();
+    expect(callbacks.onExportLibrary).toHaveBeenCalledTimes(1);
+    expect(callbacks.onImportLibrary).not.toHaveBeenCalled();
+
+    // Positive control: once the in-flight export settles, a fresh export
+    // activation runs again.
+    gate.resolve('backup.json');
+    await gate.promise;
+    flushSync();
+    button('Export library JSON…').click();
+    await vi.waitFor(() => {
+      expect(callbacks.onExportLibrary).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it('when a new backup action starts, clears the previous status message', async () => {
     const gate = deferred<string | null>();
     const { callbacks } = mountSection();

@@ -165,6 +165,37 @@ describe('MidiCaptureSession', () => {
     expect(commits).toEqual([{ Note: 60 }]);
   });
 
+  it('when a pedal value crosses the capture threshold while armed, captures at exactly 64 but not one step below', () => {
+    for (const [value, expectedCommits] of [
+      [63, 0],
+      [64, 1],
+      [65, 1],
+    ] as const) {
+      const { session, commits } = createSession();
+      session.setArmed(true);
+      session.handleEvent(cc(11, 0));
+      session.handleEvent(cc(11, value));
+      expect(commits, `pedal value ${value}`).toHaveLength(expectedCommits);
+    }
+  });
+
+  it('when a pedal is already held above the threshold while disarmed, arming captures nothing until the pedal is released and pressed again', () => {
+    const { session, commits } = createSession();
+    // Previous values are tracked continuously, even while disarmed, so the
+    // held pedal reads as already-above-threshold once armed.
+    session.handleEvent(cc(64, 127));
+
+    session.setArmed(true);
+    session.handleEvent(cc(64, 127));
+    expect(commits).toEqual([]);
+
+    session.handleEvent(cc(64, 0));
+    session.handleEvent(cc(64, 127));
+    expect(commits).toEqual([
+      { ControlChange: { controller: 64, threshold: 64 } },
+    ]);
+  });
+
   it('when a cancelled capture is re-armed, the abandoned window timer never commits the fresh capture early', () => {
     const { session, commits } = createSession();
     session.setArmed(true);
