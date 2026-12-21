@@ -181,6 +181,10 @@ impl MidiRuntime {
     pub fn poll_expired(&mut self, now_ms: u64) -> Vec<PracticeAction> {
         self.matcher.poll_expired(now_ms)
     }
+
+    pub fn clear_pending_notes(&mut self) {
+        self.matcher.clear_pending_notes();
+    }
 }
 
 fn normalize_trigger(trigger: MidiTrigger) -> Option<MidiTrigger> {

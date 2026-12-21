@@ -122,13 +122,16 @@ pub fn disconnect_midi_port(state: State<'_, AppState>) -> Result<MidiConnection
 }
 
 /// Body of the `disconnect_midi_port` IPC, split out for direct testing:
-/// drops the live session and latches a user-initiated disconnect so reconcile
+/// drops the live session, latches a user-initiated disconnect so reconcile
 /// triggers (refreshes, hot-plug returns, mounts) cannot silently re-connect
-/// the port within this session. An explicit port selection clears the latch.
+/// the port within this session, and clears the runtime's preferred-port pin
+/// so a later status refresh cannot resurrect the stale pin in the UI. An
+/// explicit port selection clears the latch and sets a fresh pin.
 pub fn disconnect_midi_port_state(state: &AppState) -> Result<MidiConnectionState, AppError> {
     state.replace_midi_session(None)?;
     state.with_midi_runtime(|rt| {
         rt.mark_user_disconnected();
+        rt.set_preferred_port(None);
         Ok(rt.status())
     })
 }
@@ -168,4 +171,19 @@ pub fn poll_expired_midi_actions(
 ) -> Result<Vec<PracticeAction>, AppError> {
     let now_ms = state.midi_now_ms();
     state.with_midi_runtime(|rt| Ok(rt.poll_expired(now_ms)))
+}
+
+/// Body of the `clear_pending_midi_notes` IPC, split out for direct testing:
+/// drops chord-member input the matcher buffered while Map Mode was open so
+/// it can never dispatch after the user exits Map Mode.
+pub fn clear_pending_midi_notes_state(state: &AppState) -> Result<(), AppError> {
+    state.with_midi_runtime(|rt| {
+        rt.clear_pending_notes();
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+pub fn clear_pending_midi_notes(state: State<'_, AppState>) -> Result<(), AppError> {
+    clear_pending_midi_notes_state(&state)
 }

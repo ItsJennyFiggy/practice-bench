@@ -83,6 +83,10 @@
   // 80ms chord window so a pending note flushes within one extra tick of its
   // window elapsing, without busy-looping IPC.
   const MIDI_EXPIRY_POLL_INTERVAL_MS = 50;
+  // Ceiling for the chord-expiry poll backoff: a persistently failing poll
+  // doubles its cadence up to this cap instead of spamming IPC, and a
+  // successful poll restores the fast tick.
+  const MIDI_EXPIRY_POLL_BACKOFF_CAP_MS = 5000;
   // Upper bound for the startup settings read before the MIDI listener starts
   // anyway: a hung `list_settings` IPC must not keep the listener from
   // starting (the pre-settings behavior listened immediately). Within the
@@ -557,6 +561,9 @@
       return;
     }
     midiBindings.exitMapMode();
+    // Map Mode input must never dispatch after exit: drop any chord-member
+    // notes the runtime buffered while the map was open.
+    void midi.clearPendingNotes().catch(() => {});
     if (restoreFocus) {
       document.getElementById('midi-toggle-btn')?.focus();
     }
@@ -953,9 +960,10 @@
     }
     let unlistenDrop: api.UnlistenFn | null = null;
     let lastInteractionWasKeyboard = false;
-    let expiryPollTimer: ReturnType<typeof setInterval> | null = null;
+    let expiryPollTimer: ReturnType<typeof setTimeout> | null = null;
     let hydrationStartupTimer: ReturnType<typeof setTimeout> | null = null;
     let expiryPollInFlight = false;
+    let expiryPollBackoffMs = MIDI_EXPIRY_POLL_INTERVAL_MS;
 
     const markPointerInteraction = () => {
       lastInteractionWasKeyboard = false;
@@ -975,9 +983,18 @@
     };
 
     // Chord-expiry polling runs on its own cadence, independent of playback
-    // state. At most one poll is ever in flight so a flushed pending note
-    // cannot double-dispatch under overlapping ticks; teardown clears the
-    // interval, and the dispatch gate drops any result that resolves late.
+    // state, and reschedules itself after each poll settles: a persistent
+    // failure doubles the cadence up to MIDI_EXPIRY_POLL_BACKOFF_CAP_MS
+    // instead of spamming IPC at 20Hz, and a successful poll restores the
+    // fast tick. At most one poll is ever in flight so a flushed pending note
+    // cannot double-dispatch; teardown clears the pending timer, and the
+    // dispatch gate drops any result that resolves late.
+    const scheduleExpiryPoll = (): void => {
+      expiryPollTimer = setTimeout(() => {
+        void pollExpiredActions();
+      }, expiryPollBackoffMs);
+    };
+
     const pollExpiredActions = async (): Promise<void> => {
       if (expiryPollInFlight) {
         return;
@@ -985,10 +1002,20 @@
       expiryPollInFlight = true;
       try {
         await midi.pollExpiredActions(dispatchMidiActions);
+        expiryPollBackoffMs = MIDI_EXPIRY_POLL_INTERVAL_MS;
       } catch {
-        // Poll failures surface through the store's error state; keep polling.
+        // Poll failures surface through the store's error state (deduplicated
+        // there so one persistent failure raises one banner); back off the
+        // cadence so the retry cannot spam IPC.
+        expiryPollBackoffMs = Math.min(
+          expiryPollBackoffMs * 2,
+          MIDI_EXPIRY_POLL_BACKOFF_CAP_MS,
+        );
       } finally {
         expiryPollInFlight = false;
+        if (!disposed) {
+          scheduleExpiryPoll();
+        }
       }
     };
 
@@ -1063,9 +1090,7 @@
           if (disposed || !midi.listening) {
             return;
           }
-          expiryPollTimer = setInterval(() => {
-            void pollExpiredActions();
-          }, MIDI_EXPIRY_POLL_INTERVAL_MS);
+          scheduleExpiryPoll();
         })
         .catch(() => {});
     })();
@@ -1191,7 +1216,7 @@
       disposed = true;
       dispatchFeedback.dispose();
       if (expiryPollTimer !== null) {
-        clearInterval(expiryPollTimer);
+        clearTimeout(expiryPollTimer);
         expiryPollTimer = null;
       }
       if (hydrationStartupTimer !== null) {
@@ -1673,12 +1698,14 @@
   // semantics route to the shared App handlers (which own the track-ready
   // and offline guards); the rest stay wire-format-pinned. Gated at callback
   // time so Map Mode capture owns the input (midiMapOpen is the preview-aware
-  // derived, identical to the store flag in production), an open confirmation
-  // dialog keeps transport actions inert (matching the keyboard shortcut gate
-  // at handleGlobalKeydown), and nothing dispatches after teardown. Available
-  // routed actions also fire the Active MIDI Trigger feedback (DESIGN.md:483).
+  // derived, identical to the store flag in production), any open modal —
+  // the settings dialog or a confirmation dialog — keeps transport actions
+  // inert while raw MIDI input stays live (matching the keyboard shortcut
+  // gate at handleGlobalKeydown), and nothing dispatches after teardown.
+  // Available routed actions also fire the Active MIDI Trigger feedback
+  // (DESIGN.md:483).
   const dispatchMidiActions = (actions: readonly PracticeAction[]): void => {
-    if (disposed || midiMapOpen || confirmation) {
+    if (disposed || midiMapOpen || confirmation || settingsOpen) {
       return;
     }
     for (const action of actions) {

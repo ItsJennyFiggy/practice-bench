@@ -27,6 +27,7 @@ function createFakeApi(overrides: Partial<MidiStoreApi> = {}): MidiStoreApi {
     disconnectMidiPort: unexpected('disconnectMidiPort'),
     setMidiChordWindow: unexpected('setMidiChordWindow'),
     pollExpiredMidiActions: unexpected('pollExpiredMidiActions'),
+    clearPendingMidiNotes: unexpected('clearPendingMidiNotes'),
     listenMidiInput: unexpected('listenMidiInput'),
     ...overrides,
   };
@@ -263,6 +264,69 @@ describe('MidiStore', () => {
     expect(polled).toEqual(['PrevCheckpoint']);
     expect(onActions).toHaveBeenCalledWith(['PrevCheckpoint']);
     expect(store.error?.code).toBe('invalid_input');
+  });
+
+  it('when chord-expiry polling repeats the same failure, keeps the original error banner even though a different failure replaces it', async () => {
+    let message = 'poll failed';
+    const store = createMidiStore(
+      createFakeApi({
+        pollExpiredMidiActions: async () => {
+          throw { code: 'internal', message };
+        },
+      }),
+    );
+
+    await expect(store.pollExpiredActions()).rejects.toMatchObject({
+      code: 'internal',
+    });
+    const firstBanner = store.error;
+    expect(firstBanner?.message).toBe('poll failed');
+
+    await expect(store.pollExpiredActions()).rejects.toMatchObject({
+      code: 'internal',
+    });
+    expect(store.error).toBe(firstBanner);
+
+    message = 'another failure';
+    await expect(store.pollExpiredActions()).rejects.toMatchObject({
+      code: 'internal',
+    });
+    expect(store.error?.message).toBe('another failure');
+  });
+
+  it('when a chord-expiry poll error is dismissed, the same persistent failure stays quiet even though a failure after recovery surfaces it', async () => {
+    let failPolls = true;
+    const store = createMidiStore(
+      createFakeApi({
+        pollExpiredMidiActions: async () => {
+          if (failPolls) {
+            throw { code: 'internal', message: 'poll failed' };
+          }
+          return [];
+        },
+      }),
+    );
+
+    await expect(store.pollExpiredActions()).rejects.toMatchObject({
+      code: 'internal',
+    });
+    expect(store.error?.message).toBe('poll failed');
+
+    store.clearError();
+    expect(store.error).toBeNull();
+
+    await expect(store.pollExpiredActions()).rejects.toMatchObject({
+      code: 'internal',
+    });
+    expect(store.error).toBeNull();
+
+    failPolls = false;
+    await store.pollExpiredActions();
+    failPolls = true;
+    await expect(store.pollExpiredActions()).rejects.toMatchObject({
+      code: 'internal',
+    });
+    expect(store.error?.message).toBe('poll failed');
   });
 
   it('when a saved chord window is applied at startup, requests the backend update and remembers the new value', async () => {

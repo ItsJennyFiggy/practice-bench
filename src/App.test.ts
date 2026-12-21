@@ -47,6 +47,7 @@ const apiMocks = vi.hoisted(
       setMidiChordWindow: vi.fn(),
       listenMidiInput: vi.fn(),
       pollExpiredMidiActions: vi.fn(),
+      clearPendingMidiNotes: vi.fn(),
       listMidiBindings: vi.fn(),
       syncMidiBindings: vi.fn(),
       deleteGlobalMidiBinding: vi.fn(),
@@ -102,6 +103,7 @@ vi.mock('./lib/api', async () => {
     setMidiChordWindow: apiMocks.setMidiChordWindow,
     listenMidiInput: apiMocks.listenMidiInput,
     pollExpiredMidiActions: apiMocks.pollExpiredMidiActions,
+    clearPendingMidiNotes: apiMocks.clearPendingMidiNotes,
     listMidiBindings: apiMocks.listMidiBindings,
     syncMidiBindings: apiMocks.syncMidiBindings,
     deleteGlobalMidiBinding: apiMocks.deleteGlobalMidiBinding,
@@ -249,6 +251,7 @@ describe('App studio shell behavior', () => {
     apiMocks.setMidiChordWindow.mockResolvedValue(undefined);
     apiMocks.listenMidiInput.mockResolvedValue(() => {});
     apiMocks.pollExpiredMidiActions.mockResolvedValue([]);
+    apiMocks.clearPendingMidiNotes.mockResolvedValue(undefined);
     apiMocks.listMidiBindings.mockResolvedValue([]);
     apiMocks.syncMidiBindings.mockResolvedValue(undefined);
     apiMocks.deleteGlobalMidiBinding.mockResolvedValue(undefined);
@@ -1707,6 +1710,30 @@ describe('App studio shell behavior', () => {
       });
     });
 
+    it('when a key is pressed while the settings modal is open over an armed Map Mode, still saves the captured binding', async () => {
+      await mountWithSong();
+      await openMapMode();
+      await armAction('Play / Pause');
+      const gear = target.querySelector<HTMLButtonElement>('#settings-btn')!;
+      gear.focus();
+      gear.click();
+      flushSync();
+      await vi.waitFor(() => {
+        expect(
+          target.querySelector('dialog.settings-modal')?.hasAttribute('open'),
+        ).toBe(true);
+      });
+
+      emit({ NoteOn: { channel: 0, note: 60, velocity: 90 } });
+
+      await vi.waitFor(() => {
+        expect(apiMocks.upsertGlobalMidiBinding).toHaveBeenCalledWith(
+          'PlayPause',
+          '{"Note":60}',
+        );
+      });
+    });
+
     it('when a chord window is saved, the learn capture uses the saved window instead of the default', async () => {
       apiMocks.listSettings.mockResolvedValue({ 'midi.chordWindowMs': '300' });
       await mountWithSong();
@@ -2322,6 +2349,105 @@ describe('App studio shell behavior', () => {
       expect(apiMocks.pollExpiredMidiActions.mock.calls.length).toBe(
         callsBeforeClose,
       );
+    });
+
+    it('when chord-expiry polling keeps failing, backs off the retry cadence even though a successful poll restores the fast tick', async () => {
+      vi.useFakeTimers();
+      const pollTimes: number[] = [];
+      let failPolls = true;
+      apiMocks.pollExpiredMidiActions.mockImplementation(async () => {
+        pollTimes.push(Date.now());
+        if (failPolls) {
+          throw { code: 'internal', message: 'poll failed' };
+        }
+        return [];
+      });
+      mounted = mount(App, { target });
+
+      await vi.waitFor(
+        () => {
+          expect(pollTimes.length).toBeGreaterThanOrEqual(4);
+        },
+        { timeout: 5000 },
+      );
+      const gaps = pollTimes
+        .slice(1)
+        .map((time, index) => time - pollTimes[index]);
+      expect(gaps[1]).toBeGreaterThan(gaps[0]);
+      expect(gaps[2]).toBeGreaterThan(gaps[1]);
+
+      // Positive control: once a poll succeeds, the cadence returns to the
+      // fast tick instead of staying backed off.
+      failPolls = false;
+      const recoveredFrom = pollTimes.length;
+      await vi.waitFor(
+        () => {
+          expect(pollTimes.length).toBeGreaterThanOrEqual(recoveredFrom + 2);
+        },
+        { timeout: 5000 },
+      );
+      const recoveryGaps = pollTimes
+        .slice(recoveredFrom + 1)
+        .map((time, index) => time - pollTimes[recoveredFrom + index]);
+      expect(recoveryGaps[0]).toBe(50);
+    });
+
+    it('when a trigger fires while the settings modal is open, dispatches nothing even though the same trigger toggles playback after the modal closes', async () => {
+      await mountWithReadyTrack();
+      const gear = target.querySelector<HTMLButtonElement>('#settings-btn')!;
+      gear.focus();
+      gear.click();
+      flushSync();
+      await vi.waitFor(() => {
+        expect(
+          target.querySelector('dialog.settings-modal')?.hasAttribute('open'),
+        ).toBe(true);
+      });
+
+      emitActions(['PlayPause']);
+      await waitOutMidiHazardWindow();
+      expect(apiMocks.setPlaying).not.toHaveBeenCalled();
+
+      target
+        .querySelector<HTMLButtonElement>(
+          'dialog.settings-modal .modal-close-btn',
+        )!
+        .click();
+      flushSync();
+      await vi.waitFor(() => {
+        expect(
+          target.querySelector('dialog.settings-modal')?.hasAttribute('open'),
+        ).toBe(false);
+      });
+
+      emitActions(['PlayPause']);
+      await vi.waitFor(() => {
+        expect(apiMocks.setPlaying).toHaveBeenCalledWith(true);
+      });
+    });
+
+    it('when the user exits MIDI Map Mode, asks the backend to discard buffered chord input even though fresh triggers still dispatch after exit', async () => {
+      await mountWithReadyTrack();
+      target.querySelector<HTMLButtonElement>('#midi-toggle-btn')?.click();
+      flushSync();
+      await vi.waitFor(() => {
+        expect(
+          target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+        ).not.toBeNull();
+      });
+
+      target.querySelector<HTMLButtonElement>('.midi-map-done-btn')?.click();
+      flushSync();
+
+      await vi.waitFor(() => {
+        expect(apiMocks.clearPendingMidiNotes).toHaveBeenCalledTimes(1);
+      });
+
+      // Positive control: fresh post-exit input still dispatches.
+      emitActions(['PlayPause']);
+      await vi.waitFor(() => {
+        expect(apiMocks.setPlaying).toHaveBeenCalledWith(true);
+      });
     });
 
     it('when checkpoint triggers overlap in flight, keeps the later navigation’s result even when the earlier one resolves last', async () => {
@@ -3582,6 +3708,46 @@ describe('App studio shell behavior', () => {
       });
     });
 
+    it('when the user disconnects, resets the port select to Auto so reselecting the same port requests reconnection', async () => {
+      apiMocks.listMidiPorts.mockResolvedValue(['Roland FP-60X (USB)']);
+      apiMocks.getMidiStatus.mockResolvedValue({
+        status: { Connected: { port_name: 'Roland FP-60X (USB)' } },
+        preferred_port: 'Roland FP-60X (USB)',
+        monitor_entries: [],
+      });
+      mounted = mount(App, { target });
+      flushSync();
+      openSettingsModal();
+
+      let disconnect: HTMLButtonElement | null = null;
+      await vi.waitFor(() => {
+        disconnect =
+          settingsDialog().querySelector<HTMLButtonElement>('.disconnect-btn');
+        expect(disconnect).not.toBeNull();
+      });
+      disconnect!.click();
+      await vi.waitFor(() => {
+        expect(apiMocks.disconnectMidiPort).toHaveBeenCalledTimes(1);
+      });
+
+      // The cleared pin resets the select to Auto, so reselecting the same
+      // port changes the value and fires a change event.
+      const select = settingsDialog().querySelector<HTMLSelectElement>(
+        '#settings-midi-port-select',
+      )!;
+      await vi.waitFor(() => {
+        expect(select.value).toBe('');
+      });
+
+      select.value = 'Roland FP-60X (USB)';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      await vi.waitFor(() => {
+        expect(apiMocks.selectMidiPort).toHaveBeenCalledWith(
+          'Roland FP-60X (USB)',
+        );
+      });
+    });
+
     it('when the user disconnects and then refreshes the MIDI ports, stays disconnected without re-selecting a port', async () => {
       apiMocks.listMidiPorts.mockResolvedValue(['Roland FP-60X (USB)']);
       apiMocks.getMidiStatus.mockResolvedValue({
@@ -3605,11 +3771,12 @@ describe('App studio shell behavior', () => {
       });
 
       // The latched backend answers the refresh reconcile with a stayed
-      // disconnect; the in-memory preference survives, as in production.
+      // disconnect, and the explicit disconnect cleared the runtime pin, so
+      // the status snapshot reports no preferred port.
       apiMocks.reconcileMidiPorts.mockResolvedValue('Disconnected');
       apiMocks.getMidiStatus.mockResolvedValue({
         status: 'Disconnected',
-        preferred_port: 'Roland FP-60X (USB)',
+        preferred_port: null,
         monitor_entries: [],
       });
       apiMocks.listMidiPorts.mockClear();
@@ -3639,6 +3806,14 @@ describe('App studio shell behavior', () => {
           ...settingsDialog().querySelectorAll<HTMLElement>('.row'),
         ].find((row) => row.textContent?.includes('Connection'))!;
         expect(connectionRow.textContent).toContain('Disconnected');
+      });
+
+      // The refresh must not resurrect the cleared pin: the select stays on Auto.
+      await vi.waitFor(() => {
+        const select = settingsDialog().querySelector<HTMLSelectElement>(
+          '#settings-midi-port-select',
+        )!;
+        expect(select.value).toBe('');
       });
     });
 

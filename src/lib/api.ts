@@ -551,7 +551,7 @@ export function selectAudioOutputDevice(
   });
 }
 
-// MIDI commands (9) & live event stream
+// MIDI commands (10) & live event stream
 
 export function listMidiPorts(): Promise<string[]> {
   return invoke('list_midi_ports');
@@ -585,6 +585,10 @@ export function setMidiChordWindow(windowMs: number): Promise<void> {
 
 export function pollExpiredMidiActions(): Promise<PracticeAction[]> {
   return invoke('poll_expired_midi_actions');
+}
+
+export function clearPendingMidiNotes(): Promise<void> {
+  return invoke('clear_pending_midi_notes');
 }
 
 export const MIDI_INPUT_EVENT = 'midi://input' as const;

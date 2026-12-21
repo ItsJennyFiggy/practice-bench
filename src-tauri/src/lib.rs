@@ -70,6 +70,7 @@ pub fn run() {
             commands::midi::sync_midi_bindings,
             commands::midi::set_midi_chord_window,
             commands::midi::poll_expired_midi_actions,
+            commands::midi::clear_pending_midi_notes,
         ])
         .run(tauri::generate_context!())
         .expect("error while running PracticeBench application");
