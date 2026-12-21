@@ -103,7 +103,7 @@ This file tracks every intentional implementation override and audit guardrail p
 3. **Live MIDI Monitor Timestamps:**
    - Drop `"now"` and `"1.2s"` completely; show only the latest 1–2 raw incoming MIDI events (`● CH1 · Note A0 (Vel 64)`) with a brief violet pulse on the status dot when a message arrives.
 4. **Modal-Open Transport Suppression:**
-   - While any modal is open (Map Mode, the confirmation dialog, or Settings), MIDI transport actions are suppressed; raw MIDI input (learn capture and the input monitor) stays live.
+   - While any modal is open (Map Mode, the confirmation dialog, or Settings), MIDI transport actions are suppressed. The MIDI device listener keeps running the whole time, so the live input monitor still appends raw messages behind any modal. Learn capture is cancelled only when Settings opens: the armed target and any pending chord buffer are abandoned synchronously, so no binding commits while the Settings modal is open. Map Mode and the confirmation dialog keep their existing capture behavior.
 5. **Map Mode Exit Pending-Note Clear:**
    - Exiting Map Mode asks the backend to discard chord-member notes buffered while the map was open (a fire-and-forget IPC call), so Map Mode input never dispatches after exit; fresh input after exit still dispatches. Known residual: an in-flight poll response captured during Map Mode could theoretically be delivered in the sub-roundtrip window just after the gate reopens — the dominant hazard window is closed by the clear.
 6. **Dock Arm Scope:**
