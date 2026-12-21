@@ -3710,14 +3710,9 @@ describe('App studio shell behavior', () => {
         drawerButton('Clear global binding for Play / Pause')?.click();
         flushSync();
 
+        // Positive controls only, proving the click handler actually ran:
+        // the fixture binding cleared, so the row falls back to "+ Bind".
         await vi.waitFor(() => {
-          // Zero IPC: a preview URL must never reach the backend, even inside
-          // a live Tauri dev shell.
-          expect(apiMocks.deleteGlobalMidiBinding).not.toHaveBeenCalled();
-          expect(apiMocks.listMidiBindings).not.toHaveBeenCalled();
-          expect(apiMocks.syncMidiBindings).not.toHaveBeenCalled();
-          // Positive control: the fixture binding cleared, so the row falls
-          // back to "+ Bind" — proving the click handler actually ran.
           expect(
             drawerButton('Clear global binding for Play / Pause'),
           ).toBeNull();
@@ -3725,6 +3720,16 @@ describe('App studio shell behavior', () => {
             drawerRow('PlayPause')?.querySelector('.bind-btn'),
           ).not.toBeNull();
         });
+
+        // Zero IPC: a preview URL must never reach the backend, even inside
+        // a live Tauri dev shell. These negatives are asserted only after the
+        // hazard window has elapsed, outside vi.waitFor — which resolves on
+        // its first passing poll — so a late side effect cannot slip through
+        // undetected.
+        await waitOutMidiHazardWindow();
+        expect(apiMocks.deleteGlobalMidiBinding).not.toHaveBeenCalled();
+        expect(apiMocks.listMidiBindings).not.toHaveBeenCalled();
+        expect(apiMocks.syncMidiBindings).not.toHaveBeenCalled();
       } finally {
         window.history.replaceState({}, '', '/');
       }
@@ -3738,12 +3743,9 @@ describe('App studio shell behavior', () => {
         drawerButton('Disable Play / Pause for this song')?.click();
         flushSync();
 
+        // Positive controls only, proving the click handler actually ran:
+        // the row now shows the disabled state and a Reset button.
         await vi.waitFor(() => {
-          expect(apiMocks.upsertSongMidiOverride).not.toHaveBeenCalled();
-          expect(apiMocks.listMidiBindings).not.toHaveBeenCalled();
-          expect(apiMocks.syncMidiBindings).not.toHaveBeenCalled();
-          // Positive control: the row now shows the disabled state and a
-          // Reset button, proving the click handler actually ran.
           expect(drawerButton('Disable Play / Pause for this song')).toBeNull();
           expect(
             drawerRow('PlayPause')?.querySelector('.disabled-pill')
@@ -3751,6 +3753,15 @@ describe('App studio shell behavior', () => {
           ).toContain('Disabled for song');
           expect(drawerButton('Reset Play / Pause override')).not.toBeNull();
         });
+
+        // Zero IPC in a preview URL. These negatives are asserted only after
+        // the hazard window has elapsed, outside vi.waitFor — which resolves
+        // on its first passing poll — so a late side effect cannot slip
+        // through undetected.
+        await waitOutMidiHazardWindow();
+        expect(apiMocks.upsertSongMidiOverride).not.toHaveBeenCalled();
+        expect(apiMocks.listMidiBindings).not.toHaveBeenCalled();
+        expect(apiMocks.syncMidiBindings).not.toHaveBeenCalled();
       } finally {
         window.history.replaceState({}, '', '/');
       }
@@ -3769,18 +3780,24 @@ describe('App studio shell behavior', () => {
         drawerButton('Reset Play / Pause override')?.click();
         flushSync();
 
+        // Positive controls only, proving the click handler actually ran:
+        // the row falls back to the inherited global binding.
         await vi.waitFor(() => {
-          expect(apiMocks.resetSongMidiOverride).not.toHaveBeenCalled();
-          expect(apiMocks.upsertSongMidiOverride).not.toHaveBeenCalled();
-          expect(apiMocks.listMidiBindings).not.toHaveBeenCalled();
-          expect(apiMocks.syncMidiBindings).not.toHaveBeenCalled();
-          // Positive control: the row falls back to the inherited global
-          // binding, proving the click handler actually ran.
           expect(drawerButton('Reset Play / Pause override')).toBeNull();
           expect(
             drawerButton('Disable Play / Pause for this song'),
           ).not.toBeNull();
         });
+
+        // Zero IPC in a preview URL. These negatives are asserted only after
+        // the hazard window has elapsed, outside vi.waitFor — which resolves
+        // on its first passing poll — so a late side effect cannot slip
+        // through undetected.
+        await waitOutMidiHazardWindow();
+        expect(apiMocks.resetSongMidiOverride).not.toHaveBeenCalled();
+        expect(apiMocks.upsertSongMidiOverride).not.toHaveBeenCalled();
+        expect(apiMocks.listMidiBindings).not.toHaveBeenCalled();
+        expect(apiMocks.syncMidiBindings).not.toHaveBeenCalled();
       } finally {
         window.history.replaceState({}, '', '/');
       }
@@ -3796,17 +3813,24 @@ describe('App studio shell behavior', () => {
         select.dispatchEvent(new Event('change', { bubbles: true }));
         flushSync();
 
+        // Positive control only, proving the change handler actually ran:
+        // the fixture connection dropped, so the Auto option no longer names
+        // the connected port.
         await vi.waitFor(() => {
-          expect(apiMocks.selectMidiPort).not.toHaveBeenCalled();
-          expect(apiMocks.setSetting).not.toHaveBeenCalled();
-          expect(apiMocks.deleteSetting).not.toHaveBeenCalled();
-          // Positive control: the fixture connection dropped, so the Auto
-          // option no longer names the connected port.
           const autoOption = midiPortSelect().querySelector('option');
           expect(autoOption?.textContent?.trim()).toBe(
             'Input: Auto / Disconnected',
           );
         });
+
+        // Zero IPC in a preview URL. These negatives are asserted only after
+        // the hazard window has elapsed, outside vi.waitFor — which resolves
+        // on its first passing poll — so a late side effect cannot slip
+        // through undetected.
+        await waitOutMidiHazardWindow();
+        expect(apiMocks.selectMidiPort).not.toHaveBeenCalled();
+        expect(apiMocks.setSetting).not.toHaveBeenCalled();
+        expect(apiMocks.deleteSetting).not.toHaveBeenCalled();
       } finally {
         window.history.replaceState({}, '', '/');
       }
@@ -3859,6 +3883,14 @@ describe('App studio shell behavior', () => {
         const midiBtn =
           target.querySelector<HTMLButtonElement>('#midi-toggle-btn')!;
 
+        // Precondition: focus sits on another control inside the drawer, so
+        // the post-condition below proves the exit moved focus to the MIDI
+        // Map button rather than finding it there already.
+        const portSelect = midiPortSelect();
+        portSelect.focus();
+        expect(document.activeElement).toBe(portSelect);
+        expect(document.activeElement).not.toBe(midiBtn);
+
         target.querySelector<HTMLButtonElement>('.midi-map-done-btn')?.click();
         flushSync();
 
@@ -3866,6 +3898,47 @@ describe('App studio shell behavior', () => {
           target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
         ).toBeNull();
         expect(document.activeElement).toBe(midiBtn);
+      } finally {
+        window.history.replaceState({}, '', '/');
+      }
+    });
+
+    it('when Cmd/Ctrl+M exits Map Mode in the midi-map preview, restores focus to the MIDI Map button without asking the backend to discard buffered chord input', async () => {
+      try {
+        await mountMidiMapPreview();
+        const midiBtn =
+          target.querySelector<HTMLButtonElement>('#midi-toggle-btn')!;
+
+        // Focus inside the drawer so the exit must move focus to the MIDI
+        // Map button rather than finding it there already. The keydown is
+        // dispatched on window, the established wiring for these tests; the
+        // editable-target guards inspect event.target, which is window here.
+        const portSelect = midiPortSelect();
+        portSelect.focus();
+        expect(document.activeElement).toBe(portSelect);
+        expect(document.activeElement).not.toBe(midiBtn);
+
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'm',
+            metaKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        flushSync();
+
+        expect(
+          target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+        ).toBeNull();
+        expect(document.activeElement).toBe(midiBtn);
+        // The drawer-closed assertion above is the positive control: the exit
+        // handler ran, so this negative is not vacuous. The negative itself
+        // is asserted only after the standard MIDI hazard window has elapsed,
+        // outside any waitFor, so a pending-note-clear fired on this path —
+        // even one deferred to a microtask — has already reached the mock.
+        await waitOutMidiHazardWindow();
+        expect(apiMocks.clearPendingMidiNotes).not.toHaveBeenCalled();
       } finally {
         window.history.replaceState({}, '', '/');
       }
@@ -4178,7 +4251,9 @@ describe('App studio shell behavior', () => {
           'midi.preferredPort',
         );
       });
-      // The runtime disconnect must land before the saved preference clears.
+      // The runtime disconnect must be requested before the saved preference
+      // clears; invocationCallOrder proves request order, not settlement
+      // order.
       expect(
         apiMocks.disconnectMidiPort.mock.invocationCallOrder[0],
       ).toBeLessThan(apiMocks.deleteSetting.mock.invocationCallOrder[0]);
@@ -4302,14 +4377,26 @@ describe('App studio shell behavior', () => {
       });
       refresh.click();
 
-      // The absence assertion rides inside the same waitFor so it is only
-      // evaluated once the whole refresh flow (ports → reconcile → status)
-      // has run.
+      // Positive controls: the whole refresh flow (ports → reconcile →
+      // status) has run.
       await vi.waitFor(() => {
         expect(apiMocks.reconcileMidiPorts).toHaveBeenCalledTimes(1);
         expect(apiMocks.getMidiStatus).toHaveBeenCalled();
-        expect(apiMocks.selectMidiPort).not.toHaveBeenCalled();
       });
+
+      // The negative assertion waits out the standard MIDI hazard window
+      // (the 80ms chord simultaneity window plus one 50ms chord-expiry poll
+      // tick) and sits outside vi.waitFor, which resolves on its first
+      // passing poll. What this proves: no selectMidiPort invocation during
+      // the refresh flow — ports, reconcile, and status are sequentially
+      // awaited store calls, and the path contains no timers (the only
+      // timers in App.svelte are the onMount expiry-poll and hydration
+      // startup timers; the stores define none) — and none within the hazard
+      // window. Residual: a hypothetical future call delayed by a timer
+      // beyond the window would not be caught by this assertion; no such
+      // timer exists in the current production path.
+      await waitOutMidiHazardWindow();
+      expect(apiMocks.selectMidiPort).not.toHaveBeenCalled();
 
       await vi.waitFor(() => {
         const connectionRow = [

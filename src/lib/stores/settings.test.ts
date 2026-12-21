@@ -52,7 +52,10 @@ describe('SettingsStore', () => {
     { saved: {}, chord: 80, port: null },
     { saved: { 'midi.chordWindowMs': 'abc' }, chord: 80, port: null },
     { saved: { 'midi.chordWindowMs': '80.5' }, chord: 80, port: null },
-    { saved: { 'midi.chordWindowMs': ' 80 ' }, chord: 80, port: null },
+    // The padded value deliberately differs from the default: strict
+    // rejection falls back to 80, while a parser that trimmed whitespace
+    // would apply 150 and fail this row.
+    { saved: { 'midi.chordWindowMs': ' 150 ' }, chord: 80, port: null },
     { saved: { 'midi.chordWindowMs': '-5' }, chord: 80, port: null },
     { saved: { 'midi.chordWindowMs': '501' }, chord: 80, port: null },
     {

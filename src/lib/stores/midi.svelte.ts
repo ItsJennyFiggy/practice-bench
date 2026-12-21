@@ -251,7 +251,11 @@ export class MidiStore {
    * the error state once per distinct error: an identical repeat — including
    * after the banner was dismissed — is deduplicated so a persistent failure
    * cannot re-fire the banner on every poll tick, while a successful poll
-   * re-arms reporting so a fresh failure after recovery surfaces again.
+   * re-arms reporting so a fresh failure after recovery surfaces again. A
+   * rejection that arrives after a newer operation has taken over (for
+   * example a poll still in flight when the banner was dismissed) is fenced
+   * out by the epoch and neither surfaces nor consumes the dedupe budget, so
+   * the same failure on the next poll still reports.
    */
   async pollExpiredActions(
     onActions?: (actions: readonly PracticeAction[]) => void,
@@ -268,8 +272,8 @@ export class MidiStore {
       const appError = api.toAppError(err);
       const errorKey = `${appError.code}:${appError.message}`;
       const isRepeat = errorKey === this.#lastPollErrorKey;
-      this.#lastPollErrorKey = errorKey;
       if (!isRepeat && opSeq > this.#errorEpoch) {
+        this.#lastPollErrorKey = errorKey;
         this.error = appError;
         this.#errorEpoch = opSeq;
       }

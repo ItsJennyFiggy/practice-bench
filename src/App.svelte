@@ -595,7 +595,7 @@
   function toggleMidiMapMode(): void {
     if (previewState) {
       if (previewState.midiMap) {
-        exitMidiMapMode();
+        exitMidiMapMode(true);
         return;
       }
       previewState = {
