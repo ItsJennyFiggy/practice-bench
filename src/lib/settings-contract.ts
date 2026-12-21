@@ -38,20 +38,18 @@ export const DEFAULT_CUE_VOLUME = 0.8;
 
 /**
  * Parses a persisted chord window. The encoding is a base-10 integer string
- * (`"80"`). Returns `null` when the value is missing, malformed, non-integer,
- * or outside the documented range so callers fall back to the default
- * silently instead of crashing or spamming errors.
+ * (`"80"`) matched strictly, with no trimming: any whitespace — leading,
+ * trailing, or internal (`" 80 "`, `"8 0"`) — rejects the value. Returns
+ * `null` when the value is missing, malformed, non-integer, or outside the
+ * documented range so callers fall back to the default silently instead of
+ * crashing or spamming errors.
  */
 export function parseChordWindowMs(raw: string | undefined): number | null {
   if (raw === undefined || !/^\d+$/.test(raw)) {
     return null;
   }
   const value = Number(raw);
-  if (
-    !Number.isSafeInteger(value) ||
-    value < MIN_CHORD_WINDOW_MS ||
-    value > MAX_CHORD_WINDOW_MS
-  ) {
+  if (value < MIN_CHORD_WINDOW_MS || value > MAX_CHORD_WINDOW_MS) {
     return null;
   }
   return value;
