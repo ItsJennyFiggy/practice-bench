@@ -77,6 +77,43 @@ describe('createPreviewFixture midi-map mode', () => {
   });
 });
 
+describe('createPreviewFixture workstation mode', () => {
+  it('models a connected controller with bound transport triggers for dispatch feedback', () => {
+    const fixture = createPreviewFixture('workstation');
+
+    expect(fixture.midiConnectionState).toEqual({
+      Connected: { port_name: 'Roland FP-60X (USB)' },
+    });
+    expect(fixture.midiMap).toBeNull();
+
+    const bindings = fixture.dispatchBindings!;
+    expect(bindings.find((b) => b.action === 'PlayPause')?.label).toBe(
+      'Sostenuto (CC66)',
+    );
+    expect(bindings.find((b) => b.action === 'PrevCheckpoint')?.label).toBe(
+      'A0',
+    );
+    expect(bindings.find((b) => b.action === 'RestartCheckpoint')?.label).toBe(
+      'Sustain (CC64)',
+    );
+    expect(bindings.find((b) => b.action === 'NextCheckpoint')?.label).toBe(
+      'A0 + B0',
+    );
+  });
+
+  it('leaves dispatch bindings unset for the other preview modes', () => {
+    for (const mode of [
+      'empty',
+      'offline',
+      'popover',
+      'midi-map',
+      'settings',
+    ] as const) {
+      expect(createPreviewFixture(mode).dispatchBindings).toBeUndefined();
+    }
+  });
+});
+
 describe('createPreviewFixture settings mode', () => {
   it('opens the settings modal over the workstation fixture with its audio state', () => {
     const fixture = createPreviewFixture('settings');

@@ -21,6 +21,10 @@
   import StageHeader from './lib/components/StageHeader.svelte';
   import TransportDock from './lib/components/TransportDock.svelte';
   import WaveformTimeline from './lib/components/WaveformTimeline.svelte';
+  import {
+    createDispatchFeedbackStore,
+    formatDispatchEcho,
+  } from './lib/dispatch-feedback.svelte';
   import { planAudioDrop, type DropTarget } from './lib/drop-routing';
   import { formatTimecode } from './lib/format';
   import { createMidiCaptureSession } from './lib/midi-capture';
@@ -99,6 +103,7 @@
   const midi = createMidiStore(api);
   const midiBindings = createMidiBindingsStore(api);
   const settings = createSettingsStore(api);
+  const dispatchFeedback = createDispatchFeedbackStore();
   const midiCapture = createMidiCaptureSession({
     chordWindowMs: () => midi.chordWindowMs,
     onCommit: (trigger) => {
@@ -146,6 +151,9 @@
   let trackSelectSeq = 0;
   let audioLoadSeq = 0;
   let transportActionSeq = 0;
+  // Set by the production onMount teardown; the dispatch gate reads it so no
+  // transport action or dispatch feedback fires after the shell is disposed.
+  let disposed = false;
   let lastLoadedAudioKey: string | null = null;
   let lastSyncedMidiSongId: string | null | undefined = undefined;
   let captureArmedTarget: unknown = undefined;
@@ -246,15 +254,23 @@
     previewMidiMap !== null || midiBindings.mapModeActive,
   );
   let midiEffectiveBindings = $derived(
-    previewMidiMap?.bindings ?? midiBindings.effectiveBindings,
+    previewMidiMap?.bindings ??
+      previewState?.dispatchBindings ??
+      midiBindings.effectiveBindings,
   );
   let midiArmedTarget = $derived(
     previewMidiMap ? previewMidiMap.armedTarget : midiBindings.armedTarget,
   );
+  // Bottom-bar MIDI status: Map Mode reads the fixture map's connection,
+  // other previews read the fixture's own connection state, and production
+  // reads the midi store — so the normal-mode status block and its dispatch
+  // flash stay truthful in every mode without a backend.
   let midiConnectedPort = $derived(
     previewMidiMap
       ? midiConnectedPortName(previewMidiMap.connectionState)
-      : midi.connectedPort,
+      : previewState
+        ? midiConnectedPortName(previewState.midiConnectionState)
+        : midi.connectedPort,
   );
   // Settings-modal MIDI state: preview fixtures carry their own hardware
   // fixture, production reads the midi store.
@@ -271,6 +287,17 @@
   );
   let settingsChordWindowMs = $derived(
     previewState ? previewState.chordWindowMs : midi.chordWindowMs,
+  );
+  // Action-bar echo text for the active dispatch feedback (DESIGN.md:483):
+  // the bottom bar's left slot momentarily shows the trigger instead of the
+  // cursor readout, then reverts when the pulse decays.
+  let dispatchEchoText = $derived(
+    dispatchFeedback.current === null
+      ? null
+      : formatDispatchEcho(
+          dispatchFeedback.current.action,
+          dispatchFeedback.current.triggerLabel,
+        ),
   );
   // Settings-modal practice defaults: preview fixtures carry their own
   // persisted-default fixture, production reads the settings store.
@@ -924,7 +951,6 @@
     if (previewState) {
       return;
     }
-    let disposed = false;
     let unlistenDrop: api.UnlistenFn | null = null;
     let lastInteractionWasKeyboard = false;
     let expiryPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -945,48 +971,6 @@
         event.key === 'End'
       ) {
         lastInteractionWasKeyboard = true;
-      }
-    };
-
-    // Normal-mode dispatch: only the four actions with existing transport
-    // semantics route to the shared App handlers (which own the track-ready
-    // and offline guards); the rest stay wire-format-pinned. Gated at callback
-    // time so Map Mode capture owns the input, an open confirmation dialog
-    // keeps transport actions inert (matching the keyboard shortcut gate at
-    // handleGlobalKeydown), and nothing dispatches after teardown.
-    const dispatchMidiActions = (actions: readonly PracticeAction[]): void => {
-      if (disposed || midiBindings.mapModeActive || confirmation) {
-        return;
-      }
-      for (const action of actions) {
-        switch (action) {
-          case 'PlayPause':
-            void handleTogglePlayPause().catch(() => {});
-            break;
-          case 'PrevCheckpoint':
-            void handleTransportNav('prev').catch(() => {});
-            break;
-          case 'RestartCheckpoint':
-            void handleTransportNav('restart').catch(() => {});
-            break;
-          case 'NextCheckpoint':
-            void handleTransportNav('next').catch(() => {});
-            break;
-          case 'PreviousTrack':
-          case 'NextTrack':
-          case 'LoopToggle':
-          case 'MetronomeToggle':
-            // Wire-format-pinned: semantics do not exist yet, intentionally
-            // not dispatched.
-            break;
-          default: {
-            // Fail-closed exhaustiveness check: a future PracticeAction
-            // variant not handled above fails compilation here rather than
-            // being silently dropped at runtime.
-            const exhaustive: never = action;
-            void exhaustive;
-          }
-        }
       }
     };
 
@@ -1205,6 +1189,7 @@
     window.addEventListener('keydown', handleGlobalKeydown);
     return () => {
       disposed = true;
+      dispatchFeedback.dispose();
       if (expiryPollTimer !== null) {
         clearInterval(expiryPollTimer);
         expiryPollTimer = null;
@@ -1235,6 +1220,16 @@
     // Map Mode keys are registered here with the same guard clauses and the
     // shared preview-aware handler; every other shortcut stays
     // production-only because it drives the backend.
+    // Dev-only probe hook for the Active MIDI Trigger feedback
+    // (DESIGN.md:483): keys 1–4 route the four dispatchable actions through
+    // the real normal-mode dispatch path so the pulse, status-dot flash, and
+    // action-bar echo are verifiable in a plain browser with zero IPC.
+    const PREVIEW_DISPATCH_KEYS: Record<string, PracticeAction> = {
+      '1': 'PlayPause',
+      '2': 'PrevCheckpoint',
+      '3': 'RestartCheckpoint',
+      '4': 'NextCheckpoint',
+    };
     const handlePreviewKeydown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || confirmation) {
         return;
@@ -1250,10 +1245,18 @@
       ) {
         return;
       }
-      handleMapModeKeys(event);
+      if (handleMapModeKeys(event)) {
+        return;
+      }
+      const simulatedAction = PREVIEW_DISPATCH_KEYS[event.key];
+      if (simulatedAction !== undefined) {
+        event.preventDefault();
+        dispatchMidiActions([simulatedAction]);
+      }
     };
     window.addEventListener('keydown', handlePreviewKeydown);
     return () => {
+      dispatchFeedback.dispose();
       window.removeEventListener('keydown', handlePreviewKeydown);
     };
   });
@@ -1640,6 +1643,79 @@
     }
   }
 
+  /**
+   * Mirror of the transport handlers' own availability guards
+   * (handleTogglePlayPause requires a ready track; handleTransportNav also
+   * requires checkpoints to exist). Dispatch feedback fires only when the
+   * routed action will actually be handled, so guarded or unavailable
+   * triggers — no active track, disabled controls — never pulse.
+   */
+  function isMidiActionAvailable(action: PracticeAction): boolean {
+    switch (action) {
+      case 'PlayPause':
+        return isTrackReady;
+      case 'PrevCheckpoint':
+      case 'RestartCheckpoint':
+      case 'NextCheckpoint':
+        return isTrackReady && checkpoints.length > 0;
+      default:
+        return false;
+    }
+  }
+
+  /** Fires the Active MIDI Trigger feedback (DESIGN.md:483) for a dispatched action. */
+  function fireDispatchFeedback(action: PracticeAction): void {
+    const binding = midiEffectiveBindings.find((b) => b.action === action);
+    dispatchFeedback.fire(action, binding?.label ?? null);
+  }
+
+  // Normal-mode dispatch: only the four actions with existing transport
+  // semantics route to the shared App handlers (which own the track-ready
+  // and offline guards); the rest stay wire-format-pinned. Gated at callback
+  // time so Map Mode capture owns the input (midiMapOpen is the preview-aware
+  // derived, identical to the store flag in production), an open confirmation
+  // dialog keeps transport actions inert (matching the keyboard shortcut gate
+  // at handleGlobalKeydown), and nothing dispatches after teardown. Available
+  // routed actions also fire the Active MIDI Trigger feedback (DESIGN.md:483).
+  const dispatchMidiActions = (actions: readonly PracticeAction[]): void => {
+    if (disposed || midiMapOpen || confirmation) {
+      return;
+    }
+    for (const action of actions) {
+      if (isMidiActionAvailable(action)) {
+        fireDispatchFeedback(action);
+      }
+      switch (action) {
+        case 'PlayPause':
+          void handleTogglePlayPause().catch(() => {});
+          break;
+        case 'PrevCheckpoint':
+          void handleTransportNav('prev').catch(() => {});
+          break;
+        case 'RestartCheckpoint':
+          void handleTransportNav('restart').catch(() => {});
+          break;
+        case 'NextCheckpoint':
+          void handleTransportNav('next').catch(() => {});
+          break;
+        case 'PreviousTrack':
+        case 'NextTrack':
+        case 'LoopToggle':
+        case 'MetronomeToggle':
+          // Wire-format-pinned: semantics do not exist yet, intentionally
+          // not dispatched.
+          break;
+        default: {
+          // Fail-closed exhaustiveness check: a future PracticeAction
+          // variant not handled above fails compilation here rather than
+          // being silently dropped at runtime.
+          const exhaustive: never = action;
+          void exhaustive;
+        }
+      }
+    }
+  };
+
   async function handleSeek(targetMs: number): Promise<void> {
     if (!isTrackReady) {
       return;
@@ -1797,6 +1873,7 @@
       previewState.mode === 'midi-map'}
     {midiBoundActions}
     midiArmedAction={midiArmedTarget?.action ?? null}
+    midiDispatchPulse={dispatchFeedback.current}
     {settingsOpen}
     initialVolumeOpen={previewState?.initialVolumeOpen ?? false}
     onToggleSidebar={() => {
@@ -2191,6 +2268,10 @@
           <span class="offline-status-dot" aria-hidden="true"></span>
           <span>File unreachable — checkpoints preserved</span>
         </span>
+      {:else if dispatchEchoText !== null}
+        <!-- Active MIDI Trigger echo (DESIGN.md:483): the left slot
+             momentarily shows the trigger instead of the cursor readout. -->
+        <span class="cursor-readout tabular-nums">{dispatchEchoText}</span>
       {:else}
         <span id="bottom-cursor-readout" class="cursor-readout tabular-nums">
           {#if activeTrack}
@@ -2252,6 +2333,24 @@
           </span>
         {/if}
       </div>
+
+      {#if !midiMapOpen && midiConnectedPort !== null}
+        <!-- Normal-mode MIDI status (DESIGN.md:448 live MIDI device status).
+             The dot is keyed on the feedback sequence so a retrigger
+             re-fires the dispatch flash (DESIGN.md:483). -->
+        <div class="bottom-output bottom-midi-status">
+          {#key dispatchFeedback.current?.seq ?? 0}
+            <span
+              class="bottom-output-dot is-midi-connected"
+              class:is-dispatch-pulsing={dispatchFeedback.current !== null}
+              aria-hidden="true"
+            ></span>
+          {/key}
+          <span class="bottom-output-name tabular-nums">
+            {midiConnectedPort}
+          </span>
+        </div>
+      {/if}
     </div>
   </footer>
 
@@ -2735,6 +2834,40 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .bottom-midi-status {
+    max-width: 200px;
+  }
+
+  /*
+   * Brief violet flash on the bottom MIDI status dot during a normal-mode
+   * dispatch (DESIGN.md:483). The base rule carries the static
+   * high-contrast halo; the animation fades it out, and
+   * prefers-reduced-motion kills the animation so the static halo is the
+   * alternative rather than motion — mirroring the dock's armed-ring
+   * pattern.
+   */
+  .bottom-output-dot.is-dispatch-pulsing {
+    box-shadow: 0 0 0 2px var(--color-accent-midi);
+    animation: midi-dispatch-dot-flash var(--motion-midi-pulse) forwards;
+  }
+
+  @keyframes midi-dispatch-dot-flash {
+    from {
+      box-shadow: 0 0 0 2px var(--color-accent-midi);
+      filter: brightness(1.35);
+    }
+    to {
+      box-shadow: 0 0 0 2px transparent;
+      filter: brightness(1);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bottom-output-dot.is-dispatch-pulsing {
+      animation: none;
+    }
   }
 
   .confirm-dialog[open] {

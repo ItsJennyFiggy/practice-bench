@@ -2361,6 +2361,445 @@ describe('App studio shell behavior', () => {
     });
   });
 
+  describe('active MIDI trigger feedback', () => {
+    let emitMidiInput: (payload: import('./lib/api').MidiIngestResult) => void;
+
+    function emitActions(actions: import('./lib/api').PracticeAction[]) {
+      emitMidiInput({
+        event: null,
+        monitor_entry: null,
+        triggered_actions: actions,
+      });
+    }
+
+    function captureMidiInput() {
+      apiMocks.listenMidiInput.mockImplementation(
+        async (
+          handler: (payload: import('./lib/api').MidiIngestResult) => void,
+        ) => {
+          emitMidiInput = handler;
+          return () => {};
+        },
+      );
+    }
+
+    function stubConnectedMidiWithPlayPauseBinding() {
+      const connected = {
+        Connected: { port_name: 'Roland FP-60X (USB)' },
+      } as const;
+      apiMocks.getMidiStatus.mockResolvedValue({
+        status: connected,
+        preferred_port: 'Roland FP-60X (USB)',
+        monitor_entries: [],
+      });
+      apiMocks.reconcileMidiPorts.mockResolvedValue(connected);
+      apiMocks.listMidiBindings.mockResolvedValue([
+        {
+          id: 'g-1',
+          song_id: null,
+          action: 'PlayPause',
+          trigger_spec: '{"ControlChange":{"controller":66,"threshold":64}}',
+          disabled: false,
+        },
+      ]);
+    }
+
+    async function mountWithReadyTrackAndMidi(checkpointCount = 2) {
+      const song = makeSong('s1', 'Alicia', 't1');
+      const t1 = makeTrack('t1', 's1', 'Original Master');
+      apiMocks.listSongs.mockResolvedValue([song]);
+      apiMocks.listTracks.mockResolvedValue([t1]);
+      apiMocks.listCheckpoints.mockResolvedValue(
+        Array.from({ length: checkpointCount }, (_, i) =>
+          makeCheckpoint(`c${i + 1}`, 't1', 15_000 * (i + 1)),
+        ),
+      );
+      stubConnectedMidiWithPlayPauseBinding();
+      captureMidiInput();
+      mounted = mount(App, { target });
+      const playBtn =
+        target.querySelector<HTMLButtonElement>('#play-pause-btn')!;
+      await vi.waitFor(() => {
+        expect(apiMocks.loadTrackAudio).toHaveBeenCalledWith(
+          't1',
+          expect.any(Number),
+        );
+        expect(playBtn.disabled).toBe(false);
+      });
+      // Bindings and connection status must be loaded before emitting so the
+      // echo label and the status block are live.
+      await vi.waitFor(() => {
+        expect(apiMocks.listMidiBindings).toHaveBeenCalled();
+        expect(apiMocks.syncMidiBindings).toHaveBeenCalled();
+        expect(target.querySelector('.bottom-midi-status')).not.toBeNull();
+      });
+      flushSync();
+    }
+
+    function pulseOverlay(action: string): Element | null {
+      return target.querySelector(
+        `[data-midi-action="${action}"] .midi-dispatch-pulse`,
+      );
+    }
+
+    function pressPreviewKey(key: string) {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
+      );
+      flushSync();
+    }
+
+    it('when a bound trigger fires in normal mode, pulses the invoked control and flashes the bottom MIDI status dot', async () => {
+      await mountWithReadyTrackAndMidi();
+
+      emitActions(['PlayPause']);
+      flushSync();
+
+      expect(pulseOverlay('PlayPause')).not.toBeNull();
+      expect(pulseOverlay('PrevCheckpoint')).toBeNull();
+      expect(pulseOverlay('RestartCheckpoint')).toBeNull();
+      expect(pulseOverlay('NextCheckpoint')).toBeNull();
+      expect(
+        target.querySelector(
+          '.bottom-midi-status .bottom-output-dot.is-dispatch-pulsing',
+        ),
+      ).not.toBeNull();
+    });
+
+    it('when a bound trigger fires in normal mode, echoes the trigger and action in the action bar', async () => {
+      await mountWithReadyTrackAndMidi();
+
+      emitActions(['PlayPause']);
+      flushSync();
+
+      expect(
+        target
+          .querySelector('.bottom-left .cursor-readout')
+          ?.textContent?.trim(),
+      ).toBe('Sostenuto (CC66) → Play / Pause');
+      // The echo occupies the cursor readout's slot for the pulse window.
+      expect(target.querySelector('#bottom-cursor-readout')).toBeNull();
+    });
+
+    it('when the same trigger retriggers within the pulse window, re-fires the pulse instead of letting the earlier decay clear it', async () => {
+      await mountWithReadyTrackAndMidi();
+      vi.useFakeTimers();
+      try {
+        emitActions(['PlayPause']);
+        flushSync();
+        const first = pulseOverlay('PlayPause');
+        expect(first).not.toBeNull();
+
+        vi.advanceTimersByTime(100);
+        emitActions(['PlayPause']);
+        flushSync();
+        const second = pulseOverlay('PlayPause');
+        expect(second).not.toBeNull();
+        // The overlay is recreated so the animation restarts.
+        expect(second).not.toBe(first);
+
+        // The first fire's decay must not clear the retriggered pulse.
+        vi.advanceTimersByTime(80);
+        flushSync();
+        expect(pulseOverlay('PlayPause')).not.toBeNull();
+
+        vi.advanceTimersByTime(100);
+        flushSync();
+        expect(pulseOverlay('PlayPause')).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('when the pulse window elapses, clears the feedback and restores the cursor readout', async () => {
+      await mountWithReadyTrackAndMidi();
+      vi.useFakeTimers();
+      try {
+        emitActions(['PlayPause']);
+        flushSync();
+        expect(pulseOverlay('PlayPause')).not.toBeNull();
+        expect(
+          target.querySelector(
+            '.bottom-midi-status .bottom-output-dot.is-dispatch-pulsing',
+          ),
+        ).not.toBeNull();
+        expect(
+          target
+            .querySelector('.bottom-left .cursor-readout')
+            ?.textContent?.trim(),
+        ).toBe('Sostenuto (CC66) → Play / Pause');
+
+        vi.advanceTimersByTime(180);
+        flushSync();
+        expect(target.querySelector('.midi-dispatch-pulse')).toBeNull();
+        expect(
+          target.querySelector('.bottom-output-dot.is-dispatch-pulsing'),
+        ).toBeNull();
+        const readout = target.querySelector('#bottom-cursor-readout');
+        expect(readout).not.toBeNull();
+        expect(readout?.textContent).toContain('Cursor');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('when a trigger fires while MIDI Map Mode is active, shows no feedback even though the same trigger pulses after Map Mode closes', async () => {
+      await mountWithReadyTrackAndMidi();
+      target.querySelector<HTMLButtonElement>('#midi-toggle-btn')?.click();
+      flushSync();
+      await vi.waitFor(() => {
+        expect(
+          target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+        ).not.toBeNull();
+      });
+
+      vi.useFakeTimers();
+      try {
+        emitActions([
+          'PlayPause',
+          'PrevCheckpoint',
+          'RestartCheckpoint',
+          'NextCheckpoint',
+        ]);
+        flushSync();
+        // The gate is synchronous, so absence is asserted immediately and
+        // again after the window so no late path can fire feedback either.
+        expect(target.querySelector('.midi-dispatch-pulse')).toBeNull();
+        expect(
+          target.querySelector('.bottom-output-dot.is-dispatch-pulsing'),
+        ).toBeNull();
+        expect(target.querySelector('.bottom-left')?.textContent).not.toContain(
+          '→',
+        );
+        vi.advanceTimersByTime(500);
+        flushSync();
+        expect(target.querySelector('.midi-dispatch-pulse')).toBeNull();
+        expect(
+          target.querySelector('.bottom-output-dot.is-dispatch-pulsing'),
+        ).toBeNull();
+        expect(target.querySelector('.bottom-left')?.textContent).not.toContain(
+          '→',
+        );
+        expect(apiMocks.setPlaying).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+
+      // Positive control: the same trigger pulses once Map Mode closes.
+      target.querySelector<HTMLButtonElement>('.midi-map-done-btn')?.click();
+      flushSync();
+      emitActions(['PlayPause']);
+      flushSync();
+      expect(pulseOverlay('PlayPause')).not.toBeNull();
+    });
+
+    it('when a trigger fires while the track is still loading, shows no feedback even though the same trigger pulses once the track is ready', async () => {
+      const song = makeSong('s1', 'Alicia', 't1');
+      const t1 = makeTrack('t1', 's1', 'Original Master');
+      apiMocks.listSongs.mockResolvedValue([song]);
+      apiMocks.listTracks.mockResolvedValue([t1]);
+      const loadGate =
+        deferred<
+          Awaited<ReturnType<typeof import('./lib/api').loadTrackAudio>>
+        >();
+      stubLoadTrackAudio(() => loadGate.promise);
+      stubConnectedMidiWithPlayPauseBinding();
+      captureMidiInput();
+      mounted = mount(App, { target });
+      await vi.waitFor(() => {
+        expect(apiMocks.pollExpiredMidiActions).toHaveBeenCalled();
+      });
+
+      vi.useFakeTimers();
+      try {
+        emitActions(['PlayPause']);
+        flushSync();
+        // The availability gate is synchronous, so absence is asserted
+        // immediately and again after the window.
+        expect(target.querySelector('.midi-dispatch-pulse')).toBeNull();
+        expect(target.querySelector('.bottom-left')?.textContent).not.toContain(
+          '→',
+        );
+        vi.advanceTimersByTime(500);
+        flushSync();
+        expect(target.querySelector('.midi-dispatch-pulse')).toBeNull();
+        expect(target.querySelector('.bottom-left')?.textContent).not.toContain(
+          '→',
+        );
+        expect(apiMocks.setPlaying).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+
+      loadGate.resolve({
+        track_id: 't1',
+        duration_ms: 120_000,
+        waveform: {
+          duration_ms: 120_000,
+          sample_rate: 48_000,
+          channels: 2,
+          peaks: [0.5, 0.8],
+          rms: [0.25, 0.4],
+        },
+        snapshot: {
+          track_id: 't1',
+          is_playing: false,
+          position_ms: 0,
+          duration_ms: 120_000,
+          active_count_in: [],
+        },
+      });
+      const playBtn =
+        target.querySelector<HTMLButtonElement>('#play-pause-btn')!;
+      await vi.waitFor(() => {
+        expect(playBtn.disabled).toBe(false);
+      });
+
+      // Positive control: the same trigger pulses once the track is ready.
+      emitActions(['PlayPause']);
+      flushSync();
+      expect(pulseOverlay('PlayPause')).not.toBeNull();
+    });
+
+    it('when a checkpoint trigger fires with no checkpoints, shows no navigation feedback even though a Play/Pause trigger pulses', async () => {
+      await mountWithReadyTrackAndMidi(0);
+      vi.useFakeTimers();
+      try {
+        emitActions(['PrevCheckpoint']);
+        flushSync();
+        // The availability gate is synchronous, so absence is asserted
+        // immediately and again after the window.
+        expect(pulseOverlay('PrevCheckpoint')).toBeNull();
+        expect(target.querySelector('.bottom-left')?.textContent).not.toContain(
+          '→',
+        );
+        vi.advanceTimersByTime(500);
+        flushSync();
+        expect(pulseOverlay('PrevCheckpoint')).toBeNull();
+        expect(target.querySelector('.bottom-left')?.textContent).not.toContain(
+          '→',
+        );
+
+        // Positive control: Play/Pause needs only a ready track.
+        emitActions(['PlayPause']);
+        flushSync();
+        expect(pulseOverlay('PlayPause')).not.toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('when a trigger fires while a control has keyboard focus, keeps focus on that control through the pulse and its decay', async () => {
+      await mountWithReadyTrackAndMidi();
+      vi.useFakeTimers();
+      try {
+        const playBtn =
+          target.querySelector<HTMLButtonElement>('#play-pause-btn')!;
+        playBtn.focus();
+        expect(document.activeElement).toBe(playBtn);
+
+        emitActions(['PlayPause']);
+        flushSync();
+        expect(pulseOverlay('PlayPause')).not.toBeNull();
+        expect(document.activeElement).toBe(playBtn);
+
+        vi.advanceTimersByTime(180);
+        flushSync();
+        expect(document.activeElement).toBe(playBtn);
+
+        // Focus elsewhere is not stolen either.
+        const midiBtn =
+          target.querySelector<HTMLButtonElement>('#midi-toggle-btn')!;
+        midiBtn.focus();
+        emitActions(['NextCheckpoint']);
+        flushSync();
+        expect(pulseOverlay('NextCheckpoint')).not.toBeNull();
+        expect(document.activeElement).toBe(midiBtn);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('when a dispatch key is pressed in the workstation preview, fires the full feedback through the real dispatch path with zero backend calls', async () => {
+      window.history.replaceState({}, '', '/?preview=workstation');
+      try {
+        vi.useFakeTimers();
+        mounted = mount(App, { target });
+        flushSync();
+        await tick();
+        flushSync();
+
+        expect(
+          target.querySelector('.bottom-midi-status')?.textContent,
+        ).toContain('Roland FP-60X (USB)');
+
+        pressPreviewKey('1');
+        expect(pulseOverlay('PlayPause')).not.toBeNull();
+        expect(
+          target.querySelector(
+            '.bottom-midi-status .bottom-output-dot.is-dispatch-pulsing',
+          ),
+        ).not.toBeNull();
+        expect(
+          target
+            .querySelector('.bottom-left .cursor-readout')
+            ?.textContent?.trim(),
+        ).toBe('Sostenuto (CC66) → Play / Pause');
+
+        // The whole path is backend-free in preview.
+        expect(apiMocks.getMidiStatus).not.toHaveBeenCalled();
+        expect(apiMocks.listMidiBindings).not.toHaveBeenCalled();
+        expect(apiMocks.loadTrackAudio).not.toHaveBeenCalled();
+        expect(apiMocks.setPlaying).not.toHaveBeenCalled();
+
+        vi.advanceTimersByTime(180);
+        flushSync();
+        expect(target.querySelector('.midi-dispatch-pulse')).toBeNull();
+      } finally {
+        vi.useRealTimers();
+        window.history.replaceState({}, '', '/');
+      }
+    });
+
+    it('when a dispatch key is pressed while Map Mode is open in the midi-map preview, shows no feedback even though the same key pulses after Map Mode closes', async () => {
+      window.history.replaceState({}, '', '/?preview=midi-map');
+      try {
+        vi.useFakeTimers();
+        mounted = mount(App, { target });
+        flushSync();
+        await tick();
+        flushSync();
+        expect(
+          target.querySelector('[aria-label="MIDI Mappings Inspector"]'),
+        ).not.toBeNull();
+
+        pressPreviewKey('1');
+        // The gate is synchronous, so absence is asserted immediately and
+        // again after the window.
+        expect(target.querySelector('.midi-dispatch-pulse')).toBeNull();
+        expect(target.querySelector('.bottom-left')?.textContent).not.toContain(
+          '→',
+        );
+        vi.advanceTimersByTime(500);
+        flushSync();
+        expect(target.querySelector('.midi-dispatch-pulse')).toBeNull();
+        expect(target.querySelector('.bottom-left')?.textContent).not.toContain(
+          '→',
+        );
+        expect(apiMocks.getMidiStatus).not.toHaveBeenCalled();
+
+        // Positive control: the same key pulses after Map Mode closes.
+        target.querySelector<HTMLButtonElement>('.midi-map-done-btn')?.click();
+        flushSync();
+        pressPreviewKey('1');
+        expect(pulseOverlay('PlayPause')).not.toBeNull();
+      } finally {
+        vi.useRealTimers();
+        window.history.replaceState({}, '', '/');
+      }
+    });
+  });
+
   describe('persisted settings and MIDI connection startup', () => {
     it('when a preferred MIDI port is saved, requests connecting it on startup, and when Map Mode opens, requests reconciling the port list again', async () => {
       apiMocks.listSettings.mockResolvedValue({
