@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import { open } from '@tauri-apps/plugin-dialog';
+import { open, save } from '@tauri-apps/plugin-dialog';
 
 export type { UnlistenFn };
 
@@ -224,6 +224,36 @@ export async function pickAudioFiles(
     return [];
   }
   return Array.isArray(selected) ? selected : [selected];
+}
+
+/**
+ * Save-dialog picker for JSON backup exports. Returns the chosen path, or
+ * null when the dialog is dismissed (a clean no-op for the caller).
+ */
+export async function pickJsonSavePath(
+  options: { title?: string; defaultPath?: string } = {},
+): Promise<string | null> {
+  return await save({
+    title: options.title ?? 'Export library',
+    defaultPath: options.defaultPath ?? 'practice-bench-library.json',
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+  });
+}
+
+/**
+ * Open-dialog picker for JSON backup imports. Returns the chosen path, or
+ * null when the dialog is dismissed (a clean no-op for the caller).
+ */
+export async function pickJsonOpenPath(
+  options: { title?: string } = {},
+): Promise<string | null> {
+  const selected = await open({
+    multiple: false,
+    directory: false,
+    title: options.title ?? 'Import library',
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+  });
+  return typeof selected === 'string' ? selected : null;
 }
 
 export function listSongs(): Promise<Song[]> {
@@ -521,7 +551,7 @@ export function selectAudioOutputDevice(
   });
 }
 
-// MIDI commands (9) & live event stream
+// MIDI commands (10) & live event stream
 
 export function listMidiPorts(): Promise<string[]> {
   return invoke('list_midi_ports');
@@ -555,6 +585,10 @@ export function setMidiChordWindow(windowMs: number): Promise<void> {
 
 export function pollExpiredMidiActions(): Promise<PracticeAction[]> {
   return invoke('poll_expired_midi_actions');
+}
+
+export function clearPendingMidiNotes(): Promise<void> {
+  return invoke('clear_pending_midi_notes');
 }
 
 export const MIDI_INPUT_EVENT = 'midi://input' as const;

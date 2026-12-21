@@ -234,3 +234,58 @@ fn restart_checkpoint_keeps_its_pascal_case_wire_format() {
     // The write boundary rejects non-canonical casings at deserialization.
     assert!(serde_json::from_str::<PracticeAction>("\"restart_checkpoint\"").is_err());
 }
+
+#[test]
+fn practice_action_wire_format_round_trips_all_eight_canonical_names() {
+    use practice_bench_lib::midi::parse_practice_action;
+
+    let canonical_names = [
+        "PlayPause",
+        "PreviousTrack",
+        "NextTrack",
+        "LoopToggle",
+        "PrevCheckpoint",
+        "RestartCheckpoint",
+        "NextCheckpoint",
+        "MetronomeToggle",
+    ];
+    assert_eq!(PracticeAction::ALL.len(), canonical_names.len());
+    for (action, name) in PracticeAction::ALL.iter().zip(canonical_names) {
+        assert_eq!(action.as_str(), name);
+        assert_eq!(parse_practice_action(action.as_str()), Some(*action));
+        assert_eq!(
+            serde_json::to_string(action).expect("serialize action"),
+            format!("\"{name}\"")
+        );
+    }
+}
+
+#[test]
+fn practice_action_rejects_non_canonical_casing() {
+    use practice_bench_lib::midi::parse_practice_action;
+
+    for raw in [
+        "playpause",
+        "Playpause",
+        "PLAYPAUSE",
+        "play_pause",
+        "playPause",
+        "prevcheckpoint",
+        "prev_Checkpoint",
+        "metronome_toggle",
+        "metronometoggle",
+        "loop_toggle",
+        "nexttrack",
+        "",
+    ] {
+        assert_eq!(
+            parse_practice_action(raw),
+            None,
+            "expected {raw:?} rejected"
+        );
+        assert!(
+            serde_json::from_str::<PracticeAction>(&format!("\"{raw}\"")).is_err(),
+            "expected serde to reject {raw:?}"
+        );
+    }
+}

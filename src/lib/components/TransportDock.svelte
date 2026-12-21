@@ -5,9 +5,14 @@
     AudioStreamInfo,
     ClickSound,
     MixerSettings,
+    PracticeAction,
   } from '../api';
   import { formatTimecode } from '../format';
   import type { ThemeMode } from '../theme';
+  import MuteButton from './MuteButton.svelte';
+  import SegmentedControl from './SegmentedControl.svelte';
+  import SelectRow from './SelectRow.svelte';
+  import StudioSlider from './StudioSlider.svelte';
 
   const CLICK_SOUND_OPTIONS: { value: ClickSound; label: string }[] = [
     { value: 'Woodblock', label: 'Woodblock' },
@@ -30,6 +35,14 @@
     initialVolumeOpen?: boolean;
     midiMapOpen?: boolean;
     showMidiMap?: boolean;
+    settingsOpen?: boolean;
+    midiBoundActions?: readonly PracticeAction[];
+    midiArmedAction?: string | null;
+    /** Active MIDI Trigger feedback (DESIGN.md:483): the invoked control plus a sequence that re-fires the pulse on retrigger. */
+    midiDispatchPulse?: {
+      readonly action: PracticeAction;
+      readonly seq: number;
+    } | null;
     onToggleSidebar: () => void;
     onTogglePlayPause: () => void;
     onPreviousCheckpoint: () => void;
@@ -41,6 +54,8 @@
     onRefreshOutputDevices?: () => Promise<void> | void;
     onToggleMidiMap: () => void;
     onToggleTheme: () => void;
+    onOpenSettings: () => void;
+    onArmMidiAction?: (action: PracticeAction) => void;
   }
 
   let {
@@ -58,6 +73,10 @@
     initialVolumeOpen = false,
     midiMapOpen = false,
     showMidiMap = true,
+    settingsOpen = false,
+    midiBoundActions = [],
+    midiArmedAction = null,
+    midiDispatchPulse = null,
     onToggleSidebar,
     onTogglePlayPause,
     onPreviousCheckpoint,
@@ -69,6 +88,8 @@
     onRefreshOutputDevices,
     onToggleMidiMap,
     onToggleTheme,
+    onOpenSettings,
+    onArmMidiAction,
   }: Props = $props();
 
   let volumeOpen = $state(false);
@@ -93,6 +114,64 @@
     hasTrack ? formatTimecode(positionMs) : '00:00.0',
   );
   let navDisabled = $derived(!hasTrack || !hasCheckpoints);
+
+  let midiBoundActionSet = $derived(new Set(midiBoundActions));
+
+  function isMidiBound(action: PracticeAction): boolean {
+    return midiBoundActionSet.has(action);
+  }
+
+  function isMidiArmed(action: PracticeAction): boolean {
+    return midiMapOpen && midiArmedAction === action;
+  }
+
+  /**
+   * Map Mode exposes bound/armed state in the accessible name, matching the
+   * midi-map-v2 export's "— armed for MIDI learn" modeling; normal-mode
+   * labels are unchanged.
+   */
+  function midiStateLabel(baseLabel: string, action: PracticeAction): string {
+    if (!midiMapOpen) {
+      return baseLabel;
+    }
+    if (isMidiArmed(action)) {
+      return `${baseLabel} — armed for MIDI learn`;
+    }
+    if (isMidiBound(action)) {
+      return `${baseLabel} — bound to MIDI`;
+    }
+    return baseLabel;
+  }
+
+  let playPauseLabel = $derived(
+    midiStateLabel(isPlaying ? 'Pause playback' : 'Play', 'PlayPause'),
+  );
+  let prevCheckpointLabel = $derived(
+    midiStateLabel('Previous checkpoint', 'PrevCheckpoint'),
+  );
+  let restartCheckpointLabel = $derived(
+    midiStateLabel('Restart checkpoint', 'RestartCheckpoint'),
+  );
+  let nextCheckpointLabel = $derived(
+    midiStateLabel('Next checkpoint', 'NextCheckpoint'),
+  );
+
+  /**
+   * Map Mode reroutes clicks on the four mappable transport controls to MIDI
+   * arming for the current scope; normal-mode clicks keep their transport
+   * behavior. Map Mode never falls through to a transport action, so an
+   * absent arm callback leaves the click inert rather than triggering playback.
+   */
+  function handleMappableClick(
+    action: PracticeAction,
+    transportAction: () => void,
+  ): void {
+    if (midiMapOpen) {
+      onArmMidiAction?.(action);
+      return;
+    }
+    transportAction();
+  }
 
   let uniqueOutputDevices = $derived.by(() => {
     const seen = new Set<string>();
@@ -238,6 +317,24 @@
   }
 </script>
 
+<!--
+  Active MIDI Trigger pulse overlay (DESIGN.md:483). The span is keyed on the
+  feedback sequence, so a retrigger recreates it and the CSS animation
+  re-fires instead of being swallowed as a duplicate; the invoked button
+  itself is never recreated, so focus is preserved.
+-->
+{#snippet dispatchPulse(action: PracticeAction, inset: boolean)}
+  {#if midiDispatchPulse?.action === action}
+    {#key midiDispatchPulse.seq}
+      <span
+        class="midi-dispatch-pulse"
+        class:midi-dispatch-pulse-inset={inset}
+        aria-hidden="true"
+      ></span>
+    {/key}
+  {/if}
+{/snippet}
+
 <div class="top-chrome" class:is-rail-collapsed={!sidebarOpen}>
   <div class="chrome-rail-slot" data-tauri-drag-region>
     <div
@@ -291,10 +388,13 @@
         id="play-pause-btn"
         type="button"
         class="play-pause-btn"
-        class:is-dimmed={!hasTrack}
-        disabled={!hasTrack}
-        aria-label={isPlaying ? 'Pause playback' : 'Play'}
-        onclick={onTogglePlayPause}
+        class:is-dimmed={!hasTrack && !midiMapOpen}
+        class:is-midi-mappable={midiMapOpen}
+        class:is-midi-armed={isMidiArmed('PlayPause')}
+        data-midi-action="PlayPause"
+        disabled={!hasTrack && !midiMapOpen}
+        aria-label={playPauseLabel}
+        onclick={() => handleMappableClick('PlayPause', onTogglePlayPause)}
       >
         {#if isPlaying}
           <svg
@@ -318,21 +418,27 @@
             <path d="M4.5 2.75L13 8L4.5 13.25V2.75Z" />
           </svg>
         {/if}
+        {@render dispatchPulse('PlayPause', false)}
       </button>
 
       <div
         class="checkpoint-nav-group"
-        class:is-dimmed={navDisabled}
+        class:is-dimmed={navDisabled && !midiMapOpen}
         role="group"
         aria-label="Checkpoint navigation"
       >
         <button
           type="button"
           class="seg-nav-btn"
-          aria-label="Previous checkpoint"
-          title="Previous checkpoint"
-          disabled={navDisabled}
-          onclick={onPreviousCheckpoint}
+          class:is-midi-mappable={midiMapOpen}
+          class:is-midi-bound={midiMapOpen && isMidiBound('PrevCheckpoint')}
+          class:is-midi-armed={isMidiArmed('PrevCheckpoint')}
+          data-midi-action="PrevCheckpoint"
+          aria-label={prevCheckpointLabel}
+          title={prevCheckpointLabel}
+          disabled={navDisabled && !midiMapOpen}
+          onclick={() =>
+            handleMappableClick('PrevCheckpoint', onPreviousCheckpoint)}
         >
           <svg
             width="13"
@@ -344,15 +450,24 @@
             <rect x="3" y="3" width="1.75" height="10" rx="0.5" />
             <path d="M12.5 3.25L6 8L12.5 12.75V3.25Z" />
           </svg>
+          {#if midiMapOpen && isMidiBound('PrevCheckpoint')}
+            <span class="midi-bound-dot" aria-hidden="true"></span>
+          {/if}
+          {@render dispatchPulse('PrevCheckpoint', true)}
         </button>
 
         <button
           type="button"
           class="seg-nav-btn"
-          aria-label="Restart checkpoint"
-          title="Restart checkpoint"
-          disabled={navDisabled}
-          onclick={onRestartCheckpoint}
+          class:is-midi-mappable={midiMapOpen}
+          class:is-midi-bound={midiMapOpen && isMidiBound('RestartCheckpoint')}
+          class:is-midi-armed={isMidiArmed('RestartCheckpoint')}
+          data-midi-action="RestartCheckpoint"
+          aria-label={restartCheckpointLabel}
+          title={restartCheckpointLabel}
+          disabled={navDisabled && !midiMapOpen}
+          onclick={() =>
+            handleMappableClick('RestartCheckpoint', onRestartCheckpoint)}
         >
           <svg
             width="13"
@@ -375,15 +490,24 @@
               stroke-linejoin="round"
             />
           </svg>
+          {#if midiMapOpen && isMidiBound('RestartCheckpoint')}
+            <span class="midi-bound-dot" aria-hidden="true"></span>
+          {/if}
+          {@render dispatchPulse('RestartCheckpoint', true)}
         </button>
 
         <button
           type="button"
           class="seg-nav-btn"
-          aria-label="Next checkpoint"
-          title="Next checkpoint"
-          disabled={navDisabled}
-          onclick={onNextCheckpoint}
+          class:is-midi-mappable={midiMapOpen}
+          class:is-midi-bound={midiMapOpen && isMidiBound('NextCheckpoint')}
+          class:is-midi-armed={isMidiArmed('NextCheckpoint')}
+          data-midi-action="NextCheckpoint"
+          aria-label={nextCheckpointLabel}
+          title={nextCheckpointLabel}
+          disabled={navDisabled && !midiMapOpen}
+          onclick={() =>
+            handleMappableClick('NextCheckpoint', onNextCheckpoint)}
         >
           <svg
             width="13"
@@ -395,6 +519,10 @@
             <path d="M3.5 3.25L10 8L3.5 12.75V3.25Z" />
             <rect x="11.25" y="3" width="1.75" height="10" rx="0.5" />
           </svg>
+          {#if midiMapOpen && isMidiBound('NextCheckpoint')}
+            <span class="midi-bound-dot" aria-hidden="true"></span>
+          {/if}
+          {@render dispatchPulse('NextCheckpoint', true)}
         </button>
       </div>
 
@@ -503,6 +631,42 @@
           </svg>
         {/if}
       </button>
+
+      <button
+        id="settings-btn"
+        type="button"
+        class="chrome-icon-btn"
+        class:is-active={settingsOpen}
+        aria-label="Settings"
+        aria-haspopup="dialog"
+        aria-expanded={settingsOpen}
+        title="Settings"
+        onclick={onOpenSettings}
+      >
+        <svg
+          width="15"
+          height="15"
+          viewBox="0 0 16 16"
+          fill="none"
+          aria-hidden="true"
+        >
+          <circle
+            cx="8"
+            cy="8"
+            r="5"
+            stroke="currentColor"
+            stroke-width="2.8"
+            stroke-dasharray="1.96 1.96"
+          />
+          <circle
+            cx="8"
+            cy="8"
+            r="2"
+            stroke="currentColor"
+            stroke-width="1.35"
+          />
+        </svg>
+      </button>
     </div>
   </header>
 
@@ -535,62 +699,23 @@
           </span>
         </div>
         <div class="slider-row">
-          <button
-            type="button"
-            class="mute-btn"
-            class:is-muted={mixer.track_muted}
-            aria-label={mixer.track_muted ? 'Unmute track' : 'Mute track'}
-            aria-pressed={mixer.track_muted}
-            onclick={() =>
+          <MuteButton
+            muted={mixer.track_muted}
+            label="Mute track"
+            unmuteLabel="Unmute track"
+            icon
+            onToggle={() =>
               safeInvoke(() =>
                 onUpdateMixer({ track_muted: !mixer.track_muted }),
               )}
-          >
-            <svg
-              width="13"
-              height="13"
-              viewBox="0 0 16 16"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path
-                d="M3 6.25H5.75L9.25 3.25V12.75L5.75 9.75H3V6.25Z"
-                stroke="currentColor"
-                stroke-width="1.35"
-                stroke-linejoin="round"
-              />
-              {#if mixer.track_muted}
-                <path
-                  d="M11.25 6L14 10M14 6L11.25 10"
-                  stroke="currentColor"
-                  stroke-width="1.35"
-                  stroke-linecap="round"
-                />
-              {:else}
-                <path
-                  d="M11.5 5.75C12.2 6.4 12.6 7.15 12.6 8C12.6 8.85 12.2 9.6 11.5 10.25"
-                  stroke="currentColor"
-                  stroke-width="1.35"
-                  stroke-linecap="round"
-                />
-              {/if}
-            </svg>
-          </button>
-          <input
+          />
+          <StudioSlider
             id="track-volume-slider"
-            type="range"
-            min="0"
-            max="1"
-            step="0.01"
-            aria-label="Track volume"
-            aria-valuetext={percentLabel(effectiveTrackVolume)}
+            label="Track volume"
             value={effectiveTrackVolume}
-            style:--control-value={effectiveTrackVolume}
-            class="studio-slider"
-            class:is-muted={mixer.track_muted}
-            oninput={(event) => {
-              void commitTrackVolume(Number(event.currentTarget.value));
-            }}
+            valueText={percentLabel(effectiveTrackVolume)}
+            muted={mixer.track_muted}
+            onInput={(next) => void commitTrackVolume(next)}
           />
         </div>
       </div>
@@ -608,121 +733,67 @@
           </span>
         </div>
         <div class="slider-row">
-          <button
-            type="button"
-            class="mute-btn"
-            class:is-muted={mixer.cue_muted}
-            aria-label={mixer.cue_muted
-              ? 'Unmute metronome and cues'
-              : 'Mute metronome and cues'}
-            aria-pressed={mixer.cue_muted}
-            onclick={() =>
+          <MuteButton
+            muted={mixer.cue_muted}
+            label="Mute metronome and cues"
+            unmuteLabel="Unmute metronome and cues"
+            icon
+            onToggle={() =>
               safeInvoke(() => onUpdateMixer({ cue_muted: !mixer.cue_muted }))}
-          >
-            <svg
-              width="13"
-              height="13"
-              viewBox="0 0 16 16"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path
-                d="M3 6.25H5.75L9.25 3.25V12.75L5.75 9.75H3V6.25Z"
-                stroke="currentColor"
-                stroke-width="1.35"
-                stroke-linejoin="round"
-              />
-              {#if mixer.cue_muted}
-                <path
-                  d="M11.25 6L14 10M14 6L11.25 10"
-                  stroke="currentColor"
-                  stroke-width="1.35"
-                  stroke-linecap="round"
-                />
-              {:else}
-                <path
-                  d="M11.5 5.75C12.2 6.4 12.6 7.15 12.6 8C12.6 8.85 12.2 9.6 11.5 10.25"
-                  stroke="currentColor"
-                  stroke-width="1.35"
-                  stroke-linecap="round"
-                />
-              {/if}
-            </svg>
-          </button>
-          <input
+          />
+          <StudioSlider
             id="metronome-volume-slider"
-            type="range"
-            min="0"
-            max="1"
-            step="0.01"
-            aria-label="Metronome and cues volume"
-            aria-valuetext={percentLabel(effectiveCueVolume)}
+            label="Metronome and cues volume"
             value={effectiveCueVolume}
-            style:--control-value={effectiveCueVolume}
-            class="studio-slider"
-            class:is-muted={mixer.cue_muted}
-            oninput={(event) => {
-              void commitCueVolume(Number(event.currentTarget.value));
-            }}
+            valueText={percentLabel(effectiveCueVolume)}
+            muted={mixer.cue_muted}
+            onInput={(next) => void commitCueVolume(next)}
           />
         </div>
       </div>
 
       <div class="click-group">
         <span class="slider-label">Click sound</span>
-        <div class="click-pills" role="group" aria-label="Click sound">
-          {#each CLICK_SOUND_OPTIONS as option (option.value)}
-            {@const selected = clickSound === option.value}
-            <button
-              type="button"
-              class="click-pill"
-              class:is-selected={selected}
-              aria-pressed={selected}
-              onclick={() => safeInvoke(() => onSelectClickSound(option.value))}
-            >
-              {option.label}
-            </button>
-          {/each}
-        </div>
+        <SegmentedControl
+          options={CLICK_SOUND_OPTIONS}
+          value={clickSound}
+          onSelect={(sound) => safeInvoke(() => onSelectClickSound(sound))}
+          label="Click sound"
+        />
       </div>
 
       <div class="output-row">
-        <span
-          class="output-status-dot"
-          class:is-connected={activeOutput !== null &&
+        <SelectRow
+          connected={activeOutput !== null &&
             disconnectedPreferredDevice === null}
-          title={disconnectedPreferredDevice !== null
+          dotTitle={disconnectedPreferredDevice !== null
             ? 'Preferred output disconnected'
             : activeOutput
               ? 'Output connected'
               : 'System default output'}
-          aria-hidden="true"
-        ></span>
-        <select
-          class="output-select"
-          aria-label="Audio output device"
+          selectLabel="Audio output device"
           value={selectedOutputValue}
-          onchange={(event) => {
-            const raw = event.currentTarget.value;
-            safeInvoke(() => onSelectOutputDevice(raw.length > 0 ? raw : null));
-          }}
+          onChange={(raw) =>
+            safeInvoke(() => onSelectOutputDevice(raw.length > 0 ? raw : null))}
         >
-          <option value="">
-            Output: Default system device{activeOutput
-              ? ` (${activeOutput.device_name})`
-              : ''}
-          </option>
-          {#if disconnectedPreferredDevice !== null}
-            <option value={disconnectedPreferredDevice}>
-              Output: {disconnectedPreferredDevice} (Disconnected)
+          {#snippet children()}
+            <option value="">
+              Output: Default system device{activeOutput
+                ? ` (${activeOutput.device_name})`
+                : ''}
             </option>
-          {/if}
-          {#each uniqueOutputDevices as device (device.name)}
-            <option value={device.name}>
-              Output: {device.name}{device.is_default ? ' (Default)' : ''}
-            </option>
-          {/each}
-        </select>
+            {#if disconnectedPreferredDevice !== null}
+              <option value={disconnectedPreferredDevice}>
+                Output: {disconnectedPreferredDevice} (Disconnected)
+              </option>
+            {/if}
+            {#each uniqueOutputDevices as device (device.name)}
+              <option value={device.name}>
+                Output: {device.name}{device.is_default ? ' (Default)' : ''}
+              </option>
+            {/each}
+          {/snippet}
+        </SelectRow>
       </div>
     </section>
   {/if}
@@ -774,6 +845,7 @@
   }
 
   .play-pause-btn {
+    position: relative;
     width: 34px;
     height: 30px;
     border: 0;
@@ -812,6 +884,7 @@
   }
 
   .seg-nav-btn {
+    position: relative;
     width: 28px;
     height: 100%;
     border: 0;
@@ -854,6 +927,134 @@
 
   .seg-nav-btn:disabled {
     cursor: not-allowed;
+  }
+
+  /*
+   * MIDI Map Mode states on the four mappable transport controls. Rings are
+   * drawn with box-shadow (never border/outline) so state changes cause zero
+   * layout shift and never collide with the :focus-visible outline.
+   * Play/Pause keeps its solid amber fill (no tint, no bound dot per
+   * DESIGN_DELTAS.md); the checkpoint nav buttons take a 15% violet tint.
+   */
+  .play-pause-btn.is-midi-mappable {
+    box-shadow: 0 0 0 1px var(--color-accent-midi);
+  }
+
+  .play-pause-btn.is-midi-armed {
+    box-shadow: 0 0 0 2px var(--color-accent-midi);
+    animation: midi-armed-pulse-outset 1.2s ease-in-out infinite;
+  }
+
+  .seg-nav-btn.is-midi-mappable {
+    background-color: color-mix(
+      in srgb,
+      var(--color-accent-midi) 15%,
+      transparent
+    );
+    box-shadow: inset 0 0 0 1px var(--color-accent-midi);
+  }
+
+  .seg-nav-btn.is-midi-mappable:hover:not(:disabled) {
+    background-color: color-mix(
+      in srgb,
+      var(--color-accent-midi) 25%,
+      transparent
+    );
+    color: var(--color-ink-primary);
+  }
+
+  .seg-nav-btn.is-midi-armed {
+    box-shadow: inset 0 0 0 2px var(--color-accent-midi);
+    animation: midi-armed-pulse-inset 1.2s ease-in-out infinite;
+  }
+
+  .midi-bound-dot {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 4px;
+    height: 4px;
+    border-radius: var(--radius-full);
+    background: var(--color-accent-midi);
+    box-shadow: 0 0 0 1px var(--color-surface-canvas);
+    pointer-events: none;
+  }
+
+  @keyframes midi-armed-pulse-outset {
+    0%,
+    100% {
+      box-shadow: 0 0 0 2px var(--color-accent-midi);
+    }
+    50% {
+      box-shadow: 0 0 0 2px
+        color-mix(in srgb, var(--color-accent-midi) 35%, transparent);
+    }
+  }
+
+  @keyframes midi-armed-pulse-inset {
+    0%,
+    100% {
+      box-shadow: inset 0 0 0 2px var(--color-accent-midi);
+    }
+    50% {
+      box-shadow: inset 0 0 0 2px
+        color-mix(in srgb, var(--color-accent-midi) 35%, transparent);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .play-pause-btn.is-midi-armed,
+    .seg-nav-btn.is-midi-armed {
+      animation: none;
+    }
+  }
+
+  /*
+   * Active MIDI Trigger dispatch pulse (DESIGN.md:483): a 180ms violet ring
+   * on the invoked control, drawn on an absolutely-positioned overlay span
+   * so it never alters layout geometry or collides with the :focus-visible
+   * outline. Outset ring for the solid amber Play/Pause, inset for the
+   * segmented checkpoint nav buttons — mirroring the Map Mode ring
+   * treatment. The base rule carries the static high-contrast ring; the
+   * animation fades it out, and prefers-reduced-motion kills the animation
+   * so the static ring is the alternative rather than motion.
+   */
+  .midi-dispatch-pulse {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: 0 0 0 2px var(--color-accent-midi);
+    animation: midi-dispatch-pulse-outset var(--motion-midi-pulse) forwards;
+  }
+
+  .midi-dispatch-pulse-inset {
+    box-shadow: inset 0 0 0 2px var(--color-accent-midi);
+    animation-name: midi-dispatch-pulse-inset;
+  }
+
+  @keyframes midi-dispatch-pulse-outset {
+    from {
+      box-shadow: 0 0 0 2px var(--color-accent-midi);
+    }
+    to {
+      box-shadow: 0 0 0 2px transparent;
+    }
+  }
+
+  @keyframes midi-dispatch-pulse-inset {
+    from {
+      box-shadow: inset 0 0 0 2px var(--color-accent-midi);
+    }
+    to {
+      box-shadow: inset 0 0 0 2px transparent;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .midi-dispatch-pulse {
+      animation: none;
+    }
   }
 
   .timecode-well {
@@ -1021,145 +1222,11 @@
     gap: var(--space-xs);
   }
 
-  .mute-btn {
-    width: 24px;
-    height: 24px;
-    flex: none;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--color-border-subtle);
-    background: var(--color-surface-panel);
-    color: var(--color-ink-muted);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0;
-    cursor: pointer;
-  }
-
-  .mute-btn.is-muted {
-    border-color: var(--color-accent-error);
-    color: var(--color-accent-error);
-  }
-
-  .studio-slider {
-    --slider-progress: calc(var(--control-value, 0.8) * 100%);
-    flex: 1;
-    appearance: none;
-    margin: 0;
-    height: 24px;
-    background: transparent;
-    cursor: pointer;
-  }
-
-  .studio-slider.is-muted {
-    opacity: 0.45;
-  }
-
-  .studio-slider::-webkit-slider-runnable-track {
-    height: 8px;
-    border-radius: var(--radius-xs);
-    border: 1px solid var(--color-border-subtle);
-    background: linear-gradient(
-      to right,
-      var(--color-accent-primary) var(--slider-progress),
-      var(--color-surface-canvas) var(--slider-progress)
-    );
-  }
-
-  .studio-slider::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 12px;
-    height: 12px;
-    margin-top: -3px;
-    border-radius: var(--radius-full);
-    background: var(--color-accent-primary);
-    border: 1px solid var(--color-surface-canvas);
-  }
-
-  .studio-slider::-moz-range-track {
-    height: 8px;
-    border-radius: var(--radius-xs);
-    border: 1px solid var(--color-border-subtle);
-    background: var(--color-surface-canvas);
-  }
-
-  .studio-slider::-moz-range-progress {
-    height: 8px;
-    border-radius: var(--radius-xs);
-    background: var(--color-accent-primary);
-  }
-
-  .studio-slider::-moz-range-thumb {
-    width: 12px;
-    height: 12px;
-    border: 1px solid var(--color-surface-canvas);
-    border-radius: var(--radius-full);
-    background: var(--color-accent-primary);
-  }
-
-  .click-pills {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 2px;
-    padding: 2px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--color-border-subtle);
-    background: var(--color-surface-canvas);
-  }
-
-  .click-pill {
-    height: 24px;
-    border: 1px solid transparent;
-    border-radius: var(--radius-xs);
-    background: transparent;
-    color: var(--color-ink-muted);
-    font-family: var(--font-sans);
-    font-size: var(--text-label-sm-size);
-    cursor: pointer;
-  }
-
-  .click-pill.is-selected {
-    background: color-mix(
-      in srgb,
-      var(--color-accent-primary) 14%,
-      transparent
-    );
-    border-color: var(--color-accent-primary);
-    color: var(--color-accent-primary);
-    font-weight: 600;
-  }
-
   .output-row {
     padding-top: var(--space-sm);
     border-top: 1px solid var(--color-border-subtle);
     display: flex;
     align-items: center;
     gap: var(--space-xs);
-  }
-
-  .output-status-dot {
-    width: 7px;
-    height: 7px;
-    flex: none;
-    border-radius: var(--radius-full);
-    background: var(--color-ink-subtle);
-  }
-
-  .output-status-dot.is-connected {
-    background: var(--color-accent-step-ramp);
-  }
-
-  .output-select {
-    flex: 1;
-    min-width: 0;
-    height: 28px;
-    padding: 0 var(--space-sm);
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--color-border-subtle);
-    background: var(--color-surface-panel);
-    color: var(--color-ink-primary);
-    font-family: var(--font-mono);
-    font-size: var(--text-keycap-size);
   }
 </style>

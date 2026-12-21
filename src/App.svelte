@@ -4,7 +4,9 @@
   import type {
     Checkpoint,
     ClickSound,
+    LibraryImportSummary,
     MixerSettings,
+    PracticeAction,
     SiblingRelinkCandidate,
     Song,
     Track,
@@ -15,21 +17,36 @@
   import EmptyState from './lib/components/EmptyState.svelte';
   import MidiMapDrawer from './lib/components/MidiMapDrawer.svelte';
   import SongsRail from './lib/components/SongsRail.svelte';
+  import SettingsModal from './lib/components/SettingsModal.svelte';
   import StageHeader from './lib/components/StageHeader.svelte';
   import TransportDock from './lib/components/TransportDock.svelte';
   import WaveformTimeline from './lib/components/WaveformTimeline.svelte';
+  import {
+    createDispatchFeedbackStore,
+    formatDispatchEcho,
+  } from './lib/dispatch-feedback.svelte';
   import { planAudioDrop, type DropTarget } from './lib/drop-routing';
   import { formatTimecode } from './lib/format';
+  import { createMidiCaptureSession } from './lib/midi-capture';
   import type { MidiMapScope } from './lib/midi-learn';
   import {
+    createEmptyPreviewMidiMapState,
     createPreviewFixture,
     resolvePreviewMode,
     type PreviewFixture,
+    type PreviewMidiMapState,
   } from './lib/preview-fixtures';
   import { createAudioSettingsStore } from './lib/stores/audio-settings.svelte';
   import { createLibraryStore } from './lib/stores/library.svelte';
-  import { createMidiBindingsStore } from './lib/stores/midi-bindings.svelte';
-  import { createMidiStore } from './lib/stores/midi.svelte';
+  import {
+    createMidiBindingsStore,
+    type EffectiveMidiBinding,
+  } from './lib/stores/midi-bindings.svelte';
+  import {
+    createMidiStore,
+    midiConnectedPortName,
+  } from './lib/stores/midi.svelte';
+  import { createSettingsStore } from './lib/stores/settings.svelte';
   import { createTransportStore } from './lib/stores/transport.svelte';
   import {
     applyTheme,
@@ -65,6 +82,20 @@
 
   const isMac =
     typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
+  // Chord-expiry polling cadence while the MIDI listener is live: under the
+  // 80ms chord window so a pending note flushes within one extra tick of its
+  // window elapsing, without busy-looping IPC.
+  const MIDI_EXPIRY_POLL_INTERVAL_MS = 50;
+  // Ceiling for the chord-expiry poll backoff: a persistently failing poll
+  // doubles its cadence up to this cap instead of spamming IPC, and a
+  // successful poll restores the fast tick.
+  const MIDI_EXPIRY_POLL_BACKOFF_CAP_MS = 5000;
+  // Upper bound for the startup settings read before the MIDI listener starts
+  // anyway: a hung `list_settings` IPC must not keep the listener from
+  // starting (the pre-settings behavior listened immediately). Within the
+  // bound, the listener still starts only after the persisted chord window
+  // and preferred port are applied.
+  const SETTINGS_HYDRATION_STARTUP_TIMEOUT_MS = 5000;
   const previewMode =
     import.meta.env.DEV && typeof window !== 'undefined'
       ? resolvePreviewMode(window.location.search)
@@ -78,10 +109,20 @@
   const audioSettings = createAudioSettingsStore(api);
   const midi = createMidiStore(api);
   const midiBindings = createMidiBindingsStore(api);
+  const settings = createSettingsStore(api);
+  const dispatchFeedback = createDispatchFeedbackStore();
+  const midiCapture = createMidiCaptureSession({
+    chordWindowMs: () => midi.chordWindowMs,
+    onCommit: (trigger) => {
+      void midiBindings.captureTrigger(trigger).catch(() => {});
+    },
+  });
 
   let sidebarOpen = $state(true);
   let theme = $state<ThemeMode>(readStoredTheme());
-  let midiMapScope = $state<MidiMapScope>('global');
+  let midiMapScope = $state<MidiMapScope>(
+    previewFixture?.midiMap?.scope ?? 'global',
+  );
   let tracksBySongId = $state<Record<string, Track[]>>(
     previewFixture ? previewFixture.tracksBySongId : {},
   );
@@ -102,15 +143,27 @@
   let actionErrorMessage = $state<string | null>(null);
   let confirmation = $state<PendingConfirmation | null>(null);
   let confirmDialogEl = $state<HTMLDialogElement | null>(null);
+  let settingsOpen = $state(false);
+  let settingsModalEl = $state<{ open: () => void } | null>(null);
   let dialogReturnTarget: HTMLElement | null = null;
   let previewState = $state<PreviewFixture | null>(previewFixture);
+  /**
+   * Map Mode state preserved when a preview exits Map Mode, so re-entering
+   * restores the fixture's bindings, scope, and ports instead of rebuilding
+   * an empty map. Cleared once restored.
+   */
+  let stashedPreviewMidiMap: PreviewMidiMapState | null = null;
   let tracksSyncSeq = 0;
   let offlineSyncSeq = 0;
   let trackSelectSeq = 0;
   let audioLoadSeq = 0;
   let transportActionSeq = 0;
+  // Set by the production onMount teardown; the dispatch gate reads it so no
+  // transport action or dispatch feedback fires after the shell is disposed.
+  let disposed = false;
   let lastLoadedAudioKey: string | null = null;
   let lastSyncedMidiSongId: string | null | undefined = undefined;
+  let captureArmedTarget: unknown = undefined;
   let rafId: number | null = null;
   let lastFrameAt = 0;
   let lastPollAt = 0;
@@ -120,8 +173,7 @@
   });
 
   function toggleTheme(): void {
-    theme = theme === 'dark' ? 'light' : 'dark';
-    persistTheme(theme);
+    handleSelectTheme(theme === 'dark' ? 'light' : 'dark');
   }
 
   let songs = $derived<Song[]>(
@@ -204,17 +256,83 @@
   let activeOutput = $derived(
     previewState ? previewState.activeOutput : audioSettings.activeOutput,
   );
-  let midiMapOpen = $derived(midiBindings.mapModeActive);
+  let previewMidiMap = $derived(previewState?.midiMap ?? null);
+  let midiMapOpen = $derived(
+    previewMidiMap !== null || midiBindings.mapModeActive,
+  );
+  let midiEffectiveBindings = $derived(
+    previewMidiMap?.bindings ??
+      previewState?.dispatchBindings ??
+      midiBindings.effectiveBindings,
+  );
+  let midiArmedTarget = $derived(
+    previewMidiMap ? previewMidiMap.armedTarget : midiBindings.armedTarget,
+  );
+  // Bottom-bar MIDI status: Map Mode reads the fixture map's connection,
+  // other previews read the fixture's own connection state, and production
+  // reads the midi store — so the normal-mode status block and its dispatch
+  // flash stay truthful in every mode without a backend.
+  let midiConnectedPort = $derived(
+    previewMidiMap
+      ? midiConnectedPortName(previewMidiMap.connectionState)
+      : previewState
+        ? midiConnectedPortName(previewState.midiConnectionState)
+        : midi.connectedPort,
+  );
+  // Settings-modal MIDI state: preview fixtures carry their own hardware
+  // fixture, production reads the midi store.
+  let settingsMidiPorts = $derived(
+    previewState ? [...previewState.midiPorts] : [...midi.ports],
+  );
+  let settingsMidiConnectedPort = $derived(
+    previewState
+      ? midiConnectedPortName(previewState.midiConnectionState)
+      : midi.connectedPort,
+  );
+  let settingsMidiPreferredPort = $derived(
+    previewState ? previewState.midiPreferredPort : midi.preferredPort,
+  );
+  let settingsChordWindowMs = $derived(
+    previewState ? previewState.chordWindowMs : midi.chordWindowMs,
+  );
+  // Action-bar echo text for the active dispatch feedback (DESIGN.md:483):
+  // the bottom bar's left slot momentarily shows the trigger instead of the
+  // cursor readout, then reverts when the pulse decays.
+  let dispatchEchoText = $derived(
+    dispatchFeedback.current === null
+      ? null
+      : formatDispatchEcho(
+          dispatchFeedback.current.action,
+          dispatchFeedback.current.triggerLabel,
+        ),
+  );
+  // Settings-modal practice defaults: preview fixtures carry their own
+  // persisted-default fixture, production reads the settings store.
+  let settingsDefaultTrackVolume = $derived(
+    previewState
+      ? previewState.defaultTrackVolume
+      : settings.defaultTrackVolume,
+  );
+  let settingsDefaultCueVolume = $derived(
+    previewState ? previewState.defaultCueVolume : settings.defaultCueVolume,
+  );
+  let midiBoundActions = $derived(
+    midiEffectiveBindings
+      .filter((binding) => binding.trigger !== null)
+      .map((binding) => binding.action),
+  );
   let midiBindingsSynced = $derived(
     !midiBindings.loading &&
       midiBindings.activeSongId === (activeSong?.id ?? null),
   );
   let midiBindingsStatus = $derived<'ready' | 'loading' | 'error'>(
-    midiBindingsSynced
+    previewMidiMap !== null
       ? 'ready'
-      : !midiBindings.loading && midiBindings.error !== null
-        ? 'error'
-        : 'loading',
+      : midiBindingsSynced
+        ? 'ready'
+        : !midiBindings.loading && midiBindings.error !== null
+          ? 'error'
+          : 'loading',
   );
   let showInspector = $derived(songs.length > 0 || midiMapOpen);
   let activeErrorMessage = $derived(
@@ -226,6 +344,7 @@
           audioSettings.error?.message ??
           midi.error?.message ??
           midiBindings.error?.message ??
+          settings.error?.message ??
           null),
   );
 
@@ -236,6 +355,7 @@
     audioSettings.clearError();
     midi.clearError();
     midiBindings.clearError();
+    settings.clearError();
   }
 
   function recordUnexpectedError(error: unknown): void {
@@ -244,28 +364,481 @@
       !transport.error &&
       !audioSettings.error &&
       !midi.error &&
-      !midiBindings.error
+      !midiBindings.error &&
+      !settings.error
     ) {
       actionErrorMessage = api.toAppError(error).message;
     }
   }
 
+  /**
+   * Opening Settings cancels any armed MIDI capture synchronously — the store
+   * arm, the pending chord buffer, and the capture session's armed flag — so
+   * no binding can commit while the modal is open. The device listener keeps
+   * running; only capture is cancelled, so the live monitor stays up.
+   */
+  function openSettings(): void {
+    cancelArmedCapture();
+    settingsOpen = true;
+    settingsModalEl?.open();
+  }
+
+  // Live-session mixer handler: used by the transport dock popover sliders
+  // and by the settings modal's mute toggles. The modal's default-volume
+  // sliders do NOT come through here — they use handleDefaultVolumeChange
+  // below (persisted defaults), so the dock stays session-only and the modal
+  // sliders never silently act as a live-mixer control.
+  async function handleUpdateMixer(
+    patch: Partial<MixerSettings>,
+  ): Promise<void> {
+    if (previewState) {
+      previewState = {
+        ...previewState,
+        mixer: { ...previewState.mixer, ...patch },
+      };
+      return;
+    }
+    await audioSettings.updateMixer(patch);
+  }
+
+  /**
+   * Practice-defaults dual-write: persist first via the settings store, then
+   * live-apply to the session mixer (mirroring the chord-window ordering and
+   * the startup apply). A failed persist leaves the mixer untouched; a mixer
+   * failure after a successful persist leaves the saved value in place to
+   * apply on the next launch and surfaces via the audio-settings error state.
+   */
+  async function handleDefaultVolumeChange(
+    patch: Partial<Pick<MixerSettings, 'track_volume' | 'cue_volume'>>,
+  ): Promise<void> {
+    if (previewState) {
+      previewState = {
+        ...previewState,
+        defaultTrackVolume:
+          patch.track_volume ?? previewState.defaultTrackVolume,
+        defaultCueVolume: patch.cue_volume ?? previewState.defaultCueVolume,
+        mixer: { ...previewState.mixer, ...patch },
+      };
+      return;
+    }
+    if (patch.track_volume !== undefined) {
+      await settings.setDefaultTrackVolume(patch.track_volume);
+    }
+    if (patch.cue_volume !== undefined) {
+      await settings.setDefaultCueVolume(patch.cue_volume);
+    }
+    await audioSettings.updateMixer(patch);
+  }
+
+  async function handleSelectClickSound(sound: ClickSound): Promise<void> {
+    if (previewState) {
+      previewState = { ...previewState, clickSound: sound };
+      return;
+    }
+    await audioSettings.setClickSound(sound);
+  }
+
+  async function handleSelectOutputDevice(
+    deviceName: string | null,
+  ): Promise<void> {
+    if (previewState) {
+      previewState = { ...previewState, preferredDevice: deviceName };
+      return;
+    }
+    await audioSettings.selectOutputDevice(deviceName);
+  }
+
+  async function handleRefreshOutputDevices(): Promise<void> {
+    if (!previewState) {
+      await audioSettings.refreshOutputDevices();
+    }
+  }
+
+  // MIDI settings handlers for the settings modal: preview fixtures mutate
+  // fixture state, production goes through the midi/settings stores.
+  async function handleSelectMidiPort(portName: string | null): Promise<void> {
+    if (previewState) {
+      previewState = {
+        ...previewState,
+        midiPreferredPort: portName,
+        midiConnectionState: portName
+          ? { Connected: { port_name: portName } }
+          : 'Disconnected',
+      };
+      return;
+    }
+    await midi.selectPort(portName);
+    // Persist the preference only after the runtime accepts the selection;
+    // a failed persist surfaces via the settings store error state and
+    // leaves the active connection untouched.
+    await settings.setPreferredPort(portName);
+  }
+
+  /**
+   * Explicit disconnect policy: drop the live session, latch a
+   * user-initiated disconnect in the Rust bridge, and clear the runtime's
+   * preferred-port pin (the Rust disconnect command resets it to none),
+   * then clear the saved preference so the next launch does not re-pin the
+   * port. While the latch holds, reconcile triggers (modal refresh, Map
+   * Mode entry, mount, hot-plug return) stay disconnected for the rest of
+   * the session; an explicit port selection clears the latch and sets a
+   * fresh pin. Persist-only-after-runtime-accepts: a failed disconnect
+   * leaves the saved preference untouched.
+   */
+  async function handleDisconnectMidiPort(): Promise<void> {
+    if (previewState) {
+      previewState = {
+        ...previewState,
+        midiConnectionState: 'Disconnected',
+        midiPreferredPort: null,
+      };
+      return;
+    }
+    await midi.disconnectPort();
+    await settings.setPreferredPort(null);
+  }
+
+  async function handleRefreshMidiPorts(): Promise<void> {
+    if (!previewState) {
+      await refreshMidiConnection();
+    }
+  }
+
+  /**
+   * Chord-window dual-write: persist first via the settings store, then
+   * apply to the runtime (mirroring the startup ordering). A failed persist
+   * leaves the runtime untouched; a runtime failure after a successful
+   * persist leaves the saved value in place to apply on the next launch,
+   * surfaces via the midi store error state, and keeps the previous window
+   * live in the meantime.
+   */
+  async function handleChordWindowChange(windowMs: number): Promise<void> {
+    if (previewState) {
+      previewState = { ...previewState, chordWindowMs: windowMs };
+      return;
+    }
+    await settings.setChordWindowMs(windowMs);
+    await midi.setChordWindow(windowMs);
+  }
+
+  function handleSelectTheme(mode: ThemeMode): void {
+    theme = mode;
+    persistTheme(mode);
+  }
+
+  /**
+   * Library backup handlers for the settings modal's Library section. The
+   * pickers live here (not in the section) so preview mode never touches
+   * Tauri dialogs: in preview the handlers return fixture results, which
+   * simulates the section's confirmation/summary states with zero IPC
+   * (see DESIGN_DELTAS.md). A dismissed picker resolves null — a clean
+   * no-op with no error surface. Post-import refreshes mirror the store's
+   * own sync plus the app-level track-map/offline refreshes every other
+   * library mutation performs.
+   */
+  async function handleExportLibrary(): Promise<string | null> {
+    if (previewState) {
+      return 'practice-bench-library.json';
+    }
+    const path = await api.pickJsonSavePath({ title: 'Export library' });
+    if (path === null) {
+      return null;
+    }
+    await library.exportLibrary(path);
+    return path.split(/[/\\]/).pop() ?? path;
+  }
+
+  async function handleImportLibrary(): Promise<LibraryImportSummary | null> {
+    if (previewState) {
+      return { songs_imported: 2, songs_skipped: 1 };
+    }
+    const path = await api.pickJsonOpenPath({ title: 'Import library' });
+    if (path === null) {
+      return null;
+    }
+    const summary = await library.importLibrary(path);
+    await Promise.all([syncAllSongTracks(), refreshOfflineStatus()]);
+    return summary;
+  }
+
   function exitMidiMapMode(restoreFocus = false): void {
+    if (previewState) {
+      if (previewState.midiMap) {
+        // Mirror the production exit, which clears any armed target, while
+        // preserving the fixture map for re-entry.
+        stashedPreviewMidiMap = { ...previewState.midiMap, armedTarget: null };
+      }
+      previewState = { ...previewState, midiMap: null };
+      // The preview exit returns before the production teardown below (no
+      // store exit, no clear_pending_midi_notes IPC), but focus restoration
+      // is backend-free and must not be dropped on this path.
+      if (restoreFocus) {
+        document.getElementById('midi-toggle-btn')?.focus();
+      }
+      return;
+    }
     midiBindings.exitMapMode();
+    // Map Mode input must never dispatch after exit: drop any chord-member
+    // notes the runtime buffered while the map was open.
+    void midi.clearPendingNotes().catch(() => {});
     if (restoreFocus) {
       document.getElementById('midi-toggle-btn')?.focus();
     }
   }
 
+  /**
+   * Hot-plug policy: every port-list refresh re-reconciles the runtime
+   * connection against the preferred port — the preferred port auto-reconnects
+   * when it appears, and the connection is marked disconnected when the active
+   * port vanishes (Rust `PortReconcileAction` semantics). Store errors surface
+   * through the midi store's own error state; each step continues regardless.
+   */
+  async function refreshMidiConnection(): Promise<void> {
+    await midi.refreshPorts().catch(() => {});
+    await midi.reconcilePorts().catch(() => {});
+    await midi.refreshStatus().catch(() => {});
+  }
+
   function toggleMidiMapMode(): void {
+    if (previewState) {
+      if (previewState.midiMap) {
+        exitMidiMapMode(true);
+        return;
+      }
+      previewState = {
+        ...previewState,
+        midiMap: stashedPreviewMidiMap ?? createEmptyPreviewMidiMapState(),
+      };
+      stashedPreviewMidiMap = null;
+      return;
+    }
     if (midiBindings.mapModeActive) {
       exitMidiMapMode(true);
       return;
     }
     midiBindings.enterMapMode();
-    if (!previewState) {
-      void Promise.allSettled([midi.refreshPorts(), midi.refreshStatus()]);
+    void refreshMidiConnection();
+  }
+
+  /** Enters Map Mode from the empty-state Configure MIDI button (never toggles it closed). */
+  function handleConfigureMidi(): void {
+    if (midiMapOpen) {
+      return;
     }
+    toggleMidiMapMode();
+  }
+
+  /**
+   * Arms an action for an explicit scope, mirroring the fixture state in
+   * previews and delegating to the store otherwise so the store's own
+   * validation (e.g. song-scope arming with no song selected) still surfaces.
+   */
+  function armMidiActionInScope(
+    action: PracticeAction,
+    scope: MidiMapScope,
+  ): void {
+    if (previewState) {
+      if (!previewState.midiMap) {
+        return;
+      }
+      previewState = {
+        ...previewState,
+        midiMap: {
+          ...previewState.midiMap,
+          armedTarget:
+            scope === 'song' && activeSong
+              ? { scope: 'song', songId: activeSong.id, action }
+              : { scope: 'global', songId: null, action },
+        },
+      };
+      return;
+    }
+    if (scope === 'song') {
+      midiBindings.armSongAction(action);
+    } else {
+      midiBindings.armGlobalAction(action);
+    }
+  }
+
+  /**
+   * Dock click-to-arm rule: the dock arms at the drawer's current scope
+   * setting (midiMapScope), so the armed row always matches the visible
+   * scope tab — Global Defaults arms globally, This Song arms for the song —
+   * and the stored scope governs even while the drawer is closed. No hidden
+   * arms: the dock ring, bottom banner, and drawer row always agree.
+   */
+  function handleDockArmMidiAction(action: PracticeAction): void {
+    armMidiActionInScope(action, midiMapScope);
+  }
+
+  function handleCancelMidiArm(): void {
+    if (previewState) {
+      if (!previewState.midiMap) {
+        return;
+      }
+      previewState = {
+        ...previewState,
+        midiMap: { ...previewState.midiMap, armedTarget: null },
+      };
+      return;
+    }
+    midiBindings.cancelArm();
+  }
+
+  /**
+   * Map Mode drawer handlers. Like their settings-modal siblings, preview
+   * fixtures mutate fixture state and return before any store call, so a
+   * preview URL opened inside a live Tauri dev shell invokes zero real IPC
+   * or persisted mutations; production delegates to the stores.
+   */
+  function patchPreviewMapBinding(
+    action: PracticeAction,
+    patch: (binding: EffectiveMidiBinding) => EffectiveMidiBinding,
+  ): void {
+    if (!previewState?.midiMap) {
+      return;
+    }
+    previewState = {
+      ...previewState,
+      midiMap: {
+        ...previewState.midiMap,
+        bindings: previewState.midiMap.bindings.map((binding) =>
+          binding.action === action ? patch(binding) : binding,
+        ),
+      },
+    };
+  }
+
+  async function handleClearGlobalBinding(
+    action: PracticeAction,
+  ): Promise<void> {
+    if (previewState) {
+      patchPreviewMapBinding(action, (binding) => ({
+        ...binding,
+        origin: binding.origin === 'global' ? 'unbound' : binding.origin,
+        trigger: binding.origin === 'global' ? null : binding.trigger,
+        label: binding.origin === 'global' ? null : binding.label,
+        globalTrigger: null,
+        globalLabel: null,
+      }));
+      return;
+    }
+    clearAllErrors();
+    await midiBindings.removeGlobalBinding(action);
+  }
+
+  async function handleDisableForSong(action: PracticeAction): Promise<void> {
+    if (!activeSong) {
+      return;
+    }
+    if (previewState) {
+      const songId = activeSong.id;
+      patchPreviewMapBinding(action, (binding) => ({
+        ...binding,
+        origin: 'disabled',
+        trigger: null,
+        label: null,
+        songOverride: {
+          id: `preview-override-${action}`,
+          song_id: songId,
+          action,
+          trigger_spec: null,
+          disabled: true,
+        },
+      }));
+      return;
+    }
+    clearAllErrors();
+    await midiBindings.saveSongOverride({
+      songId: activeSong.id,
+      action,
+      disabled: true,
+    });
+  }
+
+  async function handleResetSongOverride(
+    action: PracticeAction,
+  ): Promise<void> {
+    if (!activeSong) {
+      return;
+    }
+    if (previewState) {
+      patchPreviewMapBinding(action, (binding) => ({
+        ...binding,
+        origin: binding.globalTrigger !== null ? 'global' : 'unbound',
+        trigger: binding.globalTrigger,
+        label: binding.globalLabel,
+        songOverride: null,
+      }));
+      return;
+    }
+    clearAllErrors();
+    await midiBindings.resetSongOverride(activeSong.id, action);
+  }
+
+  async function handleMapSelectPort(portName: string | null): Promise<void> {
+    if (previewState) {
+      previewState = {
+        ...previewState,
+        midiPreferredPort: portName,
+        midiConnectionState: portName
+          ? { Connected: { port_name: portName } }
+          : 'Disconnected',
+        midiMap: previewState.midiMap
+          ? {
+              ...previewState.midiMap,
+              preferredPort: portName,
+              connectionState: portName
+                ? { Connected: { port_name: portName } }
+                : 'Disconnected',
+            }
+          : null,
+      };
+      return;
+    }
+    clearAllErrors();
+    await midi.selectPort(portName);
+    // Persist the preference only after the runtime accepts the selection;
+    // a failed persist surfaces via the settings store error state and
+    // leaves the active connection untouched.
+    await settings.setPreferredPort(portName);
+  }
+
+  async function handleMapRefreshPorts(): Promise<void> {
+    if (!previewState) {
+      await refreshMidiConnection();
+    }
+  }
+
+  /**
+   * Map Mode keys shared by the production and preview keydown handlers:
+   * Escape cancels the armed target (through the same preview-aware handler
+   * the rest of the Map Mode UI uses) or exits Map Mode, and Cmd/Ctrl+M
+   * toggles Map Mode. Callers apply the editable-target guard clauses first.
+   * Returns true when the event was consumed.
+   */
+  function handleMapModeKeys(event: KeyboardEvent): boolean {
+    if (event.key === 'Escape' && midiMapOpen) {
+      event.preventDefault();
+      if (midiArmedTarget !== null) {
+        handleCancelMidiArm();
+      } else {
+        exitMidiMapMode(true);
+      }
+      return true;
+    }
+    if (
+      (event.metaKey || event.ctrlKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      !event.repeat &&
+      event.key.toLowerCase() === 'm'
+    ) {
+      event.preventDefault();
+      toggleMidiMapMode();
+      return true;
+    }
+    return false;
   }
 
   async function syncAllSongTracks(): Promise<void> {
@@ -405,13 +978,20 @@
     if (songId === lastSyncedMidiSongId) {
       return;
     }
-    const songChanged = lastSyncedMidiSongId !== undefined;
     lastSyncedMidiSongId = songId;
     untrack(() => {
-      if (songChanged && midiBindings.armedTarget?.scope === 'song') {
-        midiBindings.cancelArm();
-      }
       void midiBindings.loadForSong(songId).catch(() => {});
+    });
+  });
+
+  $effect(() => {
+    const armedTarget = midiBindings.armedTarget;
+    untrack(() => {
+      if (armedTarget !== captureArmedTarget) {
+        captureArmedTarget = armedTarget;
+        midiCapture.reset();
+      }
+      midiCapture.setArmed(armedTarget !== null);
     });
   });
 
@@ -523,9 +1103,12 @@
     if (previewState) {
       return;
     }
-    let disposed = false;
     let unlistenDrop: api.UnlistenFn | null = null;
     let lastInteractionWasKeyboard = false;
+    let expiryPollTimer: ReturnType<typeof setTimeout> | null = null;
+    let hydrationStartupTimer: ReturnType<typeof setTimeout> | null = null;
+    let expiryPollInFlight = false;
+    let expiryPollBackoffMs = MIDI_EXPIRY_POLL_INTERVAL_MS;
 
     const markPointerInteraction = () => {
       lastInteractionWasKeyboard = false;
@@ -544,13 +1127,118 @@
       }
     };
 
+    // Chord-expiry polling runs on its own cadence, independent of playback
+    // state, and reschedules itself after each poll settles: a persistent
+    // failure doubles the cadence up to MIDI_EXPIRY_POLL_BACKOFF_CAP_MS
+    // instead of spamming IPC at 20Hz, and a successful poll restores the
+    // fast tick. At most one poll is ever in flight so a flushed pending note
+    // cannot double-dispatch; teardown clears the pending timer, and the
+    // dispatch gate drops any result that resolves late.
+    const scheduleExpiryPoll = (): void => {
+      expiryPollTimer = setTimeout(() => {
+        void pollExpiredActions();
+      }, expiryPollBackoffMs);
+    };
+
+    const pollExpiredActions = async (): Promise<void> => {
+      if (expiryPollInFlight) {
+        return;
+      }
+      expiryPollInFlight = true;
+      try {
+        await midi.pollExpiredActions(dispatchMidiActions);
+        expiryPollBackoffMs = MIDI_EXPIRY_POLL_INTERVAL_MS;
+      } catch {
+        // Poll failures surface through the store's error state (deduplicated
+        // there so one persistent failure raises one banner); back off the
+        // cadence so the retry cannot spam IPC.
+        expiryPollBackoffMs = Math.min(
+          expiryPollBackoffMs * 2,
+          MIDI_EXPIRY_POLL_BACKOFF_CAP_MS,
+        );
+      } finally {
+        expiryPollInFlight = false;
+        if (!disposed) {
+          scheduleExpiryPoll();
+        }
+      }
+    };
+
+    // Hydration-independent startup loads fire immediately, exactly as before
+    // settings existed, so their error handling never races user actions.
     void Promise.allSettled([
       refreshWorkspace(),
       audioSettings.refreshOutputDevices(),
-      midi.refreshPorts(),
-      midi.refreshStatus(),
-      midi.startListening(),
     ]);
+
+    // Startup ordering: persisted settings hydrate before the MIDI listener
+    // starts, so the capture and dispatch paths never run on defaults when a
+    // saved value exists and the read completes within the startup bound
+    // (SETTINGS_HYDRATION_STARTUP_TIMEOUT_MS). The hydrated chord window
+    // applies to the runtime and the hydrated default volumes apply over the
+    // factory mixer. Hydration is best-effort — missing or corrupt values
+    // fall back to defaults silently, and a rejected runtime update leaves
+    // the default in place without surfacing an error. The wait is bounded so
+    // a hung settings read cannot keep the listener from starting: when the
+    // bound elapses first, the listener starts on defaults and the persisted
+    // values apply on the next launch — applying them late could override an
+    // interactive choice made while the read was hung.
+    void (async () => {
+      const hydration = settings.hydrate();
+      const hydrationTimedOut = await Promise.race([
+        hydration.then(() => false),
+        new Promise<true>((resolve) => {
+          hydrationStartupTimer = setTimeout(
+            () => resolve(true),
+            SETTINGS_HYDRATION_STARTUP_TIMEOUT_MS,
+          );
+        }),
+      ]);
+      if (hydrationStartupTimer !== null) {
+        clearTimeout(hydrationStartupTimer);
+        hydrationStartupTimer = null;
+      }
+      if (disposed) {
+        return;
+      }
+      if (!hydrationTimedOut) {
+        await midi.applyHydratedChordWindow(settings.chordWindowMs);
+        if (disposed) {
+          return;
+        }
+        // Persisted practice defaults apply over the factory mixer at
+        // startup, best-effort like the chord window above.
+        await audioSettings.applyHydratedDefaultVolumes(
+          settings.defaultTrackVolume,
+          settings.defaultCueVolume,
+        );
+        if (disposed) {
+          return;
+        }
+        if (settings.preferredPort !== null) {
+          // Pushing the saved preference through port selection sets the
+          // runtime preference and immediately reconciles (connecting when the
+          // port is present); a failure here must not abort startup.
+          await midi.selectPort(settings.preferredPort).catch(() => {});
+        }
+      }
+      if (disposed) {
+        return;
+      }
+      const listening = midi.startListening({
+        onInput: (result) => midiCapture.handleEvent(result.event),
+        onActions: dispatchMidiActions,
+      });
+      void Promise.allSettled([refreshMidiConnection(), listening]);
+      void listening
+        .then(() => {
+          if (disposed || !midi.listening) {
+            return;
+          }
+          scheduleExpiryPoll();
+        })
+        .catch(() => {});
+    })();
 
     void (async () => {
       try {
@@ -613,24 +1301,7 @@
       ) {
         return;
       }
-      if (event.key === 'Escape' && midiMapOpen) {
-        event.preventDefault();
-        if (midiBindings.armedTarget !== null) {
-          midiBindings.cancelArm();
-        } else {
-          exitMidiMapMode(true);
-        }
-        return;
-      }
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        !event.repeat &&
-        event.key.toLowerCase() === 'm'
-      ) {
-        event.preventDefault();
-        toggleMidiMapMode();
+      if (handleMapModeKeys(event)) {
         return;
       }
       if (
@@ -688,13 +1359,75 @@
     window.addEventListener('keydown', handleGlobalKeydown);
     return () => {
       disposed = true;
+      dispatchFeedback.dispose();
+      if (expiryPollTimer !== null) {
+        clearTimeout(expiryPollTimer);
+        expiryPollTimer = null;
+      }
+      if (hydrationStartupTimer !== null) {
+        clearTimeout(hydrationStartupTimer);
+        hydrationStartupTimer = null;
+      }
       unlistenDrop?.();
       midi.stopListening();
+      midiCapture.dispose();
       window.removeEventListener('pointerdown', markPointerInteraction, {
         capture: true,
       });
       window.removeEventListener('keydown', markKeyboardNav, { capture: true });
       window.removeEventListener('keydown', handleGlobalKeydown);
+    };
+  });
+
+  onMount(() => {
+    if (!previewState) {
+      return;
+    }
+    if (previewState.initialSettingsOpen) {
+      openSettings();
+    }
+    // The production onMount above skips preview fixtures entirely, so the
+    // Map Mode keys are registered here with the same guard clauses and the
+    // shared preview-aware handler; every other shortcut stays
+    // production-only because it drives the backend.
+    // Dev-only probe hook for the Active MIDI Trigger feedback
+    // (DESIGN.md:483): keys 1–4 route the four dispatchable actions through
+    // the real normal-mode dispatch path so the pulse, status-dot flash, and
+    // action-bar echo are verifiable in a plain browser with zero IPC.
+    const PREVIEW_DISPATCH_KEYS: Record<string, PracticeAction> = {
+      '1': 'PlayPause',
+      '2': 'PrevCheckpoint',
+      '3': 'RestartCheckpoint',
+      '4': 'NextCheckpoint',
+    };
+    const handlePreviewKeydown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || confirmation) {
+        return;
+      }
+      const el = event.target instanceof Element ? event.target : null;
+      const tag = el?.tagName.toLowerCase();
+      if (
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        (el instanceof HTMLElement && el.isContentEditable) ||
+        Boolean(el?.closest('dialog, [role="menu"]'))
+      ) {
+        return;
+      }
+      if (handleMapModeKeys(event)) {
+        return;
+      }
+      const simulatedAction = PREVIEW_DISPATCH_KEYS[event.key];
+      if (simulatedAction !== undefined) {
+        event.preventDefault();
+        dispatchMidiActions([simulatedAction]);
+      }
+    };
+    window.addEventListener('keydown', handlePreviewKeydown);
+    return () => {
+      dispatchFeedback.dispose();
+      window.removeEventListener('keydown', handlePreviewKeydown);
     };
   });
 
@@ -771,6 +1504,7 @@
       if (track.song_id === library.activeSongId) {
         await library.selectTrack(track.id);
       } else {
+        cancelArmedCapture();
         await api.setActiveTrack(track.song_id, track.id);
         if (seq !== trackSelectSeq) {
           return;
@@ -787,16 +1521,49 @@
     }
   }
 
+  /**
+   * Cancels any armed MIDI target and abandons pending capture input the
+   * moment the song selection changes or Settings opens, so no binding
+   * commits across either transition. Preview fixtures clear their own armed
+   * target and return before any store call; production disarms the store and
+   * the capture session synchronously (the device listener keeps running for
+   * the live monitor).
+   */
+  function cancelArmedCapture(): void {
+    if (previewState) {
+      if (!previewState.midiMap) {
+        return;
+      }
+      previewState = {
+        ...previewState,
+        midiMap: { ...previewState.midiMap, armedTarget: null },
+      };
+      return;
+    }
+    midiBindings.cancelArm();
+    midiCapture.reset();
+    midiCapture.setArmed(false);
+  }
+
   async function handleSelectSong(songId: string): Promise<void> {
     if (previewState) {
       const song = previewState.songs.find((s) => s.id === songId);
       const tracks = previewState.tracksBySongId[songId] ?? [];
+      const songChanged = songId !== previewState.activeSongId;
       previewState = {
         ...previewState,
         activeSongId: songId,
         activeTrackId: song?.active_track_id ?? tracks[0]?.id ?? null,
+        // Product decision: armed bindings cancel immediately on song switch.
+        midiMap:
+          songChanged && previewState.midiMap
+            ? { ...previewState.midiMap, armedTarget: null }
+            : previewState.midiMap,
       };
       return;
+    }
+    if (songId !== library.activeSongId) {
+      cancelArmedCapture();
     }
     const seq = ++trackSelectSeq;
     clearAllErrors();
@@ -883,6 +1650,9 @@
   async function handleDeleteSong(songId: string): Promise<void> {
     if (previewState) {
       return;
+    }
+    if (songId === library.activeSongId) {
+      cancelArmedCapture();
     }
     clearAllErrors();
     try {
@@ -1060,6 +1830,84 @@
     }
   }
 
+  /**
+   * Mirror of the transport handlers' own availability guards
+   * (handleTogglePlayPause requires a ready track; handleTransportNav also
+   * requires checkpoints to exist). Dispatch feedback fires only when the
+   * routed action will actually be handled, so guarded or unavailable
+   * triggers — no active track, disabled controls — never pulse.
+   */
+  function isMidiActionAvailable(action: PracticeAction): boolean {
+    switch (action) {
+      case 'PlayPause':
+        return isTrackReady;
+      case 'PrevCheckpoint':
+      case 'RestartCheckpoint':
+      case 'NextCheckpoint':
+        return isTrackReady && checkpoints.length > 0;
+      default:
+        return false;
+    }
+  }
+
+  /** Fires the Active MIDI Trigger feedback (DESIGN.md:483) for a dispatched action. */
+  function fireDispatchFeedback(action: PracticeAction): void {
+    const binding = midiEffectiveBindings.find((b) => b.action === action);
+    dispatchFeedback.fire(action, binding?.label ?? null);
+  }
+
+  // Normal-mode dispatch: only the four actions with existing transport
+  // semantics route to the shared App handlers (which own the track-ready
+  // and offline guards); the rest stay wire-format-pinned. Gated at callback
+  // time so Map Mode capture owns the input (midiMapOpen is the preview-aware
+  // derived, identical to the store flag in production), any open modal —
+  // the settings dialog or a confirmation dialog — keeps transport actions
+  // inert (matching the keyboard shortcut gate at handleGlobalKeydown), and
+  // nothing dispatches after teardown. The device listener itself keeps
+  // running while a modal is open, so the live monitor still appends raw
+  // input; opening Settings separately cancels any armed learn capture
+  // synchronously (cancelArmedCapture), so no binding commits while that
+  // modal is open. Available routed actions also fire the Active MIDI
+  // Trigger feedback (DESIGN.md:483).
+  const dispatchMidiActions = (actions: readonly PracticeAction[]): void => {
+    if (disposed || midiMapOpen || confirmation || settingsOpen) {
+      return;
+    }
+    for (const action of actions) {
+      if (isMidiActionAvailable(action)) {
+        fireDispatchFeedback(action);
+      }
+      switch (action) {
+        case 'PlayPause':
+          void handleTogglePlayPause().catch(() => {});
+          break;
+        case 'PrevCheckpoint':
+          void handleTransportNav('prev').catch(() => {});
+          break;
+        case 'RestartCheckpoint':
+          void handleTransportNav('restart').catch(() => {});
+          break;
+        case 'NextCheckpoint':
+          void handleTransportNav('next').catch(() => {});
+          break;
+        case 'PreviousTrack':
+        case 'NextTrack':
+        case 'LoopToggle':
+        case 'MetronomeToggle':
+          // Wire-format-pinned: semantics do not exist yet, intentionally
+          // not dispatched.
+          break;
+        default: {
+          // Fail-closed exhaustiveness check: a future PracticeAction
+          // variant not handled above fails compilation here rather than
+          // being silently dropped at runtime.
+          const exhaustive: never = action;
+          void exhaustive;
+        }
+      }
+    }
+  };
+
   async function handleSeek(targetMs: number): Promise<void> {
     if (!isTrackReady) {
       return;
@@ -1212,7 +2060,13 @@
     {preferredDevice}
     {activeOutput}
     {midiMapOpen}
-    showMidiMap={previewState === null}
+    showMidiMap={previewState === null ||
+      previewMidiMap !== null ||
+      previewState.mode === 'midi-map'}
+    {midiBoundActions}
+    midiArmedAction={midiArmedTarget?.action ?? null}
+    midiDispatchPulse={dispatchFeedback.current}
+    {settingsOpen}
     initialVolumeOpen={previewState?.initialVolumeOpen ?? false}
     onToggleSidebar={() => {
       sidebarOpen = !sidebarOpen;
@@ -1222,37 +2076,14 @@
     onRestartCheckpoint={() =>
       void handleTransportNav('restart').catch(() => {})}
     onNextCheckpoint={() => void handleTransportNav('next').catch(() => {})}
-    onUpdateMixer={async (patch) => {
-      if (previewState) {
-        previewState = {
-          ...previewState,
-          mixer: { ...previewState.mixer, ...patch },
-        };
-        return;
-      }
-      await audioSettings.updateMixer(patch);
-    }}
-    onSelectClickSound={async (sound) => {
-      if (previewState) {
-        previewState = { ...previewState, clickSound: sound };
-        return;
-      }
-      await audioSettings.setClickSound(sound);
-    }}
-    onSelectOutputDevice={async (deviceName) => {
-      if (previewState) {
-        previewState = { ...previewState, preferredDevice: deviceName };
-        return;
-      }
-      await audioSettings.selectOutputDevice(deviceName);
-    }}
-    onRefreshOutputDevices={async () => {
-      if (!previewState) {
-        await audioSettings.refreshOutputDevices();
-      }
-    }}
+    onUpdateMixer={handleUpdateMixer}
+    onSelectClickSound={handleSelectClickSound}
+    onSelectOutputDevice={handleSelectOutputDevice}
+    onRefreshOutputDevices={handleRefreshOutputDevices}
     onToggleMidiMap={toggleMidiMapMode}
     onToggleTheme={toggleTheme}
+    onOpenSettings={openSettings}
+    onArmMidiAction={handleDockArmMidiAction}
   />
 
   {#if midiMapOpen}
@@ -1261,10 +2092,10 @@
         <span class="midi-map-banner-dot" aria-hidden="true"></span>
         <span class="midi-map-banner-title">MIDI MAP MODE</span>
         <span class="midi-map-banner-copy">
-          {#if midiBindings.armedTarget}
+          {#if midiArmedTarget}
             Press a MIDI key, chord, or pedal to bind.
           {:else}
-            Select an action in the drawer to bind a MIDI key, chord, or pedal.
+            Click any highlighted control or action row to bind
           {/if}
         </span>
       </div>
@@ -1362,6 +2193,7 @@
         <EmptyState
           isDragOver={isExternalDragOverStage}
           onImportAudio={() => void handleImportAudioDialog().catch(() => {})}
+          onConfigureMidi={handleConfigureMidi}
         />
       {:else}
         <StageHeader
@@ -1545,54 +2377,25 @@
           <MidiMapDrawer
             activeSongId={activeSong?.id ?? null}
             activeSongTitle={activeSong?.title ?? null}
-            effectiveBindings={midiBindings.effectiveBindings}
+            effectiveBindings={midiEffectiveBindings}
             bindingsStatus={midiBindingsStatus}
-            armedTarget={midiBindings.armedTarget}
-            ports={midi.ports}
-            connectionState={midi.status}
-            preferredPort={midi.preferredPort}
-            monitorEntries={midi.monitorEntries}
+            armedTarget={midiArmedTarget}
+            ports={previewMidiMap?.ports ?? midi.ports}
+            connectionState={previewMidiMap?.connectionState ?? midi.status}
+            preferredPort={previewMidiMap?.preferredPort ?? midi.preferredPort}
+            monitorEntries={previewMidiMap?.monitorEntries ??
+              midi.monitorEntries}
             scope={midiMapScope}
             onScopeChange={(next) => {
               midiMapScope = next;
             }}
-            onArmAction={(action, scope) => {
-              if (scope === 'song') {
-                midiBindings.armSongAction(action);
-              } else {
-                midiBindings.armGlobalAction(action);
-              }
-            }}
-            onCancelArm={() => midiBindings.cancelArm()}
-            onClearGlobal={async (action) => {
-              clearAllErrors();
-              await midiBindings.removeGlobalBinding(action);
-            }}
-            onDisableForSong={async (action) => {
-              if (!activeSong) {
-                return;
-              }
-              clearAllErrors();
-              await midiBindings.saveSongOverride({
-                songId: activeSong.id,
-                action,
-                disabled: true,
-              });
-            }}
-            onResetSongOverride={async (action) => {
-              if (!activeSong) {
-                return;
-              }
-              clearAllErrors();
-              await midiBindings.resetSongOverride(activeSong.id, action);
-            }}
-            onSelectPort={async (portName) => {
-              clearAllErrors();
-              await midi.selectPort(portName);
-            }}
-            onRefreshPorts={async () => {
-              await midi.refreshPorts();
-            }}
+            onArmAction={armMidiActionInScope}
+            onCancelArm={handleCancelMidiArm}
+            onClearGlobal={handleClearGlobalBinding}
+            onDisableForSong={handleDisableForSong}
+            onResetSongOverride={handleResetSongOverride}
+            onSelectPort={handleMapSelectPort}
+            onRefreshPorts={handleMapRefreshPorts}
           />
         {:else}
           <CheckpointsPanel
@@ -1617,7 +2420,7 @@
         <span class="midi-mode-status">
           <span class="midi-mode-status-dot" aria-hidden="true"></span>
           <span>
-            {#if midiBindings.armedTarget}
+            {#if midiArmedTarget}
               Listening for MIDI input — press Esc to cancel
             {:else}
               MIDI Map Mode — press Esc to exit
@@ -1629,6 +2432,10 @@
           <span class="offline-status-dot" aria-hidden="true"></span>
           <span>File unreachable — checkpoints preserved</span>
         </span>
+      {:else if dispatchEchoText !== null}
+        <!-- Active MIDI Trigger echo (DESIGN.md:483): the left slot
+             momentarily shows the trigger instead of the cursor readout. -->
+        <span class="cursor-readout tabular-nums">{dispatchEchoText}</span>
       {:else}
         <span id="bottom-cursor-readout" class="cursor-readout tabular-nums">
           {#if activeTrack}
@@ -1673,11 +2480,11 @@
         {#if midiMapOpen}
           <span
             class="bottom-output-dot"
-            class:is-midi-connected={midi.connectedPort !== null}
+            class:is-midi-connected={midiConnectedPort !== null}
             aria-hidden="true"
           ></span>
           <span class="bottom-output-name tabular-nums">
-            {midi.connectedPort ?? 'No MIDI input'}
+            {midiConnectedPort ?? 'No MIDI input'}
           </span>
         {:else}
           <span
@@ -1690,8 +2497,59 @@
           </span>
         {/if}
       </div>
+
+      {#if !midiMapOpen && midiConnectedPort !== null}
+        <!-- Normal-mode MIDI status (DESIGN.md:448 live MIDI device status).
+             The dot is keyed on the feedback sequence so a retrigger
+             re-fires the dispatch flash (DESIGN.md:483). -->
+        <div class="bottom-output bottom-midi-status">
+          {#key dispatchFeedback.current?.seq ?? 0}
+            <span
+              class="bottom-output-dot is-midi-connected"
+              class:is-dispatch-pulsing={dispatchFeedback.current !== null}
+              aria-hidden="true"
+            ></span>
+          {/key}
+          <span class="bottom-output-name tabular-nums">
+            {midiConnectedPort}
+          </span>
+        </div>
+      {/if}
     </div>
   </footer>
+
+  <SettingsModal
+    bind:this={settingsModalEl}
+    {mixer}
+    {clickSound}
+    {outputDevices}
+    {preferredDevice}
+    {activeOutput}
+    loadingDevices={previewState === null && audioSettings.loadingDevices}
+    midiPorts={settingsMidiPorts}
+    midiConnectedPort={settingsMidiConnectedPort}
+    midiPreferredPort={settingsMidiPreferredPort}
+    chordWindowMs={settingsChordWindowMs}
+    loadingMidiPorts={previewState === null && midi.loadingPorts}
+    defaultTrackVolume={settingsDefaultTrackVolume}
+    defaultCueVolume={settingsDefaultCueVolume}
+    {theme}
+    onUpdateMixer={handleUpdateMixer}
+    onDefaultVolumeChange={handleDefaultVolumeChange}
+    onSelectClickSound={handleSelectClickSound}
+    onSelectOutputDevice={handleSelectOutputDevice}
+    onRefreshOutputDevices={handleRefreshOutputDevices}
+    onSelectMidiPort={handleSelectMidiPort}
+    onDisconnectMidiPort={handleDisconnectMidiPort}
+    onRefreshMidiPorts={handleRefreshMidiPorts}
+    onChordWindowChange={handleChordWindowChange}
+    onSelectTheme={handleSelectTheme}
+    onExportLibrary={handleExportLibrary}
+    onImportLibrary={handleImportLibrary}
+    onClose={() => {
+      settingsOpen = false;
+    }}
+  />
 
   <dialog
     bind:this={confirmDialogEl}
@@ -2140,6 +2998,40 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .bottom-midi-status {
+    max-width: 200px;
+  }
+
+  /*
+   * Brief violet flash on the bottom MIDI status dot during a normal-mode
+   * dispatch (DESIGN.md:483). The base rule carries the static
+   * high-contrast halo; the animation fades it out, and
+   * prefers-reduced-motion kills the animation so the static halo is the
+   * alternative rather than motion — mirroring the dock's armed-ring
+   * pattern.
+   */
+  .bottom-output-dot.is-dispatch-pulsing {
+    box-shadow: 0 0 0 2px var(--color-accent-midi);
+    animation: midi-dispatch-dot-flash var(--motion-midi-pulse) forwards;
+  }
+
+  @keyframes midi-dispatch-dot-flash {
+    from {
+      box-shadow: 0 0 0 2px var(--color-accent-midi);
+      filter: brightness(1.35);
+    }
+    to {
+      box-shadow: 0 0 0 2px transparent;
+      filter: brightness(1);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bottom-output-dot.is-dispatch-pulsing {
+      animation: none;
+    }
   }
 
   .confirm-dialog[open] {
