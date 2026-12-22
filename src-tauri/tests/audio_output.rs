@@ -29,13 +29,17 @@ fn renderer_outputs_silence_when_paused_without_advancing_position() {
 #[test]
 fn renderer_renders_track_audio_and_auto_stops_at_end_of_track() {
     let mut renderer = PlaybackRenderer::new(1_000, 1).expect("renderer");
-    renderer.load_track(track_with(1_000, 1, vec![0.4; 4]));
+    renderer.load_track(track_with(1_000, 1, vec![0.4; 9]));
     renderer.set_playing(true);
+
+    // Advance past the 5 ms de-click fade-in ramp.
+    let mut warmup = vec![0.0_f32; 5];
+    renderer.render_interleaved(&mut warmup);
 
     let mut buf = vec![0.0_f32; 6];
     renderer.render_interleaved(&mut buf);
 
-    assert_eq!(&buf[..4], &[0.4, 0.4, 0.4, 0.4]);
+    assert!(buf[..4].iter().all(|&sample| (sample - 0.4).abs() < 1e-5));
     assert_eq!(&buf[4..], &[0.0, 0.0]);
     assert!(!renderer.is_playing());
 }
@@ -98,14 +102,20 @@ fn renderer_cue_mute_leaves_only_track_audio_audible() {
     let mut out = vec![0.0_f32; 40];
     renderer.render_interleaved(&mut out);
 
-    assert_eq!(out, vec![0.3; 40]);
+    assert!(out[5..].iter().all(|&sample| (sample - 0.3).abs() < 1e-5));
 }
 
 #[test]
 fn renderer_resamples_source_audio_when_output_rate_differs() {
     let mut renderer = PlaybackRenderer::new(2_000, 1).expect("renderer");
-    renderer.load_track(track_with(1_000, 1, vec![0.0, 1.0, 0.0]));
+    let mut samples = vec![0.0; 10];
+    samples.extend([0.0, 1.0, 0.0]);
+    renderer.load_track(track_with(1_000, 1, samples));
     renderer.set_playing(true);
+
+    // Advance past the 5 ms de-click fade-in ramp (10 frames at 2 kHz).
+    let mut warmup = vec![0.0_f32; 20];
+    renderer.render_interleaved(&mut warmup);
 
     let mut out = vec![0.0_f32; 4];
     renderer.render_interleaved(&mut out);
@@ -119,12 +129,20 @@ fn renderer_resamples_source_audio_when_output_rate_differs() {
 #[test]
 fn renderer_maps_mono_source_to_stereo_output_channels() {
     let mut renderer = PlaybackRenderer::new(1_000, 2).expect("renderer");
-    renderer.load_track(track_with(1_000, 1, vec![0.6, -0.2]));
+    let mut samples = vec![0.0; 5];
+    samples.extend([0.6, -0.2]);
+    renderer.load_track(track_with(1_000, 1, samples));
     renderer.set_playing(true);
+
+    // Advance past the 5 ms de-click fade-in ramp (5 stereo frames at 1 kHz).
+    let mut warmup = vec![0.0_f32; 10];
+    renderer.render_interleaved(&mut warmup);
 
     let mut stereo = vec![0.0_f32; 4];
     renderer.render_interleaved(&mut stereo);
-    assert_eq!(stereo, vec![0.6, 0.6, -0.2, -0.2]);
+    for (actual, expected) in stereo.iter().zip([0.6, 0.6, -0.2, -0.2]) {
+        assert!((actual - expected).abs() < 1e-5);
+    }
 }
 
 #[test]
@@ -145,4 +163,55 @@ fn renderer_rebuilds_click_buffers_when_click_sound_changes() {
     renderer.render_interleaved(&mut soft);
 
     assert_ne!(woodblock, soft);
+}
+
+#[test]
+fn when_playback_starts_output_ramps_from_silence_to_full_level_over_5ms() {
+    let mut renderer = PlaybackRenderer::new(48_000, 1).expect("renderer");
+    renderer.load_track(track_with(48_000, 1, vec![0.8; 1_000]));
+    renderer.set_playing(true);
+
+    let mut out = vec![0.0_f32; 300];
+    renderer.render_interleaved(&mut out);
+
+    assert!(
+        out[0].abs() < 1e-4,
+        "expected frame 0 near silence, got {}",
+        out[0]
+    );
+    assert!(
+        (out[120] - 0.4).abs() < 0.02,
+        "expected midpoint near 0.4, got {}",
+        out[120]
+    );
+    assert!(
+        (out[240] - 0.8).abs() < 1e-4,
+        "expected full amplitude after 5 ms, got {}",
+        out[240]
+    );
+}
+
+#[test]
+fn when_pausing_during_playback_output_fades_out_over_5ms_before_silence() {
+    let mut renderer = PlaybackRenderer::new(48_000, 1).expect("renderer");
+    renderer.load_track(track_with(48_000, 1, vec![0.8; 2_000]));
+    renderer.set_playing(true);
+
+    let mut warmup = vec![0.0_f32; 300];
+    renderer.render_interleaved(&mut warmup);
+    assert!((warmup[299] - 0.8).abs() < 1e-4);
+
+    renderer.set_playing(false);
+    assert!(!renderer.is_playing());
+
+    let mut fade = vec![0.0_f32; 300];
+    renderer.render_interleaved(&mut fade);
+
+    assert!(
+        fade[0] > 0.78,
+        "expected fade start near full level, got {}",
+        fade[0]
+    );
+    assert!(fade[0] > fade[120] && fade[120] > fade[240]);
+    assert!(fade[240..].iter().all(|&sample| sample == 0.0));
 }

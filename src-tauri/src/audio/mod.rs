@@ -5,7 +5,7 @@ pub mod session;
 pub mod transport;
 pub mod waveform;
 
-pub use decoder::{DecodedAudio, decode_audio_file, decode_waveform_overview};
+pub use decoder::{DecodedAudio, decode_audio_file, decode_waveform_overview, read_audio_title};
 pub use metronome::{ClickSound, MixerSettings, mix_sample, synthesize_click};
 pub use output::{
     AudioOutputDeviceInfo, AudioOutputHost, AudioStreamInfo, LiveAudioStream, PlaybackRenderer,

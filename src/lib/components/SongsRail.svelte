@@ -296,6 +296,25 @@
     }
   }
 
+  function openContextMenu(
+    event: MouseEvent,
+    kind: 'song' | 'track',
+    id: string,
+  ): void {
+    event.preventDefault();
+    const rowEl = event.currentTarget as HTMLElement;
+    const triggerEl = rowEl.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="menu"]',
+    );
+    if (!triggerEl) {
+      return;
+    }
+    if (openMenu?.kind === kind && openMenu.id === id) {
+      return;
+    }
+    void toggleMenu(kind, id, triggerEl, false);
+  }
+
   function closeMenu(restoreFocus = false): void {
     const trigger = menuTriggerEl;
     openMenu = null;
@@ -603,7 +622,13 @@
             class:is-drop-target={isPointerDropTarget || isExternalDropTarget}
             data-drop-song-id={song.id}
           >
-            <div class="song-row" class:is-active-song={isSelectedSong}>
+            <div
+              class="song-row"
+              class:is-active-song={isSelectedSong}
+              role="group"
+              aria-label={song.title}
+              oncontextmenu={(event) => openContextMenu(event, 'song', song.id)}
+            >
               {#if editingTarget?.kind === 'song' && editingTarget.id === song.id}
                 <input
                   bind:this={renameInputEl}
@@ -775,6 +800,10 @@
                       class:is-active={isActiveTrack}
                       class:is-dragging-source={dragState?.active &&
                         dragState.track.id === track.id}
+                      role="group"
+                      aria-label={track.label}
+                      oncontextmenu={(event) =>
+                        openContextMenu(event, 'track', track.id)}
                     >
                       {#if editingTarget?.kind === 'track' && editingTarget.id === track.id}
                         <input

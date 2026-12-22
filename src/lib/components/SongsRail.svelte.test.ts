@@ -274,6 +274,27 @@ describe('SongsRail', () => {
     expect(onRenameSong).toHaveBeenCalledWith('s1', 'Alicia (Live)');
   });
 
+  it('opens the song action menu with Rename when right-clicking a song row', async () => {
+    mountRail();
+
+    const songRow = target
+      .querySelector<HTMLButtonElement>('button[data-song-toggle-id="s1"]')
+      ?.closest<HTMLElement>('.song-row') as HTMLElement;
+    const contextEvent = new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+    });
+    songRow.dispatchEvent(contextEvent);
+    await tick();
+
+    expect(contextEvent.defaultPrevented).toBe(true);
+    const items = Array.from(
+      target.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]'),
+    ).map((el) => el.textContent?.trim());
+    expect(items).toContain('Rename');
+  });
+
   it('commits a renamed version when focus leaves the inline editor', async () => {
     const { onRenameTrack } = mountRail();
 

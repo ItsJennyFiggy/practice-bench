@@ -117,6 +117,44 @@ describe('WaveformTimeline', () => {
     expect(ticks[ticks.length - 1]).toBe('02:30.0');
   });
 
+  it('accumulates small trackpad wheel deltas before zooming while a discrete notch zooms immediately', () => {
+    const { stage } = mountTimeline();
+    const readTicks = () =>
+      Array.from(target.querySelectorAll<HTMLElement>('.ruler-tick')).map(
+        (el) => el.textContent?.trim(),
+      );
+
+    const initialTicks = readTicks();
+    const dispatchWheel = (deltaY: number) => {
+      const ev = new WheelEvent('wheel', {
+        bubbles: true,
+        cancelable: true,
+        clientX: 500,
+        deltaY,
+      });
+      if (ev.clientX !== 500) {
+        Object.defineProperty(ev, 'clientX', { value: 500 });
+      }
+      stage.dispatchEvent(ev);
+      flushSync();
+    };
+
+    // Three small deltas (-20 each = -60) stay below threshold (70) and do not zoom.
+    dispatchWheel(-20);
+    dispatchWheel(-20);
+    dispatchWheel(-20);
+    expect(readTicks()).toEqual(initialTicks);
+
+    // One more small delta crosses -70 and triggers a single zoom-in step.
+    dispatchWheel(-15);
+    const zoomedInOnce = readTicks();
+    expect(zoomedInOnce).not.toEqual(initialTicks);
+
+    // A discrete wheel notch (+100) zooms out immediately back to full range.
+    dispatchWheel(100);
+    expect(readTicks()).toEqual(initialTicks);
+  });
+
   it('ignores horizontal trackpad scroll gestures without changing zoom', () => {
     const { stage } = mountTimeline();
     const zoomInBtn = target.querySelector<HTMLButtonElement>(

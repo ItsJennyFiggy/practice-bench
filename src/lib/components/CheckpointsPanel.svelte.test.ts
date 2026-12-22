@@ -572,6 +572,34 @@ describe('CheckpointsPanel', () => {
     });
   });
 
+  it('clears the checkpoint BPM override when 0 is typed and confirmed', async () => {
+    const { onUpdateCheckpoint } = mountPanel();
+
+    const bpmBtn = target.querySelector<HTMLButtonElement>(
+      'button[role="spinbutton"][aria-label="Checkpoint BPM"]',
+    ) as HTMLButtonElement;
+    bpmBtn.click();
+    await tick();
+
+    const bpmInput = target.querySelector<HTMLInputElement>(
+      'input[aria-label="Checkpoint BPM"]',
+    ) as HTMLInputElement;
+    bpmInput.value = '0';
+    bpmInput.dispatchEvent(new Event('input', { bubbles: true }));
+    bpmInput.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    );
+    await tick();
+
+    expect(onUpdateCheckpoint).toHaveBeenCalledWith('cp2', {
+      name: 'Theme A',
+      timestampMs: 34_200,
+      bpmOverride: null,
+      countInBeats: 4,
+      cueDuringPlayback: true,
+    });
+  });
+
   it('continues averaging checkpoint BPM across repeated taps even after checkpoint properties update', () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000);

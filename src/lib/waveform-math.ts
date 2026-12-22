@@ -282,13 +282,13 @@ export function renderWaveformBars(
   const endRatio = Math.max(startRatio, Math.min(1, rawEnd));
 
   const startBucket = Math.floor(startRatio * peaks.length);
-  const endBucket = Math.max(
-    startBucket + 1,
-    Math.ceil(endRatio * peaks.length),
+  const endBucket = Math.min(
+    peaks.length,
+    Math.max(startBucket + 1, Math.ceil(endRatio * peaks.length)),
   );
-  const sliceCount = Math.max(1, endBucket - startBucket);
-  const stepX = width / sliceCount;
-  const barWidth = Math.max(1.2, stepX * 0.7);
+  const spanRatio = Math.max(1e-9, endRatio - startRatio);
+  const bucketWidthPx = width / (peaks.length * spanRatio);
+  const barWidth = Math.max(1.2, bucketWidthPx * 0.7);
   const midY = height / 2;
   const maxHalf = Math.max(1, midY - 3);
 
@@ -297,8 +297,7 @@ export function renderWaveformBars(
     ctx.globalAlpha = 0.3;
   }
 
-  for (let i = 0; i < sliceCount; i += 1) {
-    const idx = Math.min(peaks.length - 1, startBucket + i);
+  for (let idx = startBucket; idx < endBucket; idx += 1) {
     const rawPeak = peaks[idx];
     const rawRms = rms[idx];
     const peak = Number.isFinite(rawPeak)
@@ -307,7 +306,7 @@ export function renderWaveformBars(
     const rmsVal = Number.isFinite(rawRms)
       ? Math.max(0, Math.min(peak, rawRms))
       : 0;
-    const x = i * stepX;
+    const x = ((idx / peaks.length - startRatio) / spanRatio) * width;
 
     const peakHalf = Math.max(1, peak * maxHalf);
     ctx.fillStyle = colors.peakColor;

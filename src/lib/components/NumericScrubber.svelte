@@ -17,6 +17,7 @@
     parseValue?: (raw: string) => number | null;
     label: string;
     disabled?: boolean;
+    clearOnZero?: boolean;
     onCommit: (next: number) => void;
     onClear?: () => void;
   }
@@ -39,6 +40,7 @@
     },
     label,
     disabled = false,
+    clearOnZero = false,
     onCommit,
     onClear,
   }: Props = $props();
@@ -127,7 +129,7 @@
     }
     suppressCommit = true;
     const trimmed = draft.trim();
-    if (trimmed.length === 0 && onClear) {
+    if ((trimmed.length === 0 || (clearOnZero && trimmed === '0')) && onClear) {
       onClear();
     } else {
       const parsed = parseValue(trimmed);

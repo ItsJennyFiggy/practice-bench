@@ -2,6 +2,7 @@ use std::path::Path;
 
 use tauri::State;
 
+use crate::audio::read_audio_title;
 use crate::commands::{AppError, AppState};
 use crate::library::{Checkpoint, LibraryImportSummary, SiblingRelinkCandidate, Song, Track};
 
@@ -33,11 +34,17 @@ pub fn import_track_as_song(
     label: Option<String>,
     default_bpm: Option<f64>,
 ) -> Result<(Song, Track), AppError> {
+    let path_ref = Path::new(&path);
+    let metadata_title = if title.is_none() || label.is_none() {
+        read_audio_title(path_ref)
+    } else {
+        None
+    };
     state.with_library(|store| {
         store.import_track_as_song(
-            Path::new(&path),
-            title.as_deref(),
-            label.as_deref(),
+            path_ref,
+            title.as_deref().or(metadata_title.as_deref()),
+            label.as_deref().or(metadata_title.as_deref()),
             default_bpm,
         )
     })
@@ -51,8 +58,19 @@ pub fn add_version(
     label: Option<String>,
     default_bpm: Option<f64>,
 ) -> Result<Track, AppError> {
+    let path_ref = Path::new(&path);
+    let metadata_title = if label.is_none() {
+        read_audio_title(path_ref)
+    } else {
+        None
+    };
     state.with_library(|store| {
-        store.add_version(&song_id, Path::new(&path), label.as_deref(), default_bpm)
+        store.add_version(
+            &song_id,
+            path_ref,
+            label.as_deref().or(metadata_title.as_deref()),
+            default_bpm,
+        )
     })
 }
 

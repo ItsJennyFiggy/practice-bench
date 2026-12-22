@@ -10,6 +10,8 @@ use super::metronome::{ClickSound, MixerSettings, mix_sample, synthesize_click};
 use super::transport::ScheduledClick;
 use super::waveform::AudioError;
 
+const DECLICK_RAMP_MS: u32 = 5;
+
 /// Metadata describing an OS audio output endpoint available for practice playback.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AudioOutputDeviceInfo {
@@ -24,6 +26,8 @@ pub struct PlaybackRenderer {
     output_sample_rate: u32,
     output_channels: u16,
     is_playing: bool,
+    fading_out: bool,
+    gain: f32,
     frame_cursor: i64,
     mixer: MixerSettings,
     click_sound: ClickSound,
@@ -41,6 +45,8 @@ impl PlaybackRenderer {
             output_sample_rate,
             output_channels,
             is_playing: false,
+            fading_out: false,
+            gain: 0.0,
             frame_cursor: 0,
             mixer: MixerSettings::default(),
             click_sound,
@@ -75,11 +81,21 @@ impl PlaybackRenderer {
         self.track = Some(track);
         self.frame_cursor = 0;
         self.is_playing = false;
+        self.fading_out = false;
+        self.gain = 0.0;
         self.click_events.clear();
     }
 
     pub fn set_playing(&mut self, playing: bool) {
-        self.is_playing = playing;
+        if playing {
+            if !self.is_playing {
+                self.is_playing = true;
+                self.fading_out = false;
+            }
+        } else if self.is_playing {
+            self.is_playing = false;
+            self.fading_out = self.gain > 0.0;
+        }
     }
 
     pub fn is_playing(&self) -> bool {
@@ -89,6 +105,10 @@ impl PlaybackRenderer {
     /// Seeks playback cursor in milliseconds (negative values represent pre-`0:00` count-in).
     pub fn seek_ms(&mut self, position_ms: i64) {
         self.frame_cursor = ms_to_frame(position_ms, self.output_sample_rate);
+        if self.is_playing {
+            self.gain = 0.0;
+            self.fading_out = false;
+        }
     }
 
     pub fn position_ms(&self) -> i64 {
@@ -118,7 +138,7 @@ impl PlaybackRenderer {
 
     /// Renders mixed track + cue frames into an interleaved `f32` buffer without heap allocation.
     pub fn render_interleaved(&mut self, output: &mut [f32]) {
-        if !self.is_playing {
+        if !self.is_playing && !self.fading_out {
             output.fill(0.0);
             return;
         }
@@ -127,6 +147,7 @@ impl PlaybackRenderer {
         let full_len = (output.len() / out_ch) * out_ch;
         output[full_len..].fill(0.0);
 
+        let ramp_step = 1.0 / (ramp_frames_for_rate(self.output_sample_rate) as f32);
         let total_out_frames = self.total_track_output_frames();
         let mut rendered_samples = 0;
 
@@ -136,8 +157,19 @@ impl PlaybackRenderer {
             {
                 output[rendered_samples..full_len].fill(0.0);
                 self.is_playing = false;
+                self.fading_out = false;
+                self.gain = 0.0;
                 return;
             }
+
+            let frame_gain = if self.fading_out {
+                self.gain = (self.gain - ramp_step).max(0.0);
+                self.gain
+            } else {
+                let current = self.gain;
+                self.gain = (self.gain + ramp_step).min(1.0);
+                current
+            };
 
             let cue_sample = self.active_cue_sample();
             let interp = self.track_interp_at_cursor();
@@ -145,16 +177,24 @@ impl PlaybackRenderer {
                 let track_sample = interp
                     .map(|(f0, f1, frac)| self.interpolate_channel(f0, f1, frac, ch_idx, out_ch))
                     .unwrap_or(0.0);
-                *out_sample = mix_sample(track_sample, cue_sample, self.mixer);
+                *out_sample = mix_sample(track_sample, cue_sample, self.mixer) * frame_gain;
             }
             self.frame_cursor = self.frame_cursor.saturating_add(1);
             rendered_samples += out_ch;
+
+            if self.fading_out && self.gain <= 0.0 {
+                self.fading_out = false;
+                output[rendered_samples..full_len].fill(0.0);
+                return;
+            }
         }
 
         if let Some(end_frame) = total_out_frames
             && self.frame_cursor >= end_frame
         {
             self.is_playing = false;
+            self.fading_out = false;
+            self.gain = 0.0;
         }
     }
 
@@ -236,6 +276,10 @@ fn validate_output_format(sample_rate: u32, channels: u16) -> Result<(), AudioEr
         ));
     }
     Ok(())
+}
+
+fn ramp_frames_for_rate(sample_rate: u32) -> u32 {
+    ((u64::from(sample_rate) * u64::from(DECLICK_RAMP_MS)) / 1_000).max(1) as u32
 }
 
 fn ms_to_frame(position_ms: i64, sample_rate: u32) -> i64 {

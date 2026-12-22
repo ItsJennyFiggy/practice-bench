@@ -52,6 +52,8 @@
   let stageWidth = $state(0);
   let scrubbingPointerId: number | null = null;
   let lastTrackId: string | null = null;
+  let wheelZoomAccum = 0;
+  let wheelZoomResetTimer: ReturnType<typeof setTimeout> | null = null;
 
   let safeDurationMs = $derived(
     Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0,
@@ -179,8 +181,41 @@
     return () => {
       document.removeEventListener('selectionchange', repaint);
       window.removeEventListener('focus', repaint);
+      if (wheelZoomResetTimer !== null) {
+        clearTimeout(wheelZoomResetTimer);
+        wheelZoomResetTimer = null;
+      }
     };
   });
+
+  function handleStageWheel(event: WheelEvent): void {
+    if (safeDurationMs <= 0 || event.deltaY === 0) {
+      return;
+    }
+    event.preventDefault();
+    const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 120 : 1;
+    const delta = event.deltaY * scale;
+    if (
+      wheelZoomAccum !== 0 &&
+      Math.sign(delta) !== Math.sign(wheelZoomAccum)
+    ) {
+      wheelZoomAccum = 0;
+    }
+    wheelZoomAccum += delta;
+    if (wheelZoomResetTimer !== null) {
+      clearTimeout(wheelZoomResetTimer);
+    }
+    wheelZoomResetTimer = setTimeout(() => {
+      wheelZoomAccum = 0;
+      wheelZoomResetTimer = null;
+    }, 200);
+    if (Math.abs(wheelZoomAccum) >= 70) {
+      const direction = wheelZoomAccum < 0 ? 'in' : 'out';
+      wheelZoomAccum = 0;
+      const focalMs = clientXToStageMs(event.clientX);
+      applyZoom(direction, focalMs);
+    }
+  }
 
   function handleOverviewSeek(ms: number): void {
     if (zoomFactor > 1) {
@@ -353,14 +388,7 @@
     id="waveform-stage"
     class="waveform-stage"
     class:is-offline={isOffline}
-    onwheel={(event) => {
-      if (safeDurationMs <= 0 || event.deltaY === 0) {
-        return;
-      }
-      event.preventDefault();
-      const focalMs = clientXToStageMs(event.clientX);
-      applyZoom(event.deltaY < 0 ? 'in' : 'out', focalMs);
-    }}
+    onwheel={handleStageWheel}
   >
     <div
       class="waveform-scrub-surface"
