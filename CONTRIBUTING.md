@@ -10,15 +10,13 @@
 
 - Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `chore:`, `docs:`).
 - Always format code idiomatically (`cargo fmt` and Prettier); never compress or hand-minify lines to satisfy a line-count limit.
-- Target **≤ 500 non-generated lines changed** per PR (excluding lockfiles and binary assets). If an idiomatically formatted diff exceeds ~500 lines, split the work by concern into smaller PRs.
+- Target **≤ 500 non-generated lines changed** per behavioral PR (excluding lockfiles and binary assets). Pure mechanical file moves or extractions may exceed this target when splitting would obscure the move; otherwise split the work by concern into smaller PRs.
 - Complete the **Mental Model Delta** in `.github/PULL_REQUEST_TEMPLATE.md` (`Modules changed & why`, `Invariants added/modified`, and `Behavioral tests proving the change`).
 
 ## Testing Policy
 
-- Write **one focused behavioral test (`it()` / `#[test]`) per invariant, failure mode, or cohesive stateful flow**. Multiple assertions in one test are encouraged when verifying coupled outputs of a single transition (e.g., DOM + ARIA + persistence); do **not** pack unrelated preconditions or mid-test global mocks into a compound `"A, B, and C"` test just to reduce test count.
-- **Right-size by layer:** Keep Rust unit tests and Vitest/Svelte component tests atomic and fast; reserve multi-step user journeys for Rust integration tests (`tests/*.rs`) and Playwright E2E specs (using `test.step()`).
+- Write **3–10 focused behavioral tests** per PR covering real state transitions, invariants, and failure modes.
 - Avoid tautological tests on constants, trivial getters, thin IPC wrappers, CSS substring greps, mock mirrors, or third-party crate/library internals.
-- Typical focused PRs land around **3–12 behavioral tests**; if a change requires significantly more, split the PR by concern rather than merging unrelated assertions into fewer tests.
 
 ## Local Checks
 
