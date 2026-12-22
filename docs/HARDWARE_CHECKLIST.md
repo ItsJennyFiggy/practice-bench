@@ -51,7 +51,7 @@ npm run tauri build
 
 Launch the packaged app from `src-tauri/target/release/bundle/macos/PracticeBench.app`, then work through only the physical, auditory, and interactive checks that automated suites cannot replace.
 
-> **macOS v0.1 note:** Physical USB MIDI unplug detection and OS-level default audio device switches may require refreshing or reselecting in **Settings**. Native CoreMIDI/CoreAudio change notifications are planned for v0.5.
+> **macOS v0.1 note:** Physical USB MIDI unplug detection and OS-level default audio device switches may require refreshing or reselecting in **Settings**. Native CoreMIDI/CoreAudio change notifications are planned for a future release.
 
 ### Audio Playback, Metronome & Timing Feel
 
@@ -69,7 +69,7 @@ Launch the packaged app from `src-tauri/target/release/bundle/macos/PracticeBenc
   - [ ] Standard pedals: **Sustain (CC64)**, **Sostenuto (CC66)**, and **Soft Pedal (CC67)**.
 - [ ] Bind an action in **Global Defaults**, then switch to **This Song** to verify a per-song override, **Disable**, and **Reset** back to the global default.
 - [ ] Exit MIDI Map Mode and trigger a bound action in normal mode; confirm **Active MIDI Trigger** feedback renders (dock button pulse, bottom-bar status-dot flash, and momentary action-bar echo).
-- [ ] **USB hot-plug:** physically unplug the USB MIDI cable while running, confirm the UI transitions to **Disconnected** cleanly, then replug and confirm the preferred port **auto-reconnects**.
+- [ ] **USB hot-plug:** physically unplug the USB MIDI cable while running, refresh ports in **Settings** if macOS does not immediately drop the port, confirm the UI transitions to **Disconnected**, then replug and confirm the preferred port **auto-reconnects** (or reconnects cleanly when reselected).
 - [ ] **Explicit Disconnect latch:** click **Disconnect** in Settings and confirm the connection stays **Disconnected** across background ticks and port-list refreshes until you explicitly reselect a port.
 
 ### Input, Visual & UI Feel
@@ -81,6 +81,7 @@ Launch the packaged app from `src-tauri/target/release/bundle/macos/PracticeBenc
   - [ ] Drop onto a specific **song row in the left rail** → adds as new version(s) of that target song.
 - [ ] Compare **trackpad wheel-zoom** smoothness against a **mouse wheel** on the zoomed waveform, and pan smoothly using the overview waveform.
 - [ ] Open the **right-click** context menu on a song and a version, rename each in place, and confirm names update immediately without modifying source filenames on disk.
+- [ ] Click **Reveal in Finder** from a version action menu (left rail or stage header) and confirm Finder opens with the source audio file selected.
 - [ ] Switch between **Dark Studio** and **Warm Paper Light** in **Settings → Appearance** and confirm instant waveform theme switching with clean contrast.
 - [ ] Quit and relaunch the app and confirm the chosen theme (**Settings → Appearance**) and default **Track** / **Metronome & cues** volumes (**Settings → Practice defaults**) persist on startup.
 - [ ] Navigate **Settings** tabs and confirm modal layout, spacing, and keyboard focus feel clean across window sizes (including near `960×640`).
