@@ -55,7 +55,7 @@
     background: linear-gradient(
       to right,
       var(--color-accent-primary) var(--slider-progress),
-      var(--color-surface-canvas) var(--slider-progress)
+      var(--color-surface-panel) var(--slider-progress)
     );
   }
 
@@ -73,7 +73,7 @@
     height: 8px;
     border: 1px solid var(--color-border-subtle);
     border-radius: var(--radius-xs);
-    background: var(--color-surface-canvas);
+    background: var(--color-surface-panel);
   }
 
   .studio-slider::-moz-range-progress {

@@ -172,10 +172,6 @@
     applyTheme(document.documentElement, theme);
   });
 
-  function toggleTheme(): void {
-    handleSelectTheme(theme === 'dark' ? 'light' : 'dark');
-  }
-
   let songs = $derived<Song[]>(
     previewState ? [...previewState.songs] : [...library.songs],
   );
@@ -2053,7 +2049,6 @@
     positionMs={previewState ? previewState.positionMs : displayPositionMs}
     hasCheckpoints={checkpoints.length > 0}
     {sidebarOpen}
-    {theme}
     {mixer}
     {clickSound}
     {outputDevices}
@@ -2081,7 +2076,6 @@
     onSelectOutputDevice={handleSelectOutputDevice}
     onRefreshOutputDevices={handleRefreshOutputDevices}
     onToggleMidiMap={toggleMidiMapMode}
-    onToggleTheme={toggleTheme}
     onOpenSettings={openSettings}
     onArmMidiAction={handleDockArmMidiAction}
   />
@@ -2452,27 +2446,34 @@
 
     <div class="bottom-right">
       <div class="keycap-hints">
-        <span class="keycap-hint tabular-nums">
-          <kbd class="keycap">{isMac ? '⌘O' : 'Ctrl+O'}</kbd>
-          <span>Import</span>
-        </span>
-        {#if isTrackReady}
+        {#if midiMapOpen}
           <span class="keycap-hint tabular-nums">
-            <kbd class="keycap">Space</kbd>
-            <span>Play</span>
+            <kbd class="keycap">Esc</kbd>
+            <span>Exit MIDI Map</span>
           </span>
+        {:else}
           <span class="keycap-hint tabular-nums">
-            <kbd class="keycap">M</kbd>
-            <span>Checkpoint</span>
+            <kbd class="keycap">{isMac ? '⌘O' : 'Ctrl+O'}</kbd>
+            <span>Import</span>
           </span>
-          <span class="keycap-hint tabular-nums">
-            <kbd class="keycap">R</kbd>
-            <span>Restart</span>
-          </span>
-          <span class="keycap-hint tabular-nums">
-            <kbd class="keycap">[ / ]</kbd>
-            <span>Checkpoints</span>
-          </span>
+          {#if isTrackReady}
+            <span class="keycap-hint tabular-nums">
+              <kbd class="keycap">Space</kbd>
+              <span>Play</span>
+            </span>
+            <span class="keycap-hint tabular-nums">
+              <kbd class="keycap">M</kbd>
+              <span>Checkpoint</span>
+            </span>
+            <span class="keycap-hint tabular-nums">
+              <kbd class="keycap">R</kbd>
+              <span>Restart</span>
+            </span>
+            <span class="keycap-hint tabular-nums">
+              <kbd class="keycap">[ / ]</kbd>
+              <span>Checkpoints</span>
+            </span>
+          {/if}
         {/if}
       </div>
 
@@ -2641,7 +2642,7 @@
   .midi-map-banner-left {
     display: flex;
     align-items: center;
-    gap: var(--space-sm);
+    gap: var(--space-xs);
     min-width: 0;
     overflow: hidden;
   }
@@ -2655,7 +2656,7 @@
   }
 
   .midi-map-banner-title {
-    font-family: var(--font-sans);
+    font-family: var(--font-mono);
     font-size: var(--text-label-sm-size);
     font-weight: 600;
     letter-spacing: 0.06em;
@@ -2665,7 +2666,7 @@
   }
 
   .midi-map-banner-copy {
-    font-family: var(--font-sans);
+    font-family: var(--font-mono);
     font-size: var(--text-label-sm-size);
     color: var(--color-ink-primary);
     overflow: hidden;
@@ -2693,7 +2694,7 @@
     border: 1px solid var(--color-accent-midi);
     background: var(--color-surface-elevated);
     color: var(--color-ink-primary);
-    font-family: var(--font-sans);
+    font-family: var(--font-mono);
     font-size: var(--text-label-sm-size);
     font-weight: 500;
     line-height: 1;
@@ -2780,8 +2781,8 @@
   }
 
   .offline-banner-label {
-    font-weight: 600;
-    color: var(--color-ink-primary);
+    font-weight: 500;
+    color: var(--color-accent-error);
   }
 
   .offline-banner-path {
@@ -2953,7 +2954,7 @@
     white-space: nowrap;
     flex-shrink: 0;
     font-size: var(--text-keycap-size);
-    color: var(--color-ink-subtle);
+    color: var(--color-ink-muted);
   }
 
   .keycap {

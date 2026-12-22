@@ -49,7 +49,7 @@
   }
 </script>
 
-<div class="row">
+<div class="row chord-window-row">
   <div class="row-label-stack">
     <span class="row-label" id="settings-chord-window-label">
       Chord window
@@ -96,6 +96,10 @@
 </div>
 
 <style>
+  .chord-window-row {
+    align-items: flex-start;
+  }
+
   .stepper {
     display: inline-flex;
     align-items: stretch;

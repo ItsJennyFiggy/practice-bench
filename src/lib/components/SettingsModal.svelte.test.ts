@@ -654,4 +654,39 @@ describe('SettingsModal', () => {
     flushSync();
     expect(slider.getAttribute('aria-valuetext')).toBe('65%');
   });
+
+  it('closes when clicking the backdrop, but stays open if a drag starts inside and releases on the backdrop', () => {
+    const { instance, callbacks } = mountModal();
+    instance.open();
+    flushSync();
+
+    const modal = dialog();
+    const header = modal.querySelector<HTMLElement>('.modal-header')!;
+
+    // Drag starting inside and releasing on the backdrop must keep Settings open.
+    header.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 1,
+        buttons: 1,
+      }),
+    );
+    modal.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    flushSync();
+    expect(modal.hasAttribute('open')).toBe(true);
+    expect(callbacks.onClose).not.toHaveBeenCalled();
+
+    // Positive control: pressing and clicking directly on the backdrop closes Settings.
+    modal.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 1,
+        buttons: 1,
+      }),
+    );
+    modal.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    flushSync();
+    expect(modal.hasAttribute('open')).toBe(false);
+    expect(callbacks.onClose).toHaveBeenCalledTimes(1);
+  });
 });

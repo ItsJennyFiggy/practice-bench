@@ -8,7 +8,6 @@
     PracticeAction,
   } from '../api';
   import { formatTimecode } from '../format';
-  import type { ThemeMode } from '../theme';
   import MuteButton from './MuteButton.svelte';
   import SegmentedControl from './SegmentedControl.svelte';
   import SelectRow from './SelectRow.svelte';
@@ -26,7 +25,6 @@
     positionMs: number;
     hasCheckpoints?: boolean;
     sidebarOpen: boolean;
-    theme: ThemeMode;
     mixer: MixerSettings;
     clickSound: ClickSound;
     outputDevices: AudioOutputDeviceInfo[];
@@ -53,7 +51,6 @@
     onSelectOutputDevice: (deviceName: string | null) => Promise<void> | void;
     onRefreshOutputDevices?: () => Promise<void> | void;
     onToggleMidiMap: () => void;
-    onToggleTheme: () => void;
     onOpenSettings: () => void;
     onArmMidiAction?: (action: PracticeAction) => void;
   }
@@ -64,7 +61,6 @@
     positionMs,
     hasCheckpoints = true,
     sidebarOpen,
-    theme,
     mixer,
     clickSound,
     outputDevices,
@@ -87,7 +83,6 @@
     onSelectOutputDevice,
     onRefreshOutputDevices,
     onToggleMidiMap,
-    onToggleTheme,
     onOpenSettings,
     onArmMidiAction,
   }: Props = $props();
@@ -581,58 +576,6 @@
       {/if}
 
       <button
-        id="theme-toggle-btn"
-        type="button"
-        class="chrome-icon-btn"
-        aria-label={theme === 'dark'
-          ? 'Switch to light theme'
-          : 'Switch to dark theme'}
-        title={theme === 'dark'
-          ? 'Switch to light theme'
-          : 'Switch to dark theme'}
-        onclick={onToggleTheme}
-      >
-        {#if theme === 'dark'}
-          <svg
-            width="15"
-            height="15"
-            viewBox="0 0 16 16"
-            fill="none"
-            aria-hidden="true"
-          >
-            <circle
-              cx="8"
-              cy="8"
-              r="3"
-              stroke="currentColor"
-              stroke-width="1.35"
-            />
-            <path
-              d="M8 1.75V3M8 13V14.25M1.75 8H3M13 8H14.25M3.58 3.58L4.46 4.46M11.54 11.54L12.42 12.42M12.42 3.58L11.54 4.46M4.46 11.54L3.58 12.42"
-              stroke="currentColor"
-              stroke-width="1.35"
-              stroke-linecap="round"
-            />
-          </svg>
-        {:else}
-          <svg
-            width="15"
-            height="15"
-            viewBox="0 0 16 16"
-            fill="none"
-            aria-hidden="true"
-          >
-            <path
-              d="M12.75 9.85A5.25 5.25 0 0 1 6.15 3.25A5.25 5.25 0 1 0 12.75 9.85Z"
-              stroke="currentColor"
-              stroke-width="1.35"
-              stroke-linejoin="round"
-            />
-          </svg>
-        {/if}
-      </button>
-
-      <button
         id="settings-btn"
         type="button"
         class="chrome-icon-btn"
@@ -937,7 +880,9 @@
    * DESIGN_DELTAS.md); the checkpoint nav buttons take a 15% violet tint.
    */
   .play-pause-btn.is-midi-mappable {
-    box-shadow: 0 0 0 1px var(--color-accent-midi);
+    box-shadow:
+      0 0 0 1px var(--color-surface-elevated),
+      0 0 0 2px var(--color-accent-midi);
   }
 
   .play-pause-btn.is-midi-armed {
@@ -1182,7 +1127,7 @@
     margin: 0;
     font-family: var(--font-sans);
     font-size: var(--text-label-sm-size);
-    font-weight: 500;
+    font-weight: 600;
     letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--color-ink-subtle);
@@ -1228,5 +1173,9 @@
     display: flex;
     align-items: center;
     gap: var(--space-xs);
+  }
+
+  .output-row :global(.select-control) {
+    min-width: 0;
   }
 </style>

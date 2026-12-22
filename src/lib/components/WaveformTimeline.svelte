@@ -548,7 +548,7 @@
     inset-inline: 0;
     top: 50%;
     height: 1px;
-    background: var(--color-border-subtle);
+    background: var(--color-border-hairline);
     pointer-events: none;
   }
 

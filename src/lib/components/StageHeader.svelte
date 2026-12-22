@@ -635,7 +635,7 @@
   .stage-song-title {
     margin: 0;
     font-family: var(--font-sans);
-    font-size: var(--text-headline-md-size);
+    font-size: 15px;
     line-height: 1;
     font-weight: 600;
     color: var(--color-ink-primary);
