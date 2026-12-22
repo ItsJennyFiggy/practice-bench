@@ -1,6 +1,11 @@
 name: Release Build
 
 on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
   push:
     tags:
       - 'v*.*.*'
@@ -11,11 +16,47 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref }}
   cancel-in-progress: false
 
 jobs:
+  prepare:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      release_id: ${{ steps.resolve.outputs.release_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+      - name: Verify tag matches app version and resolve release ID
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          TAG_VERSION="${TARGET_TAG#practice-bench-}"
+          TAG_VERSION="${TAG_VERSION#v}"
+          APP_VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+
+          if [ "$TAG_VERSION" != "$APP_VERSION" ]; then
+            echo "::error::Tag '$TARGET_TAG' (version '$TAG_VERSION') does not match src-tauri/tauri.conf.json version '$APP_VERSION'."
+            exit 1
+          fi
+
+          RELEASE_ID=$(gh api "repos/${{ github.repository }}/releases/tags/${TARGET_TAG}" --jq .id || true)
+          if [ -z "$RELEASE_ID" ] || [ "$RELEASE_ID" = "null" ]; then
+            echo "::error::No GitHub Release found for tag '$TARGET_TAG'. Create the release first (e.g., via Release Please) so notes are preserved."
+            exit 1
+          fi
+
+          echo "tag=$TARGET_TAG" >> "$GITHUB_OUTPUT"
+          echo "release_id=$RELEASE_ID" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: prepare
+    if: ${{ always() && (github.event_name == 'workflow_dispatch' || needs.prepare.result == 'success') }}
     strategy:
       fail-fast: false
       matrix:
@@ -23,6 +64,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - name: Install Tauri Linux dependencies
         if: runner.os == 'Linux'
         run: |
@@ -41,14 +84,12 @@ jobs:
           workspaces: src-tauri -> target
       - name: Dry-run build (no release upload)
         if: github.event_name == 'workflow_dispatch'
-        run: npm run tauri build
+        run: npm run tauri build -- -- --locked
       - name: Build and attach release artifacts
-        if: github.event_name == 'push'
+        if: github.event_name != 'workflow_dispatch'
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: 'PracticeBench ${{ github.ref_name }}'
-          releaseDraft: false
-          prerelease: false
+          releaseId: ${{ needs.prepare.outputs.release_id }}
+          args: '-- --locked'
