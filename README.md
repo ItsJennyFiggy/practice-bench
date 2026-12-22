@@ -29,6 +29,12 @@ Global playback shortcuts are ignored while focus is inside text inputs, dialogs
 | `R`                | Restart active checkpoint (when checkpoints exist)          |
 | `[` / `]`          | Jump to previous / next checkpoint (when checkpoints exist) |
 
+## Installers & Releases
+
+Tagged releases automatically build native desktop installers for **macOS**, **Windows**, and **Linux** and attach them to the corresponding GitHub Release.
+
+> **Unsigned binary notice:** Release installers are currently unsigned until Apple notarization and Windows code signing are configured. Your OS may display a warning on first launch (for example, macOS Gatekeeper or Windows SmartScreen).
+
 ## Development Prerequisites
 
 - Rust `1.92+` (`stable` toolchain with `rustfmt` and `clippy`)
