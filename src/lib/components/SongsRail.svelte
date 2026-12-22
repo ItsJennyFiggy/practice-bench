@@ -301,6 +301,13 @@
     kind: 'song' | 'track',
     id: string,
   ): void {
+    if (
+      (editingTarget?.kind === kind && editingTarget.id === id) ||
+      event.target instanceof HTMLInputElement ||
+      event.target instanceof HTMLTextAreaElement
+    ) {
+      return;
+    }
     event.preventDefault();
     const rowEl = event.currentTarget as HTMLElement;
     const triggerEl = rowEl.querySelector<HTMLButtonElement>(

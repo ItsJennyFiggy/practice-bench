@@ -105,10 +105,8 @@ impl PlaybackRenderer {
     /// Seeks playback cursor in milliseconds (negative values represent pre-`0:00` count-in).
     pub fn seek_ms(&mut self, position_ms: i64) {
         self.frame_cursor = ms_to_frame(position_ms, self.output_sample_rate);
-        if self.is_playing {
-            self.gain = 0.0;
-            self.fading_out = false;
-        }
+        self.gain = 0.0;
+        self.fading_out = false;
     }
 
     pub fn position_ms(&self) -> i64 {

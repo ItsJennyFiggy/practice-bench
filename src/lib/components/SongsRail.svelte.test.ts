@@ -295,6 +295,50 @@ describe('SongsRail', () => {
     expect(items).toContain('Rename');
   });
 
+  it('keeps the inline rename input active without opening the action menu when right-clicking inside it', async () => {
+    mountRail();
+
+    target
+      .querySelector<HTMLButtonElement>('button[data-song-toggle-id="s1"]')
+      ?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    await tick();
+
+    const input = target.querySelector<HTMLInputElement>(
+      'input[aria-label="Rename song"]',
+    ) as HTMLInputElement;
+    const renameContextEvent = new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+    });
+    input.dispatchEvent(renameContextEvent);
+    await vi.waitFor(() => {
+      expect(
+        target.querySelector<HTMLInputElement>(
+          'input[aria-label="Rename song"]',
+        ),
+      ).not.toBeNull();
+    });
+
+    expect(renameContextEvent.defaultPrevented).toBe(false);
+    expect(target.querySelector('.rail-menu')).toBeNull();
+
+    // Positive control: right-clicking a non-editing song row still opens the menu.
+    const otherRow = target
+      .querySelector<HTMLButtonElement>('button[data-song-toggle-id="s2"]')
+      ?.closest<HTMLElement>('.song-row') as HTMLElement;
+    const rowContextEvent = new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+    });
+    otherRow.dispatchEvent(rowContextEvent);
+    await tick();
+
+    expect(rowContextEvent.defaultPrevented).toBe(true);
+    expect(target.querySelector('.rail-menu')).not.toBeNull();
+  });
+
   it('commits a renamed version when focus leaves the inline editor', async () => {
     const { onRenameTrack } = mountRail();
 

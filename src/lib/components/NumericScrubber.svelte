@@ -129,11 +129,13 @@
     }
     suppressCommit = true;
     const trimmed = draft.trim();
-    if ((trimmed.length === 0 || (clearOnZero && trimmed === '0')) && onClear) {
-      onClear();
+    if (trimmed.length === 0) {
+      onClear?.();
     } else {
       const parsed = parseValue(trimmed);
-      if (parsed !== null && Number.isFinite(parsed)) {
+      if (clearOnZero && parsed === 0) {
+        onClear?.();
+      } else if (parsed !== null && Number.isFinite(parsed)) {
         const clamped = clampNumeric(parsed, min, max);
         if (clamped !== value) {
           onCommit(clamped);

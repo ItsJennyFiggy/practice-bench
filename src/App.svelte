@@ -1204,7 +1204,7 @@
     void Promise.allSettled([
       refreshWorkspace(),
       audioSettings.refreshOutputDevices(),
-      audioSettings.selectOutputDevice(null).catch(() => {}),
+      audioSettings.syncDefaultOutput(),
     ]);
 
     // Startup ordering: persisted settings hydrate before the MIDI listener

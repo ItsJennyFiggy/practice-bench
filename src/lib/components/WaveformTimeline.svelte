@@ -109,6 +109,7 @@
       lastTrackId = nextTrackId;
       zoomFactor = 1;
       centerMs = safeDurationMs / 2;
+      wheelZoomAccum = 0;
     }
   });
 
@@ -193,7 +194,7 @@
       return;
     }
     event.preventDefault();
-    const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 120 : 1;
+    const scale = event.deltaMode === 1 ? 35 : event.deltaMode === 2 ? 120 : 1;
     const delta = event.deltaY * scale;
     if (
       wheelZoomAccum !== 0 &&

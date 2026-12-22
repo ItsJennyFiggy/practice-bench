@@ -227,6 +227,25 @@ export class AudioSettingsStore {
     return devices;
   }
 
+  /**
+   * Synchronizes the OS default output stream at startup without surfacing
+   * transient hardware errors in the error strip.
+   */
+  syncDefaultOutput(): Promise<boolean> {
+    this.#selectionSeq += 1;
+    return this.#enqueue('outputSelect', () =>
+      this.#run(
+        async () => {
+          const stream = await this.#api.selectAudioOutputDevice(null);
+          this.preferredDevice = null;
+          this.activeOutput = stream;
+          return true;
+        },
+        { clearExistingError: false, canReportError: () => false },
+      ),
+    ).catch(() => false);
+  }
+
   selectOutputDevice(deviceName?: string | null): Promise<AudioStreamInfo> {
     const target = deviceName ?? null;
     this.#selectionSeq += 1;

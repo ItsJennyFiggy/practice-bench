@@ -215,3 +215,24 @@ fn when_pausing_during_playback_output_fades_out_over_5ms_before_silence() {
     assert!(fade[0] > fade[120] && fade[120] > fade[240]);
     assert!(fade[240..].iter().all(|&sample| sample == 0.0));
 }
+
+#[test]
+fn when_pausing_and_seeking_immediately_output_is_silent_without_advancing_position() {
+    let mut renderer = PlaybackRenderer::new(48_000, 1).expect("renderer");
+    renderer.load_track(track_with(48_000, 1, vec![0.8; 4_000]));
+    renderer.set_playing(true);
+
+    let mut warmup = vec![0.0_f32; 300];
+    renderer.render_interleaved(&mut warmup);
+    assert!((warmup[299] - 0.8).abs() < 1e-4);
+
+    renderer.set_playing(false);
+    renderer.seek_ms(10);
+
+    let mut after_seek = vec![1.0_f32; 300];
+    renderer.render_interleaved(&mut after_seek);
+
+    assert!(after_seek.iter().all(|&sample| sample == 0.0));
+    assert_eq!(renderer.position_ms(), 10);
+    assert!(!renderer.is_playing());
+}

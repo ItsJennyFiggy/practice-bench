@@ -155,6 +155,99 @@ describe('WaveformTimeline', () => {
     expect(readTicks()).toEqual(initialTicks);
   });
 
+  it('zooms in immediately on a 3-line mouse wheel notch', () => {
+    const { stage } = mountTimeline();
+    const readTicks = () =>
+      Array.from(target.querySelectorAll<HTMLElement>('.ruler-tick')).map(
+        (el) => el.textContent?.trim(),
+      );
+
+    const initialTicks = readTicks();
+    const wheelEv = new WheelEvent('wheel', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 500,
+      deltaY: -3,
+      deltaMode: 1,
+    });
+    if (wheelEv.clientX !== 500) {
+      Object.defineProperty(wheelEv, 'clientX', { value: 500 });
+    }
+    stage.dispatchEvent(wheelEv);
+    flushSync();
+
+    expect(readTicks()).not.toEqual(initialTicks);
+  });
+
+  it('does not carry partial wheel zoom motion across tracks', () => {
+    const props = $state({
+      trackId: 't1',
+      waveform: sampleWaveform,
+      positionMs: 40_000,
+      durationMs: 200_000,
+      checkpoints: [
+        makeCheckpoint('cp1', 'Intro', 0),
+        makeCheckpoint('cp2', 'Bridge', 100_000),
+      ],
+      activeCheckpointId: 'cp1' as string | null,
+      trackDefaultBpm: 120 as number | null,
+      isOffline: false,
+      theme: 'dark' as 'dark' | 'light',
+      onSeek: vi.fn(),
+      onSelectCheckpoint: vi.fn(),
+      onHoverTimeChange: vi.fn(),
+    });
+    mounted = mount(WaveformTimeline, { target, props });
+    flushSync();
+
+    const stage = target.querySelector<HTMLElement>(
+      '#waveform-stage',
+    ) as HTMLElement;
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 360,
+      width: 1000,
+      height: 360,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    const readTicks = () =>
+      Array.from(target.querySelectorAll<HTMLElement>('.ruler-tick')).map(
+        (el) => el.textContent?.trim(),
+      );
+    const dispatchWheel = (deltaY: number) => {
+      const ev = new WheelEvent('wheel', {
+        bubbles: true,
+        cancelable: true,
+        clientX: 500,
+        deltaY,
+      });
+      if (ev.clientX !== 500) {
+        Object.defineProperty(ev, 'clientX', { value: 500 });
+      }
+      stage.dispatchEvent(ev);
+      flushSync();
+    };
+
+    const initialTicks = readTicks();
+    dispatchWheel(-60);
+    expect(readTicks()).toEqual(initialTicks);
+
+    props.trackId = 't2';
+    flushSync();
+
+    // If the -60 delta from t1 had carried over, -15 would cross the -70 threshold and zoom.
+    dispatchWheel(-15);
+    expect(readTicks()).toEqual(initialTicks);
+
+    // Positive control: continuing to -75 on t2 does zoom in.
+    dispatchWheel(-60);
+    expect(readTicks()).not.toEqual(initialTicks);
+  });
+
   it('ignores horizontal trackpad scroll gestures without changing zoom', () => {
     const { stage } = mountTimeline();
     const zoomInBtn = target.querySelector<HTMLButtonElement>(
