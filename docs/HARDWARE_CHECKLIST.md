@@ -34,13 +34,13 @@ A digital piano such as the **Roland FP-60X** is used below as the example devic
 ## 3. Audio Engine, Metronome & Cues
 
 - [ ] Switch **audio output devices** (for example, built-in speakers ↔ USB Audio / digital piano) in Settings or the transport output picker and confirm audio reroutes cleanly.
-- [ ] Adjust the live **Track** and **Cue** volume sliders and mute toggles in the transport dock popover; confirm immediate audible changes during playback.
+- [ ] Adjust the live **Track** and **Metronome & cues** volume sliders and mute toggles in the transport dock popover; confirm immediate audible changes during playback.
 - [ ] Open **Settings → Practice defaults**, adjust default **Track** and **Metronome & cues** volumes, quit and relaunch, and confirm the persisted defaults apply on startup.
 - [ ] Switch the metronome click sound between **Woodblock**, **Soft**, and **Digital** and confirm each sounds distinct and in time.
 - [ ] Adjust **Track BPM** directly and via **Tap** tempo; confirm the metronome grid updates to the new tempo.
 - [ ] Create a checkpoint near the start of a track (including near `0:00`) and test:
   - [ ] Checkpoint **BPM override** (and checkpoint **Tap** tempo).
-  - [ ] **Count-in** lead-in, including pre-`0:00` pre-roll readout (`Count-in -0:XX`) before audio begins.
+  - [ ] **Count-in** lead-in, including pre-`0:00` pre-roll readout (`Count-in -00:XX.X`) before audio begins.
   - [ ] **Cue during playback** toggle on vs. off while playing past the checkpoint.
 
 ## 4. USB MIDI, MIDI Map Mode & Hot-Plug
@@ -49,7 +49,7 @@ A digital piano such as the **Roland FP-60X** is used below as the example devic
 - [ ] Press `Cmd+M` (or click **MIDI Map**) to enter MIDI Map Mode. Confirm pressing `Esc` cancels an armed capture first, then exits MIDI Map Mode on a second `Esc`.
 - [ ] Verify the **80 ms chord window** (configurable `0–500 ms` in **Settings**):
   - [ ] Bind a single-note trigger and confirm it fires cleanly.
-  - [ ] Bind a **two-key chord** trigger (for example, `A0 + B♭0`) and confirm pressing both keys within the window triggers the bound action rather than a single note.
+  - [ ] Bind a **multi-note chord (2+ keys)** trigger (for example, `A0 + B♭0`) and confirm pressing the keys within the window triggers the bound action rather than a single note.
 - [ ] Bind and trigger standard pedals: **Sustain (CC64)**, **Sostenuto (CC66)**, and **Soft Pedal (CC67)**.
 - [ ] Test **Global Defaults** vs. **This Song** overrides:
   - [ ] Bind an action in **Global Defaults** and confirm it works across songs.

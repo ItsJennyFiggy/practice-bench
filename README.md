@@ -11,7 +11,7 @@ Fast, local-first desktop music practice workstation built with Tauri v2 (Rust) 
 - **Dual-waveform timeline:** Interactive overview scrubber and zoomed waveform view with smooth playhead tracking and keyboard scrubbing.
 - **Checkpoints & tempo control:** Save named checkpoints with per-checkpoint **BPM override**, **Tap** tempo, **Count-in** (including pre-`0:00` pre-roll), and **Cue during playback** toggle.
 - **Procedural metronome & live mixer:** Sample-accurate **Woodblock**, **Soft**, and **Digital** click sounds, output device switching, live session Track/Cue sliders and mute toggles, and persisted default volumes in Settings.
-- **Hands-free MIDI control:** Raw MIDI capture and mapping with configurable chord window (default `80 ms`, range `0–500 ms`), two-key chords, **CC64/CC66/CC67** pedals, **Global Defaults** vs. per-song overrides/disable/reset, normal-mode trigger feedback (pulse, status-dot flash, and action-bar echo), hot-plug auto-reconnect, and an explicit **Disconnect** latch.
+- **Hands-free MIDI control:** Raw MIDI capture and mapping with configurable chord window (default `80 ms`, range `0–500 ms`), chords (2+ keys), **CC64/CC66/CC67** pedals, **Global Defaults** vs. per-song overrides/disable/reset, normal-mode trigger feedback (pulse, status-dot flash, and action-bar echo), hot-plug auto-reconnect, and an explicit **Disconnect** latch.
 - **Offline recovery & JSON backup:** Offline track detection with **Retry**, **Relocate file…**, and sibling-folder relinking, plus JSON library export and merge import.
 - **Studio themes:** **Dark Studio** and **Warm Paper Light** themes with persistent preference.
 
@@ -19,15 +19,15 @@ Fast, local-first desktop music practice workstation built with Tauri v2 (Rust) 
 
 Global playback shortcuts are ignored while focus is inside text inputs, dialogs, or menus.
 
-| Shortcut           | Action                                             |
-| ------------------ | -------------------------------------------------- |
-| `Cmd+O` / `Ctrl+O` | Open audio import dialog                           |
-| `Cmd+M` / `Ctrl+M` | Toggle MIDI Map Mode                               |
-| `Esc`              | Cancel armed MIDI capture, or exit MIDI Map Mode   |
-| `Space`            | Play / Pause (when a track is ready)               |
-| `M`                | Add checkpoint at playhead (when a track is ready) |
-| `R`                | Restart active checkpoint                          |
-| `[` / `]`          | Jump to previous / next checkpoint                 |
+| Shortcut           | Action                                                      |
+| ------------------ | ----------------------------------------------------------- |
+| `Cmd+O` / `Ctrl+O` | Open audio import dialog                                    |
+| `Cmd+M` / `Ctrl+M` | Toggle MIDI Map Mode                                        |
+| `Esc`              | Cancel armed MIDI capture, or exit MIDI Map Mode            |
+| `Space`            | Play / Pause (when a track is ready)                        |
+| `M`                | Add checkpoint at playhead (when a track is ready)          |
+| `R`                | Restart active checkpoint (when checkpoints exist)          |
+| `[` / `]`          | Jump to previous / next checkpoint (when checkpoints exist) |
 
 ## Development Prerequisites
 
