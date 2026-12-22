@@ -501,11 +501,14 @@
   <section class="midi-monitor" aria-label="Live MIDI Monitor">
     <div class="monitor-header">
       <h3 class="monitor-title">LIVE MIDI MONITOR</h3>
-      <span
-        class="monitor-dot"
-        class:is-active={recentMonitorEntries.length > 0}
-        aria-hidden="true"
-      ></span>
+      {#key monitorEntries.length}
+        <span
+          class="monitor-dot"
+          class:is-active={recentMonitorEntries.length > 0}
+          class:is-pulsing={recentMonitorEntries.length > 0}
+          aria-hidden="true"
+        ></span>
+      {/key}
     </div>
 
     <div
@@ -890,7 +893,7 @@
     font-weight: 600;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: var(--color-ink-subtle);
+    color: var(--color-ink-muted);
   }
 
   .monitor-dot {
@@ -903,6 +906,28 @@
 
   .monitor-dot.is-active {
     background: var(--color-accent-midi);
+  }
+
+  .monitor-dot.is-pulsing {
+    box-shadow: 0 0 0 2px var(--color-accent-midi);
+    animation: monitor-dot-pulse var(--motion-midi-pulse) forwards;
+  }
+
+  @keyframes monitor-dot-pulse {
+    from {
+      box-shadow: 0 0 0 2px var(--color-accent-midi);
+      filter: brightness(1.35);
+    }
+    to {
+      box-shadow: 0 0 0 2px transparent;
+      filter: brightness(1);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .monitor-dot.is-pulsing {
+      animation: none;
+    }
   }
 
   .monitor-entries {

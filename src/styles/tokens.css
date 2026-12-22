@@ -6,6 +6,7 @@
   --color-surface-elevated: #1e2126;
   --color-surface-hover: #262a31;
 
+  --color-border-hairline: #1e2126;
   --color-border-subtle: #2a2e37;
   --color-border-strong: #3e4451;
   --color-border-control: #646d80;
@@ -112,6 +113,7 @@
   --color-surface-elevated: #ffffff;
   --color-surface-hover: #e2dfd7;
 
+  --color-border-hairline: #e2dfd7;
   --color-border-subtle: #d5d1c8;
   --color-border-strong: #a8a398;
   --color-border-control: #767268;

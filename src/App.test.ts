@@ -384,39 +384,57 @@ describe('App studio shell behavior', () => {
     localStorage.clear();
   });
 
+  function openSettingsThemeOption(label: 'Dark Studio' | 'Warm Paper Light') {
+    const settingsBtn =
+      target.querySelector<HTMLButtonElement>('#settings-btn')!;
+    const dialog = target.querySelector<HTMLDialogElement>(
+      'dialog.settings-modal',
+    )!;
+    if (!dialog.hasAttribute('open')) {
+      settingsBtn.click();
+      flushSync();
+    }
+    return [...dialog.querySelectorAll<HTMLButtonElement>('.segment-btn')].find(
+      (button) => button.textContent?.trim() === label,
+    )!;
+  }
+
   it('applies a saved light theme on startup', () => {
     localStorage.setItem(THEME_STORAGE_KEY, 'light');
     mounted = mount(App, { target });
     flushSync();
 
-    const button =
-      target.querySelector<HTMLButtonElement>('#theme-toggle-btn')!;
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
-    expect(button.getAttribute('aria-label')).toBe('Switch to dark theme');
+    expect(target.querySelector('#theme-toggle-btn')).toBeNull();
+    expect(
+      openSettingsThemeOption('Warm Paper Light').getAttribute('aria-pressed'),
+    ).toBe('true');
   });
 
-  it('switches between dark and light themes when the theme button is clicked', () => {
+  it('switches between dark and light themes from Settings', () => {
     mounted = mount(App, { target });
     flushSync();
 
-    const button =
-      target.querySelector<HTMLButtonElement>('#theme-toggle-btn')!;
-    button.click();
+    openSettingsThemeOption('Warm Paper Light').click();
     flushSync();
 
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
-    expect(button.getAttribute('aria-label')).toBe('Switch to dark theme');
+    expect(
+      openSettingsThemeOption('Warm Paper Light').getAttribute('aria-pressed'),
+    ).toBe('true');
 
-    button.click();
+    openSettingsThemeOption('Dark Studio').click();
     flushSync();
 
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
-    expect(button.getAttribute('aria-label')).toBe('Switch to light theme');
+    expect(
+      openSettingsThemeOption('Dark Studio').getAttribute('aria-pressed'),
+    ).toBe('true');
   });
 
-  it('still toggles the active theme when browser storage cannot persist preferences', () => {
+  it('still switches the active theme when browser storage cannot persist preferences', () => {
     mounted = mount(App, { target });
     flushSync();
 
@@ -427,10 +445,9 @@ describe('App studio shell behavior', () => {
       },
     });
 
-    const button =
-      target.querySelector<HTMLButtonElement>('#theme-toggle-btn')!;
+    const lightButton = openSettingsThemeOption('Warm Paper Light');
     expect(() => {
-      button.click();
+      lightButton.click();
       flushSync();
     }).not.toThrow();
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');

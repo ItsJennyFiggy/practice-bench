@@ -98,6 +98,7 @@
   // event handlers read or write these, never the template.
   let isOpen = false;
   let returnFocusEl: HTMLElement | null = null;
+  let backdropPointerDown = false;
 
   /**
    * Opens the dialog modally, moving focus inside and remembering the
@@ -136,6 +137,18 @@
     returnFocusEl = null;
     onClose();
     target?.focus();
+  }
+
+  function handleDialogPointerDown(event: PointerEvent): void {
+    backdropPointerDown = event.target === dialogEl;
+  }
+
+  function handleDialogClick(event: MouseEvent): void {
+    const shouldClose = backdropPointerDown && event.target === dialogEl;
+    backdropPointerDown = false;
+    if (shouldClose) {
+      close();
+    }
   }
 
   function handleDialogKeydown(event: KeyboardEvent): void {
@@ -182,6 +195,8 @@
   aria-labelledby="settings-modal-title"
   aria-modal="true"
   onkeydown={handleDialogKeydown}
+  onpointerdown={handleDialogPointerDown}
+  onclick={handleDialogClick}
   oncancel={(event) => {
     event.preventDefault();
     close();
@@ -280,8 +295,12 @@
     border-radius: var(--radius-lg);
     background: var(--color-surface-panel);
     color: var(--color-ink-primary);
-    box-shadow: var(--shadow-popover);
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
     overflow: hidden;
+  }
+
+  :global(:root[data-theme='light']) .settings-modal {
+    box-shadow: 0 18px 44px rgba(22, 24, 28, 0.22);
   }
 
   /* Author display must stay scoped to [open] so the UA's
@@ -293,6 +312,10 @@
 
   .settings-modal::backdrop {
     background: rgba(0, 0, 0, 0.55);
+  }
+
+  :global(:root[data-theme='light']) .settings-modal::backdrop {
+    background: rgba(22, 24, 28, 0.35);
   }
 
   .modal-header {

@@ -144,7 +144,7 @@
     display: flex;
     align-items: center;
     gap: var(--space-sm);
-    width: 260px;
+    width: 320px;
     flex: none;
   }
 

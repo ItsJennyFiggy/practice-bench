@@ -273,7 +273,6 @@
     top: 2px;
     bottom: 2px;
     border: 1px solid var(--color-ink-primary);
-    opacity: 0.7;
     pointer-events: none;
   }
 

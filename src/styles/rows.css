@@ -38,7 +38,7 @@
 }
 
 .row-hint {
-  font-size: var(--text-label-sm-size);
+  font-size: var(--text-body-sm-size);
   color: var(--color-ink-muted);
 }
 

@@ -129,7 +129,7 @@
     background: var(--color-surface-panel);
     border: 1px dashed var(--color-border-control);
     border-radius: var(--radius-lg);
-    padding: 36px 28px 32px;
+    padding: 36px 28px 24px;
     display: flex;
     flex-direction: column;
     align-items: center;

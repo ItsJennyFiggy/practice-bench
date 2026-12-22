@@ -466,7 +466,7 @@
   .panel-title {
     font-family: var(--font-sans);
     font-size: var(--text-label-sm-size);
-    font-weight: 500;
+    font-weight: 600;
     letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--color-ink-subtle);
@@ -531,7 +531,7 @@
   }
 
   .checkpoint-item:not(:last-child) {
-    border-bottom: 1px solid var(--color-border-subtle);
+    border-bottom: 1px solid var(--color-border-hairline);
   }
 
   .checkpoint-item.is-active {
@@ -707,6 +707,8 @@
     height: 28px;
     border-radius: var(--radius-sm);
     font-size: var(--text-keycap-size);
+    text-align: left;
+    font-weight: 400;
   }
 
   .editor-tap-btn {

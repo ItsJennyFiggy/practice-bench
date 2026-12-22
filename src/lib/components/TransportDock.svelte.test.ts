@@ -31,7 +31,6 @@ describe('TransportDock', () => {
       onSelectOutputDevice: vi.fn(),
       onRefreshOutputDevices: vi.fn(),
       onToggleMidiMap: vi.fn(),
-      onToggleTheme: vi.fn(),
       onOpenSettings: vi.fn(),
       onArmMidiAction: vi.fn(),
     };
@@ -43,7 +42,6 @@ describe('TransportDock', () => {
         positionMs: 44_600,
         hasCheckpoints: true,
         sidebarOpen: true,
-        theme: 'dark',
         mixer: {
           track_volume: 0.82,
           cue_volume: 0.65,
@@ -135,7 +133,6 @@ describe('TransportDock', () => {
       positionMs: 0,
       hasCheckpoints: true,
       sidebarOpen: true,
-      theme: 'dark' as const,
       mixer: {
         track_volume: 0.82,
         cue_volume: 0.65,
@@ -155,7 +152,6 @@ describe('TransportDock', () => {
       onSelectClickSound: vi.fn(),
       onSelectOutputDevice: vi.fn(),
       onToggleMidiMap: vi.fn(),
-      onToggleTheme: vi.fn(),
       onOpenSettings: vi.fn(),
     });
     mounted = mount(TransportDock, { target, props: reactiveProps });
@@ -179,7 +175,6 @@ describe('TransportDock', () => {
       positionMs: 44_600,
       hasCheckpoints: true,
       sidebarOpen: true,
-      theme: 'dark' as const,
       mixer: {
         track_volume: 0.82,
         cue_volume: 0.65,
@@ -199,7 +194,6 @@ describe('TransportDock', () => {
       onSelectClickSound: vi.fn(),
       onSelectOutputDevice: vi.fn(),
       onToggleMidiMap: vi.fn(),
-      onToggleTheme: vi.fn(),
       onOpenSettings: vi.fn(),
     });
     mounted = mount(TransportDock, { target, props: reactiveProps });
@@ -486,24 +480,6 @@ describe('TransportDock', () => {
     expect(onToggleSidebar).toHaveBeenCalledTimes(1);
   });
 
-  it('reflects light and dark theme state and requests toggling when clicked', () => {
-    const { onToggleTheme: onToggleFromLight } = mountDock({ theme: 'light' });
-    const lightBtn =
-      target.querySelector<HTMLButtonElement>('#theme-toggle-btn');
-    expect(lightBtn?.getAttribute('aria-label')).toBe('Switch to dark theme');
-    lightBtn?.click();
-    expect(onToggleFromLight).toHaveBeenCalledTimes(1);
-
-    unmount(mounted!);
-    mounted = null;
-    const { onToggleTheme: onToggleFromDark } = mountDock({ theme: 'dark' });
-    const darkBtn =
-      target.querySelector<HTMLButtonElement>('#theme-toggle-btn');
-    expect(darkBtn?.getAttribute('aria-label')).toBe('Switch to light theme');
-    darkBtn?.click();
-    expect(onToggleFromDark).toHaveBeenCalledTimes(1);
-  });
-
   it('reflects MIDI Map Mode state on the transport toggle', () => {
     mountDock({ midiMapOpen: true });
     const midiBtn = target.querySelector<HTMLButtonElement>('#midi-toggle-btn');
@@ -614,7 +590,6 @@ describe('TransportDock', () => {
       positionMs: 0,
       hasCheckpoints: true,
       sidebarOpen: true,
-      theme: 'dark' as const,
       mixer: {
         track_volume: 0.82,
         cue_volume: 0.65,
@@ -636,7 +611,6 @@ describe('TransportDock', () => {
       onSelectClickSound: vi.fn(),
       onSelectOutputDevice: vi.fn(),
       onToggleMidiMap: vi.fn(),
-      onToggleTheme: vi.fn(),
       onOpenSettings: vi.fn(),
       onArmMidiAction: vi.fn(),
     });
@@ -821,7 +795,6 @@ describe('TransportDock', () => {
       positionMs: 44_600,
       hasCheckpoints: true,
       sidebarOpen: true,
-      theme: 'dark' as const,
       mixer: {
         track_volume: 0.82,
         cue_volume: 0.65,
@@ -845,7 +818,6 @@ describe('TransportDock', () => {
       onSelectClickSound: vi.fn(),
       onSelectOutputDevice: vi.fn(),
       onToggleMidiMap: vi.fn(),
-      onToggleTheme: vi.fn(),
       onOpenSettings: vi.fn(),
     });
     mounted = mount(TransportDock, { target, props: reactiveProps });
