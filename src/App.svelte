@@ -1111,7 +1111,6 @@
     let hydrationStartupTimer: ReturnType<typeof setTimeout> | null = null;
     let expiryPollInFlight = false;
     let expiryPollBackoffMs = MIDI_EXPIRY_POLL_INTERVAL_MS;
-    let hotplugPollInFlight = false;
     let hotplugPollBackoffMs = MIDI_HOTPLUG_POLL_INTERVAL_MS;
 
     const markPointerInteraction = () => {
@@ -1179,15 +1178,13 @@
     };
 
     const pollMidiHotplug = async (): Promise<void> => {
-      if (hotplugPollInFlight) {
+      if (disposed) {
         return;
       }
-      hotplugPollInFlight = true;
       try {
-        const previousPort = midi.connectedPort;
-        await midi.reconcilePorts();
+        const { changed } = await midi.reconcilePortsBackground();
         hotplugPollBackoffMs = MIDI_HOTPLUG_POLL_INTERVAL_MS;
-        if (!disposed && midi.connectedPort !== previousPort) {
+        if (!disposed && changed) {
           await midi.refreshPorts().catch(() => {});
         }
       } catch {
@@ -1196,7 +1193,6 @@
           MIDI_HOTPLUG_POLL_BACKOFF_CAP_MS,
         );
       } finally {
-        hotplugPollInFlight = false;
         if (!disposed) {
           scheduleHotplugPoll();
         }

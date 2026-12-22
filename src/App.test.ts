@@ -3350,17 +3350,28 @@ describe('App studio shell behavior', () => {
       expect(apiMocks.reconcileMidiPorts).toHaveBeenCalledTimes(1);
       expect(apiMocks.listMidiPorts).not.toHaveBeenCalled();
 
-      // Controller appears on the next tick: port list refreshes.
+      // Controller appears on the next tick: port list refreshes with both
+      // the connected port and a second available port that only comes from
+      // listMidiPorts.
       apiMocks.reconcileMidiPorts.mockResolvedValue({
         Connected: { port_name: 'Nord Stage' },
       });
-      apiMocks.listMidiPorts.mockResolvedValue(['Nord Stage']);
+      apiMocks.listMidiPorts.mockResolvedValue(['Nord Stage', 'KeyLab 61']);
       await vi.advanceTimersByTimeAsync(2500);
       expect(apiMocks.reconcileMidiPorts).toHaveBeenCalledTimes(2);
       expect(apiMocks.listMidiPorts).toHaveBeenCalledTimes(1);
       await vi.waitFor(() => {
         expect(target.textContent).toContain('Nord Stage');
       });
+
+      target.querySelector<HTMLButtonElement>('#settings-btn')?.click();
+      flushSync();
+      const optionLabels = [
+        ...target.querySelectorAll<HTMLOptionElement>(
+          '#settings-midi-port-select option',
+        ),
+      ].map((option) => option.value);
+      expect(optionLabels).toContain('KeyLab 61');
     });
 
     it('when a previous hot-plug check is still in flight, does not start another check until it finishes', async () => {
@@ -3387,7 +3398,7 @@ describe('App studio shell behavior', () => {
       expect(apiMocks.reconcileMidiPorts).toHaveBeenCalledTimes(2);
     });
 
-    it('when background hot-plug checks keep failing, backs off the retry interval and restores the normal interval once a check succeeds', async () => {
+    it('when background hot-plug checks keep failing, waits longer between retries without reopening a dismissed error banner and restores the normal interval after recovery', async () => {
       vi.useFakeTimers();
       await mountAndSettleStartup();
 
@@ -3401,14 +3412,27 @@ describe('App studio shell behavior', () => {
         return 'Disconnected';
       });
 
-      // Poll 1 fails after the initial 2500ms interval -> backoff 5000.
+      // Poll 1 fails after the initial 2500ms interval -> backoff 5000, and
+      // surfaces the error banner once.
       await vi.advanceTimersByTimeAsync(2500);
-      // Poll 2 fails at +5000 -> backoff 10000.
+      await vi.waitFor(() => {
+        expect(target.querySelector('.error-strip')?.textContent).toContain(
+          'midi busy',
+        );
+      });
+      target.querySelector<HTMLButtonElement>('.relink-dismiss-btn')?.click();
+      flushSync();
+      expect(target.querySelector('.error-strip')).toBeNull();
+
+      // Poll 2 fails at +5000 -> backoff 10000; banner stays dismissed.
       await vi.advanceTimersByTimeAsync(5000);
-      // Poll 3 fails at +10000 -> backoff 20000.
+      expect(target.querySelector('.error-strip')).toBeNull();
+      // Poll 3 fails at +10000 -> backoff 20000; banner stays dismissed.
       await vi.advanceTimersByTimeAsync(10_000);
+      expect(target.querySelector('.error-strip')).toBeNull();
       // Poll 4 fails at +20000 -> backoff capped at 30000.
       await vi.advanceTimersByTimeAsync(20_000);
+      expect(target.querySelector('.error-strip')).toBeNull();
 
       expect(pollTimes).toHaveLength(4);
       const gaps = pollTimes
@@ -3416,14 +3440,56 @@ describe('App studio shell behavior', () => {
         .map((time, index) => time - pollTimes[index]);
       expect(gaps).toEqual([5000, 10_000, 20_000]);
 
-      // Positive control: once a check succeeds, the retry interval returns to
-      // 2500ms instead of staying backed off.
+      // Positive control: poll 5 fires at the 30000ms cap, succeeds, and
+      // restores the normal 2500ms interval.
       failChecks = false;
       await vi.advanceTimersByTimeAsync(30_000);
       expect(pollTimes).toHaveLength(5);
+      expect(pollTimes[4] - pollTimes[3]).toBe(30_000);
       await vi.advanceTimersByTimeAsync(2500);
       expect(pollTimes).toHaveLength(6);
       expect(pollTimes[5] - pollTimes[4]).toBe(2500);
+    });
+
+    it('when the window closes between hot-plug checks, stops polling for controllers', async () => {
+      vi.useFakeTimers();
+      await mountAndSettleStartup();
+      apiMocks.reconcileMidiPorts.mockClear();
+
+      if (mounted) {
+        unmount(mounted);
+        mounted = null;
+      }
+
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(apiMocks.reconcileMidiPorts).not.toHaveBeenCalled();
+    });
+
+    it('when the window closes while a hot-plug check is in flight, refreshes no port list and schedules no further checks once it connects', async () => {
+      vi.useFakeTimers();
+      await mountAndSettleStartup();
+
+      const pendingCheck = deferred<import('./lib/api').MidiConnectionState>();
+      apiMocks.reconcileMidiPorts.mockClear();
+      apiMocks.listMidiPorts.mockClear();
+      apiMocks.reconcileMidiPorts.mockImplementation(
+        () => pendingCheck.promise,
+      );
+
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(apiMocks.reconcileMidiPorts).toHaveBeenCalledTimes(1);
+
+      if (mounted) {
+        unmount(mounted);
+        mounted = null;
+      }
+
+      // Resolving with a newly connected port after teardown must not refresh
+      // the port list or schedule another poll.
+      pendingCheck.resolve({ Connected: { port_name: 'Nord Stage' } });
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(apiMocks.reconcileMidiPorts).toHaveBeenCalledTimes(1);
+      expect(apiMocks.listMidiPorts).not.toHaveBeenCalled();
     });
 
     it('when the window closes while a hot-plug check is in flight, schedules no further checks once it settles', async () => {
