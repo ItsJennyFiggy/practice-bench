@@ -1,5 +1,11 @@
 # Contributing to PracticeBench
 
+## Issues & Milestones
+
+- For quick exploratory fixes or small polish, feel free to open a pull request directly without creating an issue first.
+- For deferred, planned, or multi-session work, open a GitHub Issue using the matching template under `.github/ISSUE_TEMPLATE/` (bug report, feature request, or engineering task). Larger efforts can be tracked as a parent issue split into sub-issues.
+- Browse **Milestones** to see how planned work is grouped into upcoming releases.
+
 ## Pull Requests & Formatting
 
 - Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `chore:`, `docs:`).

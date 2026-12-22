@@ -15,12 +15,18 @@
 ## PR Craft & Readability
 
 - Always format code idiomatically (`cargo fmt`, Prettier); never hand-compress lines to fit a LOC budget.
-- Target ≤ 500 non-generated LOC per PR (split by concern when larger).
+- Target ≤ 500 non-generated LOC per behavioral PR (split by concern when larger). Pure mechanical file moves or extractions may exceed this target when splitting would obscure the move.
 - Fill out the Mental Model Delta (write `None` or `N/A` for inapplicable bullets instead of forcing filler).
 - Run an independent multi-perspective review (spec fidelity, security/stack practices, code quality/accessibility/tests) before requesting merge. In review, run the full test suite at the PR head in an isolated worktree, mutation-sample hazard-guarding tests, and label findings `[MUTATION]`, `[PROBE]`, or `[TRACE]` so severity claims are auditable.
 - Require explicit mutation evidence (`breaking X makes test Y fail`) for tests guarding concurrency, data-loss, or trust-boundary invariants (such as overlapping in-flight edits, stale-load guards, or IPC validation); use reviewer-discretion sampling for other tests.
 - Audit every PR's tests against a 5-point checklist: (1) mock contracts match real module exports, (2) every clause in a test title maps to a fallible assertion, (3) negative assertions await quiescence and absence-only tests include a positive control, (4) dispatched events carry realistic browser properties and handle happy-dom gaps explicitly, and (5) global stubs are restored unconditionally and `mockResolvedValueOnce` chains are calibrated.
 - Verify that every new component prop has a production caller; drive real UI triggers in tests rather than adding test-only props.
+
+## Issue & Project Hygiene
+
+- Immediate exploratory fixes and quick polish do not need an issue or board card — open a PR directly.
+- Use GitHub Issues (with milestones and sub-issues) as the single source of truth for deferred, multi-session, or planned work.
+- Update Project board status only at human/agent handoff boundaries (`Ready` → `In progress` → `Needs human` or `Ready to merge`; let `Closes #N` auto-move items to `Done` on merge). Keep internal implement/review/fix loops inside `In progress`.
 
 ## Merge Policy
 

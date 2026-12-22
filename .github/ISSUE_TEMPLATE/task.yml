@@ -1,0 +1,59 @@
+name: Engineering task
+type: Task
+description: Scoped refactor, CI/CD, tooling, or documentation task
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: Summarize the outcome this task should achieve.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Scope
+      description: Indicate whether this fits in a single PR or tracks multiple sub-issues.
+      options:
+        - Fits one PR
+        - Parent tracking issue (split into sub-issues)
+    validations:
+      required: true
+
+  - type: textarea
+    id: completion-criteria
+    attributes:
+      label: Observable completion criteria
+      description: List verifiable outcomes that show when this task is done.
+    validations:
+      required: true
+
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of scope
+      description: Note anything explicitly excluded from this task.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Select the primary area affected.
+      options:
+        - audio
+        - midi
+        - library
+        - commands
+        - ui
+        - docs
+    validations:
+      required: true
+
+  - type: textarea
+    id: verification-notes
+    attributes:
+      label: Verification notes
+      description: Optional notes on checks, commands, or manual verification needed.
