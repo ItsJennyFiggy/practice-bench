@@ -266,6 +266,12 @@
       return;
     }
     event.preventDefault();
+    if (
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement !== event.currentTarget
+    ) {
+      document.activeElement.blur();
+    }
     window.getSelection?.()?.removeAllRanges();
     scrubbingPointerId = event.pointerId;
     const target = event.currentTarget as HTMLElement | null;

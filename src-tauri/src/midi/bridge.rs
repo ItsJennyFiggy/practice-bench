@@ -1,5 +1,7 @@
 use std::collections::VecDeque;
 use std::fmt;
+use std::thread;
+use std::time::Duration;
 
 use midir::{Ignore, MidiInput, MidiInputConnection};
 use serde::{Deserialize, Serialize};
@@ -9,6 +11,9 @@ use super::parser::{format_live_monitor_event, parse_midi_message};
 
 /// Default bounded capacity for raw live MIDI monitor entries.
 pub const DEFAULT_LIVE_MONITOR_CAPACITY: usize = 50;
+
+const MIDI_INIT_MAX_ATTEMPTS: usize = 3;
+const MIDI_INIT_RETRY_DELAY: Duration = Duration::from_millis(100);
 
 /// Errors returned by OS MIDI port probing and device connection setup.
 #[derive(Debug, Error)]
@@ -183,10 +188,27 @@ impl fmt::Debug for LiveMidiSession {
     }
 }
 
+fn create_midi_input(client_name: &str) -> Result<MidiInput, MidiBridgeError> {
+    let mut last_err = None;
+    for attempt in 0..MIDI_INIT_MAX_ATTEMPTS {
+        match MidiInput::new(client_name) {
+            Ok(midi_in) => return Ok(midi_in),
+            Err(err) => {
+                last_err = Some(err.to_string());
+                if attempt + 1 < MIDI_INIT_MAX_ATTEMPTS {
+                    thread::sleep(MIDI_INIT_RETRY_DELAY);
+                }
+            }
+        }
+    }
+    Err(MidiBridgeError::Init(last_err.unwrap_or_else(|| {
+        "unknown MIDI initialization error".to_string()
+    })))
+}
+
 /// Enumerates currently visible OS MIDI input port names cleanly.
 pub fn list_midi_input_ports() -> Result<Vec<String>, MidiBridgeError> {
-    let midi_in = MidiInput::new("practice-bench-probe")
-        .map_err(|err| MidiBridgeError::Init(err.to_string()))?;
+    let midi_in = create_midi_input("practice-bench-probe")?;
     Ok(midi_in
         .ports()
         .iter()
@@ -202,8 +224,7 @@ pub fn open_midi_input<F>(
 where
     F: FnMut(&[u8]) + Send + 'static,
 {
-    let mut midi_in = MidiInput::new("practice-bench-input")
-        .map_err(|err| MidiBridgeError::Init(err.to_string()))?;
+    let mut midi_in = create_midi_input("practice-bench-input")?;
     midi_in.ignore(Ignore::None);
 
     let port = midi_in

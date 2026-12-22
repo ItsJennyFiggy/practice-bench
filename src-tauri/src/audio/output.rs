@@ -1,5 +1,6 @@
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
+use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, DeviceId, FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
@@ -11,6 +12,7 @@ use super::transport::ScheduledClick;
 use super::waveform::AudioError;
 
 const DECLICK_RAMP_MS: u32 = 5;
+const DECLICK_FADE_WAIT_MS: u64 = 12;
 
 /// Metadata describing an OS audio output endpoint available for practice playback.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +76,8 @@ impl PlaybackRenderer {
             }
         }
         self.output_channels = output_channels;
+        self.gain = 0.0;
+        self.fading_out = false;
         Ok(())
     }
 
@@ -487,11 +491,42 @@ fn open_and_store(
     device_name: Option<String>,
     renderer: Arc<Mutex<PlaybackRenderer>>,
 ) -> Result<AudioStreamInfo, AudioError> {
+    let was_playing = if active_stream.is_some() {
+        let playing = renderer
+            .lock()
+            .map(|mut guard| {
+                let was_playing = guard.is_playing();
+                if was_playing {
+                    guard.set_playing(false);
+                }
+                was_playing
+            })
+            .unwrap_or(false);
+        if playing {
+            thread::sleep(Duration::from_millis(DECLICK_FADE_WAIT_MS));
+        }
+        playing
+    } else {
+        false
+    };
+
     drop(active_stream.take());
-    let stream = open_output_stream(device_name.as_deref(), renderer)?;
-    let info = stream_info(&stream);
-    *active_stream = Some(stream);
-    Ok(info)
+    match open_output_stream(device_name.as_deref(), Arc::clone(&renderer)) {
+        Ok(stream) => {
+            if was_playing && let Ok(mut guard) = renderer.lock() {
+                guard.set_playing(true);
+            }
+            let info = stream_info(&stream);
+            *active_stream = Some(stream);
+            Ok(info)
+        }
+        Err(err) => {
+            if was_playing && let Ok(mut guard) = renderer.lock() {
+                guard.set_playing(true);
+            }
+            Err(err)
+        }
+    }
 }
 
 fn device_name(device: &Device) -> Option<String> {

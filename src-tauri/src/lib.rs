@@ -39,6 +39,7 @@ pub fn run() {
             commands::library::discover_sibling_relinks,
             commands::library::export_library_to_file,
             commands::library::import_library_from_file,
+            commands::library::reveal_in_finder,
             commands::preferences::list_midi_bindings,
             commands::preferences::upsert_global_midi_binding,
             commands::preferences::delete_global_midi_binding,

@@ -2211,7 +2211,12 @@
           onDeleteTrack={handleDeleteTrack}
           onDeleteSong={handleDeleteSong}
           onRevealInFinder={(path) => {
-            void path;
+            if (previewState) {
+              return;
+            }
+            void api
+              .revealInFinder(path)
+              .catch((error) => recordUnexpectedError(error));
           }}
           onImportAudio={() => void handleImportAudioDialog().catch(() => {})}
         />
@@ -2268,7 +2273,12 @@
             void handleImportAudioDialog(id).catch(() => {})}
           onDeleteTrack={handleDeleteTrack}
           onRevealInFinder={(path) => {
-            void path;
+            if (previewState) {
+              return;
+            }
+            void api
+              .revealInFinder(path)
+              .catch((error) => recordUnexpectedError(error));
           }}
           onChangeTrackBpm={handleChangeTrackBpm}
         />

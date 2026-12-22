@@ -353,6 +353,7 @@
   }
 
   .category-btn {
+    position: relative;
     height: 32px;
     flex: none;
     display: flex;
@@ -366,6 +367,11 @@
     font-size: var(--text-body-md-size);
     text-align: left;
     cursor: pointer;
+  }
+
+  .category-btn:focus-visible {
+    z-index: 1;
+    outline-offset: -2px;
   }
 
   .category-btn:hover {

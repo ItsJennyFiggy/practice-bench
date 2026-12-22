@@ -1,9 +1,10 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use tauri::State;
 
 use crate::audio::read_audio_title;
-use crate::commands::{AppError, AppState};
+use crate::commands::{AppError, AppErrorCode, AppState};
 use crate::library::{Checkpoint, LibraryImportSummary, SiblingRelinkCandidate, Song, Track};
 
 #[tauri::command(async)]
@@ -238,4 +239,84 @@ pub fn import_library_from_file(
     path: String,
 ) -> Result<LibraryImportSummary, AppError> {
     state.with_library(|store| store.import_library_from_file(Path::new(&path)))
+}
+
+#[tauri::command(async)]
+pub fn reveal_in_finder(path: String) -> Result<(), AppError> {
+    let target = validate_reveal_path(&path)?;
+    spawn_file_manager(&target)
+}
+
+fn validate_reveal_path(path: &str) -> Result<PathBuf, AppError> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err(AppError {
+            code: AppErrorCode::InvalidInput,
+            message: "file path cannot be empty".to_string(),
+        });
+    }
+    let target = PathBuf::from(trimmed);
+    if !target.exists() {
+        return Err(AppError {
+            code: AppErrorCode::NotFound,
+            message: format!("file not found: {trimmed}"),
+        });
+    }
+    Ok(target)
+}
+
+fn spawn_file_manager(target: &Path) -> Result<(), AppError> {
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = Command::new("open");
+        c.arg("-R").arg(target);
+        c
+    };
+
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = Command::new("explorer");
+        c.arg(format!("/select,{}", target.display()));
+        c
+    };
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = {
+        let parent = target
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let mut c = Command::new("xdg-open");
+        c.arg(parent);
+        c
+    };
+
+    cmd.spawn().map(|_| ()).map_err(|err| AppError {
+        code: AppErrorCode::Io,
+        message: format!("failed to reveal file: {err}"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reveal_path_validation_rejects_blank_and_missing_paths_and_accepts_existing_file() {
+        let err = validate_reveal_path("   ").expect_err("blank path should fail");
+        assert_eq!(err.code, AppErrorCode::InvalidInput);
+
+        let missing = std::env::temp_dir().join("practice-bench-missing-reveal-target.wav");
+        let _ = std::fs::remove_file(&missing);
+        let err =
+            validate_reveal_path(&missing.to_string_lossy()).expect_err("missing path should fail");
+        assert_eq!(err.code, AppErrorCode::NotFound);
+
+        let existing = std::env::temp_dir().join("practice-bench-existing-reveal-target.tmp");
+        std::fs::write(&existing, b"ok").expect("create temp file");
+        let resolved =
+            validate_reveal_path(&existing.to_string_lossy()).expect("existing file should pass");
+        assert_eq!(resolved, existing);
+        let _ = std::fs::remove_file(&existing);
+    }
 }
