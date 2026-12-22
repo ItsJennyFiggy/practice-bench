@@ -22,6 +22,7 @@ const apiMocks = vi.hoisted(
       importLibraryFromFile: vi.fn(),
       relinkTrack: vi.fn(),
       discoverSiblingRelinks: vi.fn(),
+      revealInFinder: vi.fn(),
       getSetting: vi.fn(),
       listSettings: vi.fn(),
       setSetting: vi.fn(),
@@ -78,6 +79,7 @@ vi.mock('./lib/api', async () => {
     importLibraryFromFile: apiMocks.importLibraryFromFile,
     relinkTrack: apiMocks.relinkTrack,
     discoverSiblingRelinks: apiMocks.discoverSiblingRelinks,
+    revealInFinder: apiMocks.revealInFinder,
     getSetting: apiMocks.getSetting,
     listSettings: apiMocks.listSettings,
     setSetting: apiMocks.setSetting,
@@ -227,6 +229,7 @@ describe('App studio shell behavior', () => {
       songs_skipped: 0,
     });
     apiMocks.discoverSiblingRelinks.mockResolvedValue([]);
+    apiMocks.revealInFinder.mockResolvedValue(undefined);
     apiMocks.getSetting.mockResolvedValue(null);
     apiMocks.listSettings.mockResolvedValue({});
     apiMocks.setSetting.mockResolvedValue(undefined);
@@ -5204,6 +5207,90 @@ describe('App studio shell behavior', () => {
       } finally {
         window.history.replaceState({}, '', '/');
       }
+    });
+  });
+
+  describe('reveal in Finder', () => {
+    it('when Reveal in Finder is clicked from the version menu, requests revealing the track file path', async () => {
+      const song = makeSong('s1', 'Nocturne', 't1');
+      const track = makeTrack('t1', 's1', 'Original Master');
+      apiMocks.listSongs.mockResolvedValue([song]);
+      apiMocks.listTracks.mockResolvedValue([track]);
+
+      mounted = mount(App, { target });
+      flushSync();
+
+      const menuBtn = await vi.waitFor(() => {
+        const el = target.querySelector<HTMLButtonElement>(
+          'button[aria-label="Version actions for Original Master"]',
+        );
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      menuBtn.click();
+      await tick();
+
+      const revealBtn = Array.from(
+        target.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+      ).find((el) => el.textContent?.trim() === 'Reveal in Finder');
+      expect(revealBtn).toBeDefined();
+      revealBtn!.click();
+
+      await vi.waitFor(() => {
+        expect(apiMocks.revealInFinder).toHaveBeenCalledWith(track.file_path);
+      });
+    });
+
+    it('when Reveal in Finder fails while another error is displayed, shows the reveal error instead of the stale error', async () => {
+      const song = makeSong('s1', 'Nocturne', 't1');
+      const track = makeTrack('t1', 's1', 'Original Master');
+      apiMocks.listSongs.mockResolvedValue([song]);
+      apiMocks.listTracks.mockResolvedValue([track]);
+      apiMocks.pickAudioFiles.mockResolvedValue(['/music/broken.wav']);
+      apiMocks.importTrackAsSong.mockRejectedValueOnce({
+        code: 'audio_decode',
+        message: 'Previous import error',
+      });
+      apiMocks.revealInFinder.mockRejectedValueOnce({
+        code: 'not_found',
+        message: 'File missing on disk',
+      });
+
+      mounted = mount(App, { target });
+      flushSync();
+
+      const menuBtn = await vi.waitFor(() => {
+        const el = target.querySelector<HTMLButtonElement>(
+          'button[aria-label="Version actions for Original Master"]',
+        );
+        expect(el).not.toBeNull();
+        return el!;
+      });
+
+      const importBtn =
+        target.querySelector<HTMLButtonElement>('.rail-import-btn')!;
+      importBtn.click();
+
+      await vi.waitFor(() => {
+        expect(target.querySelector('.error-strip')?.textContent).toContain(
+          'Previous import error',
+        );
+      });
+
+      menuBtn.click();
+      await tick();
+
+      const revealBtn = Array.from(
+        target.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+      ).find((el) => el.textContent?.trim() === 'Reveal in Finder');
+      expect(revealBtn).toBeDefined();
+      revealBtn!.click();
+
+      await vi.waitFor(() => {
+        const stripText = target.querySelector('.error-strip')?.textContent;
+        expect(stripText).toContain('File missing on disk');
+        expect(stripText).not.toContain('Previous import error');
+      });
     });
   });
 });

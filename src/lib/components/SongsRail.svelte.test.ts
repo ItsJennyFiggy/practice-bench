@@ -578,4 +578,45 @@ describe('SongsRail', () => {
     expect(target.querySelector('[role="menu"]')).toBeNull();
     expect(document.activeElement).toBe(menuBtn);
   });
+
+  it('clamps the row action menu anchor away from the left viewport edge', async () => {
+    const originalDescriptor = Object.getOwnPropertyDescriptor(
+      window,
+      'innerWidth',
+    );
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      value: 1280,
+    });
+    try {
+      mountRail();
+      const menuBtn = target.querySelector<HTMLButtonElement>(
+        'button[aria-label="Version actions for Original Master"]',
+      ) as HTMLButtonElement;
+      vi.spyOn(menuBtn, 'getBoundingClientRect').mockReturnValue({
+        left: 96,
+        top: 120,
+        right: 120,
+        bottom: 140,
+        width: 24,
+        height: 20,
+        x: 96,
+        y: 120,
+        toJSON: () => ({}),
+      });
+
+      menuBtn.click();
+      await tick();
+
+      const menu = target.querySelector<HTMLElement>('[role="menu"]')!;
+      const rightPx = Number.parseFloat(menu.style.right);
+      expect(Number.isFinite(rightPx)).toBe(true);
+      // With a 220px max menu width inside a 1280px viewport, right === 1052px keeps left === 8px.
+      expect(rightPx).toBe(1052);
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(window, 'innerWidth', originalDescriptor);
+      }
+    }
+  });
 });

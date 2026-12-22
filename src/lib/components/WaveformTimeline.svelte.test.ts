@@ -407,4 +407,33 @@ describe('WaveformTimeline', () => {
     expect(ticks[0]).not.toBe('00:00.0');
     expect(ticks[ticks.length - 1]).toBe('03:20.0');
   });
+
+  it('blurs a previously focused input when pressing the waveform surface', () => {
+    const { onSeek } = mountTimeline();
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    try {
+      input.focus();
+      expect(document.activeElement).toBe(input);
+
+      const scrubSurface = target.querySelector<HTMLElement>(
+        '.waveform-scrub-surface',
+      )!;
+      scrubSurface.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: 1,
+          pointerId: 1,
+          clientX: 300,
+        }),
+      );
+
+      expect(document.activeElement).not.toBe(input);
+      expect(onSeek).toHaveBeenCalledTimes(1);
+    } finally {
+      input.remove();
+    }
+  });
 });

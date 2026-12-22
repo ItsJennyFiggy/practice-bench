@@ -449,6 +449,8 @@ export async function installTauriMock(
           return null;
         case 'import_library_from_file':
           return { songs_imported: 0, songs_skipped: 0 };
+        case 'reveal_in_finder':
+          return null;
 
         // Preferences commands
         case 'list_midi_bindings': {

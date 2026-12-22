@@ -1,9 +1,10 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use tauri::State;
 
 use crate::audio::read_audio_title;
-use crate::commands::{AppError, AppState};
+use crate::commands::{AppError, AppErrorCode, AppState};
 use crate::library::{Checkpoint, LibraryImportSummary, SiblingRelinkCandidate, Song, Track};
 
 #[tauri::command(async)]
@@ -238,4 +239,103 @@ pub fn import_library_from_file(
     path: String,
 ) -> Result<LibraryImportSummary, AppError> {
     state.with_library(|store| store.import_library_from_file(Path::new(&path)))
+}
+
+#[tauri::command(async)]
+pub fn reveal_in_finder(path: String) -> Result<(), AppError> {
+    let target = validate_reveal_path(&path)?;
+    spawn_file_manager(&target)
+}
+
+fn validate_reveal_path(path: &str) -> Result<PathBuf, AppError> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err(AppError {
+            code: AppErrorCode::InvalidInput,
+            message: "file path cannot be empty".to_string(),
+        });
+    }
+    let target = PathBuf::from(trimmed);
+    if !target.exists() {
+        return Err(AppError {
+            code: AppErrorCode::NotFound,
+            message: format!("file not found: {trimmed}"),
+        });
+    }
+    std::path::absolute(&target).map_err(|err| AppError {
+        code: AppErrorCode::Io,
+        message: format!("failed to resolve file path: {err}"),
+    })
+}
+
+fn spawn_file_manager(target: &Path) -> Result<(), AppError> {
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = Command::new("open");
+        c.arg("-R").arg("--").arg(target);
+        c
+    };
+
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        use std::os::windows::process::CommandExt;
+
+        let display = target.to_string_lossy();
+        if display.contains('"') {
+            return Err(AppError {
+                code: AppErrorCode::InvalidInput,
+                message: "file path cannot contain double quotes".to_string(),
+            });
+        }
+        let mut c = Command::new("explorer");
+        c.raw_arg(format!("/select,\"{display}\""));
+        c
+    };
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = {
+        let parent = target
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let mut c = Command::new("xdg-open");
+        c.arg(parent);
+        c
+    };
+
+    cmd.spawn().map(|_| ()).map_err(|err| AppError {
+        code: AppErrorCode::Io,
+        message: format!("failed to reveal file: {err}"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reveal_path_validation_rejects_blank_path() {
+        let err = validate_reveal_path("   ").expect_err("blank path should fail");
+        assert_eq!(err.code, AppErrorCode::InvalidInput);
+    }
+
+    #[test]
+    fn reveal_path_validation_rejects_missing_path() {
+        let dir = tempfile::tempdir().expect("create tempdir");
+        let missing = dir.path().join("missing-target.wav");
+        let err =
+            validate_reveal_path(&missing.to_string_lossy()).expect_err("missing path should fail");
+        assert_eq!(err.code, AppErrorCode::NotFound);
+    }
+
+    #[test]
+    fn reveal_path_validation_accepts_existing_file_as_absolute_path() {
+        let dir = tempfile::tempdir().expect("create tempdir");
+        let existing = dir.path().join("existing-target.wav");
+        std::fs::write(&existing, b"ok").expect("create temp file");
+        let resolved =
+            validate_reveal_path(&existing.to_string_lossy()).expect("existing file should pass");
+        assert!(resolved.is_absolute());
+        assert_eq!(resolved, std::path::absolute(&existing).expect("absolute"));
+    }
 }

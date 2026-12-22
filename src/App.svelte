@@ -455,6 +455,16 @@
     }
   }
 
+  function handleRevealInFinder(path: string): void {
+    if (previewState) {
+      return;
+    }
+    clearAllErrors();
+    void api.revealInFinder(path).catch((error) => {
+      recordUnexpectedError(error);
+    });
+  }
+
   // MIDI settings handlers for the settings modal: preview fixtures mutate
   // fixture state, production goes through the midi/settings stores.
   async function handleSelectMidiPort(portName: string | null): Promise<void> {
@@ -2210,9 +2220,7 @@
           onMoveTrack={handleMoveTrack}
           onDeleteTrack={handleDeleteTrack}
           onDeleteSong={handleDeleteSong}
-          onRevealInFinder={(path) => {
-            void path;
-          }}
+          onRevealInFinder={handleRevealInFinder}
           onImportAudio={() => void handleImportAudioDialog().catch(() => {})}
         />
       </div>
@@ -2267,9 +2275,7 @@
           onAddVersion={(id) =>
             void handleImportAudioDialog(id).catch(() => {})}
           onDeleteTrack={handleDeleteTrack}
-          onRevealInFinder={(path) => {
-            void path;
-          }}
+          onRevealInFinder={handleRevealInFinder}
           onChangeTrackBpm={handleChangeTrackBpm}
         />
 

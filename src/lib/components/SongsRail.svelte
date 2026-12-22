@@ -255,8 +255,10 @@
     const openUp =
       rect.bottom + estimatedHeight > window.innerHeight - 8 &&
       rect.top > estimatedHeight;
+    const maxMenuWidth = Math.min(220, Math.max(164, window.innerWidth - 16));
+    const maxRight = Math.max(8, window.innerWidth - maxMenuWidth - 8);
     return {
-      right: Math.max(8, window.innerWidth - rect.right),
+      right: Math.min(maxRight, Math.max(8, window.innerWidth - rect.right)),
       top: Math.min(window.innerHeight - 8, rect.bottom + 4),
       bottom: Math.max(8, window.innerHeight - rect.top + 4),
       openUp,
@@ -936,6 +938,7 @@
                                 type="button"
                                 role="menuitem"
                                 class="rail-menu-item"
+                                title={targetSong.title}
                                 onclick={() => {
                                   closeMenu(false);
                                   safeInvoke(() =>
@@ -1346,6 +1349,7 @@
     position: fixed;
     z-index: 40;
     min-width: 164px;
+    max-width: min(220px, calc(100vw - 16px));
     max-height: 220px;
     overflow-y: auto;
     padding: 4px;
@@ -1359,6 +1363,7 @@
   }
 
   .rail-menu-item {
+    flex-shrink: 0;
     width: 100%;
     text-align: left;
     padding: 6px 8px;

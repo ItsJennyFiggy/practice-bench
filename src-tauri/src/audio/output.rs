@@ -1,5 +1,6 @@
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
+use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, DeviceId, FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
@@ -11,6 +12,7 @@ use super::transport::ScheduledClick;
 use super::waveform::AudioError;
 
 const DECLICK_RAMP_MS: u32 = 5;
+const DECLICK_FADE_WAIT_MS: u64 = 12;
 
 /// Metadata describing an OS audio output endpoint available for practice playback.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +29,7 @@ pub struct PlaybackRenderer {
     output_channels: u16,
     is_playing: bool,
     fading_out: bool,
+    playback_epoch: u64,
     gain: f32,
     frame_cursor: i64,
     mixer: MixerSettings,
@@ -46,6 +49,7 @@ impl PlaybackRenderer {
             output_channels,
             is_playing: false,
             fading_out: false,
+            playback_epoch: 0,
             gain: 0.0,
             frame_cursor: 0,
             mixer: MixerSettings::default(),
@@ -74,6 +78,8 @@ impl PlaybackRenderer {
             }
         }
         self.output_channels = output_channels;
+        self.gain = 0.0;
+        self.fading_out = false;
         Ok(())
     }
 
@@ -82,11 +88,13 @@ impl PlaybackRenderer {
         self.frame_cursor = 0;
         self.is_playing = false;
         self.fading_out = false;
+        self.playback_epoch = self.playback_epoch.wrapping_add(1);
         self.gain = 0.0;
         self.click_events.clear();
     }
 
     pub fn set_playing(&mut self, playing: bool) {
+        self.playback_epoch = self.playback_epoch.wrapping_add(1);
         if playing {
             if !self.is_playing {
                 self.is_playing = true;
@@ -95,6 +103,25 @@ impl PlaybackRenderer {
         } else if self.is_playing {
             self.is_playing = false;
             self.fading_out = self.gain > 0.0;
+        }
+    }
+
+    /// Fades active playback down for a device switch without advancing `playback_epoch`.
+    /// Returns the epoch token to pass to `finish_device_switch` once the new stream opens.
+    pub fn begin_device_switch_fade_out(&mut self) -> Option<u64> {
+        if !self.is_playing {
+            return None;
+        }
+        self.is_playing = false;
+        self.fading_out = self.gain > 0.0;
+        Some(self.playback_epoch)
+    }
+
+    /// Resumes playback after a device switch only if no state transition superseded `epoch`.
+    pub fn finish_device_switch(&mut self, epoch: u64) {
+        if self.playback_epoch == epoch && self.track.is_some() {
+            self.is_playing = true;
+            self.fading_out = false;
         }
     }
 
@@ -487,11 +514,33 @@ fn open_and_store(
     device_name: Option<String>,
     renderer: Arc<Mutex<PlaybackRenderer>>,
 ) -> Result<AudioStreamInfo, AudioError> {
+    let switch_epoch = if active_stream.is_some() {
+        let epoch = renderer
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.begin_device_switch_fade_out());
+        if epoch.is_some() {
+            thread::sleep(Duration::from_millis(DECLICK_FADE_WAIT_MS));
+        }
+        epoch
+    } else {
+        None
+    };
+
     drop(active_stream.take());
-    let stream = open_output_stream(device_name.as_deref(), renderer)?;
-    let info = stream_info(&stream);
-    *active_stream = Some(stream);
-    Ok(info)
+    match open_output_stream(device_name.as_deref(), Arc::clone(&renderer)) {
+        Ok(stream) => {
+            let info = stream_info(&stream);
+            *active_stream = Some(stream);
+            if let Some(epoch) = switch_epoch
+                && let Ok(mut guard) = renderer.lock()
+            {
+                guard.finish_device_switch(epoch);
+            }
+            Ok(info)
+        }
+        Err(err) => Err(err),
+    }
 }
 
 fn device_name(device: &Device) -> Option<String> {
@@ -552,6 +601,18 @@ pub fn open_output_stream(
         .default_output_config()
         .map_err(|err| AudioError::Output(err.to_string()))?;
     let sample_format = config.sample_format();
+    if !matches!(
+        sample_format,
+        SampleFormat::F32
+            | SampleFormat::I16
+            | SampleFormat::I32
+            | SampleFormat::U16
+            | SampleFormat::F64
+    ) {
+        return Err(AudioError::Output(format!(
+            "unsupported audio output sample format: {sample_format:?}"
+        )));
+    }
     let stream_config: StreamConfig = config.into();
     let sample_rate = stream_config.sample_rate;
     let channels = stream_config.channels;

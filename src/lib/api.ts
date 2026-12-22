@@ -205,7 +205,7 @@ export function toAppError(error: unknown): AppError {
   return { code: 'internal', message: 'Unexpected error' };
 }
 
-// Library commands (23)
+// Library commands (24)
 
 export async function pickAudioFiles(
   options: { multiple?: boolean; title?: string } = {},
@@ -424,6 +424,10 @@ export function importLibraryFromFile(
   path: string,
 ): Promise<LibraryImportSummary> {
   return invoke('import_library_from_file', { path });
+}
+
+export function revealInFinder(path: string): Promise<void> {
+  return invoke('reveal_in_finder', { path });
 }
 
 // Preferences commands (9)

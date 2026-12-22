@@ -236,3 +236,85 @@ fn when_pausing_and_seeking_immediately_output_is_silent_without_advancing_posit
     assert_eq!(renderer.position_ms(), 10);
     assert!(!renderer.is_playing());
 }
+
+#[test]
+fn when_output_format_changes_during_playback_output_ramps_from_silence_over_5ms() {
+    for next_rate in [48_000, 44_100] {
+        let mut renderer = PlaybackRenderer::new(48_000, 1).expect("renderer");
+        renderer.load_track(track_with(48_000, 1, vec![0.8; 4_000]));
+        renderer.set_playing(true);
+
+        let mut warmup = vec![0.0_f32; 300];
+        renderer.render_interleaved(&mut warmup);
+        assert!((warmup[299] - 0.8).abs() < 1e-4);
+
+        renderer
+            .set_output_format(next_rate, 1)
+            .expect("switch output format");
+
+        let ramp_frames = ((next_rate as usize) * 5) / 1_000;
+        let mut after_switch = vec![0.0_f32; ramp_frames + 10];
+        renderer.render_interleaved(&mut after_switch);
+
+        assert!(
+            after_switch[0].abs() < 1e-4,
+            "rate {next_rate}: expected frame 0 near silence, got {}",
+            after_switch[0]
+        );
+        assert!(
+            (after_switch[ramp_frames / 2] - 0.4).abs() < 0.02,
+            "rate {next_rate}: expected ramp midpoint near 0.4, got {}",
+            after_switch[ramp_frames / 2]
+        );
+        assert!(
+            (after_switch[ramp_frames] - 0.8).abs() < 1e-3,
+            "rate {next_rate}: expected full level after 5 ms, got {}",
+            after_switch[ramp_frames]
+        );
+    }
+}
+
+#[test]
+fn when_device_switch_completes_undisturbed_playback_resumes() {
+    let mut renderer = PlaybackRenderer::new(48_000, 1).expect("renderer");
+    renderer.load_track(track_with(48_000, 1, vec![0.5; 2_000]));
+    renderer.set_playing(true);
+
+    let epoch = renderer
+        .begin_device_switch_fade_out()
+        .expect("playing renderer should return switch epoch");
+    assert!(!renderer.is_playing());
+
+    renderer.finish_device_switch(epoch);
+    assert!(renderer.is_playing());
+}
+
+#[test]
+fn when_paused_during_device_switch_playback_stays_paused() {
+    let mut renderer = PlaybackRenderer::new(48_000, 1).expect("renderer");
+    renderer.load_track(track_with(48_000, 1, vec![0.5; 2_000]));
+    renderer.set_playing(true);
+
+    let epoch = renderer
+        .begin_device_switch_fade_out()
+        .expect("playing renderer should return switch epoch");
+    renderer.set_playing(false);
+
+    renderer.finish_device_switch(epoch);
+    assert!(!renderer.is_playing());
+}
+
+#[test]
+fn when_track_changes_during_device_switch_playback_stays_paused() {
+    let mut renderer = PlaybackRenderer::new(48_000, 1).expect("renderer");
+    renderer.load_track(track_with(48_000, 1, vec![0.5; 2_000]));
+    renderer.set_playing(true);
+
+    let epoch = renderer
+        .begin_device_switch_fade_out()
+        .expect("playing renderer should return switch epoch");
+    renderer.load_track(track_with(48_000, 1, vec![0.3; 2_000]));
+
+    renderer.finish_device_switch(epoch);
+    assert!(!renderer.is_playing());
+}

@@ -217,4 +217,25 @@ describe('OverviewScrubber', () => {
     expect(reactiveProps.onSeek).toHaveBeenNthCalledWith(3, 0);
     expect(reactiveProps.onSeek).toHaveBeenNthCalledWith(4, 100_000);
   });
+
+  it('blurs a previously focused input when pressing the overview scrubber', () => {
+    const { onSeek, slider } = mountScrubber();
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    try {
+      input.focus();
+      expect(document.activeElement).toBe(input);
+
+      dispatchPointer(slider, 'pointerdown', {
+        clientX: 300,
+        buttons: 1,
+        pointerId: 1,
+      });
+
+      expect(document.activeElement).not.toBe(input);
+      expect(onSeek).toHaveBeenCalledTimes(1);
+    } finally {
+      input.remove();
+    }
+  });
 });
