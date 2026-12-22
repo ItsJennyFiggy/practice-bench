@@ -10,3 +10,5 @@ src-tauri/gen/schemas/
 .vscode/
 .idea/
 .agent-findings/
+/playwright-report/
+/test-results/
