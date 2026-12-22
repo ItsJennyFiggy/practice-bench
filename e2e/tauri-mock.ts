@@ -5,7 +5,6 @@ import type {
   MidiBindingRecord,
   MidiConnectionState,
   MidiIngestResult,
-  MixerSettings,
   PracticeAction,
   Song,
   Track,
@@ -28,10 +27,8 @@ export interface TauriMockSeed {
 
 export interface PracticeBenchE2EHandle {
   queueOpenDialog: (result: string | string[] | null) => void;
-  queueSaveDialog: (result: string | null) => void;
-  setTrackOffline: (trackId: string, offline: boolean) => void;
   emitMidiInput: (payload: MidiIngestResult) => void;
-  emitEvent: (eventName: string, payload: unknown) => void;
+  getCallCount: (cmd: string) => number;
 }
 
 declare global {
@@ -89,25 +86,18 @@ export async function installTauriMock(
     let midiStatus: MidiConnectionState = config.midiStatus;
     let midiPreferredPort: string | null = config.midiPreferredPort;
     const midiMonitorEntries: string[] = [];
-    let midiChordWindowMs = 80;
+    const callCounts = new Map<string, number>();
     const audioDevices: AudioOutputDeviceInfo[] = config.audioDevices.map(
       (d) => ({ ...d }),
     );
     const dialogOpenQueue: Array<string | string[] | null> = [
       ...config.dialogOpenQueue,
     ];
-    const dialogSaveQueue: Array<string | null> = [];
 
     const TRACK_DURATION_MS = 180_000;
     let loadedTrackId: string | null = null;
     let isPlaying = false;
     let positionMs = 0;
-    let mixer: MixerSettings = {
-      track_volume: 0.85,
-      cue_volume: 0.6,
-      track_muted: false,
-      cue_muted: false,
-    };
 
     const makeId = (prefix: string): string => `${prefix}-${nextEntityId++}`;
 
@@ -177,6 +167,7 @@ export async function installTauriMock(
         });
         if (entry.once) {
           callbacks.delete(listener.callbackId);
+          unregisterListener(eventName, listener.eventId);
         }
       }
     };
@@ -194,10 +185,28 @@ export async function installTauriMock(
       }
     };
 
+    const removeTrackDependents = (trackId: string): void => {
+      offlineTrackIds.delete(trackId);
+      for (let i = checkpoints.length - 1; i >= 0; i -= 1) {
+        if (checkpoints[i].track_id === trackId) {
+          checkpoints.splice(i, 1);
+        }
+      }
+    };
+
+    const removeSongMidiBindings = (songId: string): void => {
+      for (let i = midiBindings.length - 1; i >= 0; i -= 1) {
+        if (midiBindings[i].song_id === songId) {
+          midiBindings.splice(i, 1);
+        }
+      }
+    };
+
     const invoke = async (
       cmd: string,
       args: Record<string, unknown> = {},
     ): Promise<unknown> => {
+      callCounts.set(cmd, (callCounts.get(cmd) ?? 0) + 1);
       switch (cmd) {
         case 'plugin:event|listen': {
           const eventName = String(args.event);
@@ -224,7 +233,7 @@ export async function installTauriMock(
           return dialogOpenQueue.length > 0 ? dialogOpenQueue.shift()! : null;
         }
         case 'plugin:dialog|save': {
-          return dialogSaveQueue.length > 0 ? dialogSaveQueue.shift()! : null;
+          return null;
         }
 
         // Library commands
@@ -343,12 +352,14 @@ export async function installTauriMock(
             throw { code: 'not_found', message: `Track not found: ${trackId}` };
           }
           const [removed] = tracks.splice(idx, 1);
+          removeTrackDependents(removed.id);
           const remaining = tracks.filter((t) => t.song_id === removed.song_id);
           if (remaining.length === 0) {
             const sIdx = songs.findIndex((s) => s.id === removed.song_id);
             if (sIdx >= 0) {
               songs.splice(sIdx, 1);
             }
+            removeSongMidiBindings(removed.song_id);
             return null;
           }
           const song = requireSong(removed.song_id);
@@ -365,9 +376,11 @@ export async function installTauriMock(
           }
           for (let i = tracks.length - 1; i >= 0; i -= 1) {
             if (tracks[i].song_id === songId) {
-              tracks.splice(i, 1);
+              const [removedTrack] = tracks.splice(i, 1);
+              removeTrackDependents(removedTrack.id);
             }
           }
+          removeSongMidiBindings(songId);
           return null;
         }
         case 'list_checkpoints':
@@ -605,8 +618,6 @@ export async function installTauriMock(
         case 'get_transport_snapshot':
           return snapshot();
         case 'set_mixer':
-          mixer = { ...(args.mixer as MixerSettings) };
-          void mixer;
           return null;
         case 'set_click_sound':
           return null;
@@ -656,7 +667,6 @@ export async function installTauriMock(
         case 'sync_midi_bindings':
           return null;
         case 'set_midi_chord_window':
-          midiChordWindowMs = Number(args.windowMs) || midiChordWindowMs;
           return null;
         case 'poll_expired_midi_actions':
           return [];
@@ -702,23 +712,13 @@ export async function installTauriMock(
       queueOpenDialog: (result) => {
         dialogOpenQueue.push(result);
       },
-      queueSaveDialog: (result) => {
-        dialogSaveQueue.push(result);
-      },
-      setTrackOffline: (trackId, offline) => {
-        if (offline) {
-          offlineTrackIds.add(trackId);
-        } else {
-          offlineTrackIds.delete(trackId);
-        }
-      },
       emitMidiInput: (payload) => {
         if (payload.monitor_entry) {
           midiMonitorEntries.push(payload.monitor_entry);
         }
         emitEvent('midi://input', payload);
       },
-      emitEvent,
+      getCallCount: (cmd) => callCounts.get(cmd) ?? 0,
     };
   }, initialSeed);
 }

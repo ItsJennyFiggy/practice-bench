@@ -69,15 +69,34 @@ test('when starting empty and importing audio, playback works and checkpoints ca
   const checkpointsPanel = page.getByRole('complementary', {
     name: 'Checkpoints',
   });
-  await expect(checkpointsPanel.getByText('Checkpoint 1')).toBeVisible();
+  const checkpoint1Button = checkpointsPanel.getByRole('button', {
+    name: /Checkpoint 1/i,
+  });
+  await expect(checkpoint1Button).toBeVisible();
+  await expect(checkpoint1Button).toHaveAttribute('aria-expanded', 'true');
 
-  const checkpointRow = checkpointsPanel
-    .getByRole('listitem')
-    .first()
-    .getByRole('button')
-    .first();
-  await checkpointRow.click();
-  await expect(checkpointRow).toHaveAttribute('aria-current', 'true');
+  await checkpointsPanel.getByRole('spinbutton', { name: 'Timestamp' }).click();
+  const timestampInput = checkpointsPanel.getByRole('textbox', {
+    name: 'Timestamp',
+  });
+  await timestampInput.fill('00:34.2');
+  await timestampInput.press('Enter');
+  await expect(checkpoint1Button).toContainText('00:34.2');
+
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  const checkpoint2Button = checkpointsPanel.getByRole('button', {
+    name: /Checkpoint 2/i,
+  });
+  await expect(checkpoint2Button).toBeVisible();
+  await expect(checkpoint2Button).toContainText('00:00.0');
+
+  const mainTimecode = page.locator('#main-timecode');
+  await expect(checkpoint1Button).not.toHaveAttribute('aria-current', 'true');
+  await expect(mainTimecode).toHaveText('00:00.0');
+
+  await checkpoint1Button.click();
+  await expect(checkpoint1Button).toHaveAttribute('aria-current', 'true');
+  await expect(mainTimecode).toHaveText('00:34.2');
 });
 
 test('when adding a second version, tracks can be switched and the song can be renamed', async ({
@@ -145,7 +164,10 @@ test('when opening MIDI Map, a global action can be bound via MIDI input and dis
   ).toBeVisible();
 
   await page.evaluate(() => {
-    window.__PB_E2E__?.emitMidiInput({
+    if (!window.__PB_E2E__) {
+      throw new Error('E2E mock handle window.__PB_E2E__ is not installed');
+    }
+    window.__PB_E2E__.emitMidiInput({
       event: { NoteOn: { channel: 0, note: 60, velocity: 100 } },
       monitor_entry: 'Note On C4 (vel 100)',
       triggered_actions: [],
@@ -162,7 +184,10 @@ test('when opening MIDI Map, a global action can be bound via MIDI input and dis
     .click();
 
   await expect(
-    inspector.getByRole('button', { name: 'Bind Play / Pause for this song' }),
+    inspector.getByRole('button', {
+      name: 'Bind Play / Pause for this song',
+      exact: true,
+    }),
   ).toContainText('Disabled for song');
 });
 
@@ -192,7 +217,24 @@ test('when an active track is offline, retrying keeps the banner until relocatin
   const playButton = page.getByRole('button', { name: 'Play', exact: true });
   await expect(playButton).toBeDisabled();
 
+  const initialOfflineChecks = await page.evaluate(() => {
+    if (!window.__PB_E2E__) {
+      throw new Error('E2E mock handle window.__PB_E2E__ is not installed');
+    }
+    return window.__PB_E2E__.getCallCount('list_offline_tracks');
+  });
+
   await offlineBanner.getByRole('button', { name: 'Retry' }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        if (!window.__PB_E2E__) {
+          throw new Error('E2E mock handle window.__PB_E2E__ is not installed');
+        }
+        return window.__PB_E2E__.getCallCount('list_offline_tracks');
+      }),
+    )
+    .toBeGreaterThan(initialOfflineChecks);
   await expect(offlineBanner).toBeVisible();
   await expect(playButton).toBeDisabled();
 
