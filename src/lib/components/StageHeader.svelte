@@ -618,6 +618,8 @@
     background: var(--color-surface-panel);
     border-bottom: 1px solid var(--color-border-subtle);
     display: flex;
+    user-select: none;
+    -webkit-user-select: none;
     align-items: center;
     justify-content: space-between;
     padding: 0 var(--space-md);

@@ -80,6 +80,7 @@
         step={CHORD_WINDOW_STEP_MS}
         fineStep={CHORD_WINDOW_FINE_STEP_MS}
         formatValue={(ms) => `${ms} ms`}
+        formatEditValue={(ms) => String(ms)}
         label="Chord window milliseconds"
         onCommit={(next) => void commitChordWindow(next)}
       />

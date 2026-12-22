@@ -51,7 +51,6 @@ describe('WaveformTimeline', () => {
         ],
         activeCheckpointId: 'cp1',
         trackDefaultBpm: 120,
-        isPlaying: false,
         isOffline: false,
         theme: 'dark',
         onSeek,
@@ -234,5 +233,47 @@ describe('WaveformTimeline', () => {
     );
 
     expect(onSeek).not.toHaveBeenCalled();
+  });
+
+  it('when zoomed in and paused, clicking the overview scrubber pans the main waveform to the sought position', () => {
+    const { onSeek } = mountTimeline({ positionMs: 0 });
+    const zoomInBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Zoom in waveform"]',
+    )!;
+    zoomInBtn.click();
+    zoomInBtn.click();
+    flushSync();
+
+    const overview = target.querySelector<HTMLElement>('.overview-scrubber')!;
+    vi.spyOn(overview, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 44,
+      width: 1000,
+      height: 44,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    // Click at 80% of the 200,000ms track -> 160,000ms.
+    overview.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        button: 0,
+        pointerId: 1,
+        clientX: 800,
+      }),
+    );
+    flushSync();
+
+    expect(onSeek).toHaveBeenCalledWith(160_000);
+    const ticks = Array.from(
+      target.querySelectorAll<HTMLElement>('.ruler-tick'),
+    ).map((el) => el.textContent?.trim());
+    // At zoom 2.25x on 200s (88.9s span) centered at 160s, window sits at the end (~111s..200s).
+    expect(ticks[0]).not.toBe('00:00.0');
+    expect(ticks[ticks.length - 1]).toBe('03:20.0');
   });
 });

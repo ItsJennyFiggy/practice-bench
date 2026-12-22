@@ -2401,7 +2401,6 @@
           {checkpoints}
           activeCheckpointId={selectedCheckpointId}
           trackDefaultBpm={activeTrack?.default_bpm ?? null}
-          {isPlaying}
           isOffline={isActiveTrackOffline}
           {theme}
           onSeek={(ms) => void handleSeek(ms)}
