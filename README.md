@@ -66,7 +66,7 @@ npm run test:e2e
 
 ## Documentation
 
-- [docs/HARDWARE_CHECKLIST.md](docs/HARDWARE_CHECKLIST.md) — manual pre-release checklist for macOS, USB Audio, and USB MIDI hardware
+- [docs/HARDWARE_CHECKLIST.md](docs/HARDWARE_CHECKLIST.md) — pre-release automated pre-flight and manual hardware checklist for macOS, USB Audio, and USB MIDI hardware
 - [ARCHITECTURE.md](ARCHITECTURE.md) — module boundaries and invariants
 - [DESIGN.md](DESIGN.md) — canonical design tokens and visual contracts
 - [design/DESIGN_DELTAS.md](design/DESIGN_DELTAS.md) — implementation overrides and accessibility guardrails

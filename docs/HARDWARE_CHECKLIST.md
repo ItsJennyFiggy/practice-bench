@@ -70,9 +70,15 @@ Launch the packaged app from `src-tauri/target/release/bundle/macos/PracticeBenc
 
 ### Input, Visual & UI Feel
 
+- [ ] Verify the macOS **overlay titlebar** renders cleanly with hidden window title and unobstructed window controls, and confirm the window enforces minimum bounds (`960×640`).
+- [ ] Test real Finder **drag-and-drop routing**:
+  - [ ] Drop onto the **empty library** → imports as new song(s).
+  - [ ] Drop onto the **open song stage** → adds as new version(s) of the active song.
+  - [ ] Drop onto a specific **song row in the left rail** → adds as new version(s) of that target song.
 - [ ] Compare **trackpad wheel-zoom** smoothness against a **mouse wheel** on the zoomed waveform, and pan smoothly using the overview waveform.
 - [ ] Open the **right-click** context menu on a song and a version, rename each in place, and confirm names update immediately without modifying source filenames on disk.
 - [ ] Switch between **Dark Studio** and **Warm Paper Light** in **Settings → Appearance** and confirm instant waveform theme switching with clean contrast.
+- [ ] Quit and relaunch the app and confirm the chosen theme (**Settings → Appearance**) and default **Track** / **Metronome & cues** volumes (**Settings → Practice defaults**) persist on startup.
 - [ ] Navigate **Settings** tabs and confirm modal layout, spacing, and keyboard focus feel clean across window sizes (including near `960×640`).
 
 ### Optional: NAS Offline Recovery & JSON Backup
