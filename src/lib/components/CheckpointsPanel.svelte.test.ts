@@ -572,6 +572,93 @@ describe('CheckpointsPanel', () => {
     });
   });
 
+  it.each(['0', '0.0', '-0'])(
+    'clears the checkpoint BPM override when %s is typed and confirmed',
+    async (rawZero) => {
+      const { onUpdateCheckpoint } = mountPanel();
+
+      const bpmBtn = target.querySelector<HTMLButtonElement>(
+        'button[role="spinbutton"][aria-label="Checkpoint BPM"]',
+      ) as HTMLButtonElement;
+      bpmBtn.click();
+      await tick();
+
+      const bpmInput = target.querySelector<HTMLInputElement>(
+        'input[aria-label="Checkpoint BPM"]',
+      ) as HTMLInputElement;
+      bpmInput.value = rawZero;
+      bpmInput.dispatchEvent(new Event('input', { bubbles: true }));
+      bpmInput.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      );
+      await tick();
+
+      expect(onUpdateCheckpoint).toHaveBeenCalledWith('cp2', {
+        name: 'Theme A',
+        timestampMs: 34_200,
+        bpmOverride: null,
+        countInBeats: 4,
+        cueDuringPlayback: true,
+      });
+    },
+  );
+
+  it.each(['0', '0.0', '-0'])(
+    'leaves an already cleared checkpoint BPM unset when %s is typed and confirmed',
+    async (rawZero) => {
+      const { onUpdateCheckpoint } = mountPanel({
+        activeCheckpointId: 'cp1',
+      });
+
+      const bpmBtn = target.querySelector<HTMLButtonElement>(
+        'button[role="spinbutton"][aria-label="Checkpoint BPM"]',
+      ) as HTMLButtonElement;
+      bpmBtn.click();
+      await tick();
+
+      const bpmInput = target.querySelector<HTMLInputElement>(
+        'input[aria-label="Checkpoint BPM"]',
+      ) as HTMLInputElement;
+      bpmInput.value = rawZero;
+      bpmInput.dispatchEvent(new Event('input', { bubbles: true }));
+      bpmInput.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      );
+      await vi.waitFor(() => {
+        expect(
+          target.querySelector('input[aria-label="Checkpoint BPM"]'),
+        ).toBeNull();
+      });
+
+      expect(onUpdateCheckpoint).not.toHaveBeenCalled();
+
+      // Positive control: a valid BPM still commits from the same editor.
+      const reopenedBtn = target.querySelector<HTMLButtonElement>(
+        'button[role="spinbutton"][aria-label="Checkpoint BPM"]',
+      ) as HTMLButtonElement;
+      reopenedBtn.click();
+      await tick();
+      const reopenedInput = target.querySelector<HTMLInputElement>(
+        'input[aria-label="Checkpoint BPM"]',
+      ) as HTMLInputElement;
+      reopenedInput.value = '104';
+      reopenedInput.dispatchEvent(new Event('input', { bubbles: true }));
+      reopenedInput.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      );
+      await tick();
+
+      expect(onUpdateCheckpoint).toHaveBeenCalledTimes(1);
+      expect(onUpdateCheckpoint).toHaveBeenCalledWith('cp1', {
+        name: 'Intro',
+        timestampMs: 0,
+        bpmOverride: 104,
+        countInBeats: 0,
+        cueDuringPlayback: false,
+      });
+    },
+  );
+
   it('continues averaging checkpoint BPM across repeated taps even after checkpoint properties update', () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000);

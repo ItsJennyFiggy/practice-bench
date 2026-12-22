@@ -356,6 +356,7 @@
                           step={1}
                           fineStep={0.5}
                           defaultValue={trackDefaultBpm ?? 120}
+                          clearOnZero
                           placeholder={trackDefaultBpm
                             ? String(trackDefaultBpm)
                             : '—'}

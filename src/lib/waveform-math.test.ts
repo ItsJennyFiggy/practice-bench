@@ -194,4 +194,51 @@ describe('waveform math helpers', () => {
       truncated.endsWith('Alicia_Piano_Transcription.flac'.slice(-20)),
     ).toBe(true);
   });
+
+  it('aligns zoomed waveform bars with msToX when startRatio falls mid-bucket', () => {
+    const drawnX: number[] = [];
+    const fakeCtx = {
+      save: () => {},
+      restore: () => {},
+      fillRect: (x: number) => {
+        drawnX.push(x);
+      },
+    } as unknown as CanvasRenderingContext2D;
+
+    const peaks = [0.2, 0.4, 0.6, 0.8, 0.5, 0.3, 0.7, 0.9, 0.4, 0.6];
+    const rms = peaks.map((p) => p * 0.5);
+    const width = 400;
+    const durationMs = 10_000;
+    const startRatio = 0.25; // mid-bucket 2 ([0.2, 0.3))
+    const endRatio = 0.75;
+
+    renderWaveformBars(fakeCtx, {
+      width,
+      height: 100,
+      peaks,
+      rms,
+      startRatio,
+      endRatio,
+      colors: { peakColor: '#fff', rmsColor: '#aaa' },
+    });
+
+    const bucket3StartMs = (3 / peaks.length) * durationMs;
+    const expectedX = msToX(
+      bucket3StartMs,
+      startRatio * durationMs,
+      endRatio * durationMs,
+      width,
+    );
+    // Each bucket draws peak then rms at the same x; bucket 2 is index 0, bucket 3 is index 2.
+    expect(drawnX[0]).toBeCloseTo(
+      msToX(
+        (2 / peaks.length) * durationMs,
+        startRatio * durationMs,
+        endRatio * durationMs,
+        width,
+      ),
+      5,
+    );
+    expect(drawnX[2]).toBeCloseTo(expectedX, 5);
+  });
 });

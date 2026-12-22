@@ -7,7 +7,7 @@ use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::MetadataOptions;
+use symphonia::core::meta::{MetadataOptions, MetadataRevision, StandardTag};
 
 use super::waveform::{AudioError, WaveformOverview, compute_waveform_overview};
 
@@ -115,6 +115,51 @@ pub fn decode_audio_file(path: &Path) -> Result<DecodedAudio, AudioError> {
     })
 }
 
+/// Reads a trimmed `TrackTitle` metadata tag from a local audio file without decoding PCM.
+pub fn read_audio_title(path: &Path) -> Option<String> {
+    let file = File::open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+
+    let mut hint = Hint::new();
+    if let Some(ext) = path.extension().and_then(|value| value.to_str()) {
+        hint.with_extension(ext);
+    }
+
+    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut format = symphonia::default::get_probe()
+        .probe(
+            &hint,
+            mss,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
+        .ok()?;
+
+    let mut metadata = format.metadata();
+    let rev = metadata.skip_to_latest()?;
+    extract_track_title(rev)
+}
+
+fn extract_track_title(rev: &MetadataRevision) -> Option<String> {
+    let from_tags = |tags: &[symphonia::core::meta::Tag]| {
+        tags.iter().find_map(|tag| match &tag.std {
+            Some(StandardTag::TrackTitle(value)) => {
+                let trimmed = value.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_string())
+            }
+            _ => None,
+        })
+    };
+
+    from_tags(&rev.media.tags).or_else(|| {
+        rev.per_track
+            .iter()
+            .find_map(|t| from_tags(&t.metadata.tags))
+    })
+}
+
 /// Decodes a local audio file read-only and returns its Peak/RMS waveform overview.
 pub fn decode_waveform_overview(
     path: &Path,
@@ -155,5 +200,82 @@ fn map_symphonia_err(err: SymphoniaError) -> AudioError {
     match err {
         SymphoniaError::IoError(io_err) => AudioError::Io(io_err),
         other => AudioError::Decode(other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_audio_title;
+    use std::fs;
+    use tempfile::tempdir;
+
+    fn build_flac(title: Option<&str>) -> Vec<u8> {
+        let mut flac = Vec::new();
+        flac.extend_from_slice(b"fLaC");
+
+        // STREAMINFO block (type 0, 34 bytes)
+        let is_last_streaminfo = if title.is_some() { 0x00 } else { 0x80 };
+        flac.push(is_last_streaminfo);
+        flac.extend_from_slice(&[0x00, 0x00, 0x22]);
+        flac.extend_from_slice(&4096_u16.to_be_bytes());
+        flac.extend_from_slice(&4096_u16.to_be_bytes());
+        flac.extend_from_slice(&[0_u8; 6]);
+        // 44.1 kHz, mono (channels-1 = 0), 16-bit (bps-1 = 15), 0 total samples
+        let packed = (44_100_u64 << 44) | (15_u64 << 36);
+        flac.extend_from_slice(&packed.to_be_bytes());
+        flac.extend_from_slice(&[0_u8; 16]);
+
+        if let Some(name) = title {
+            let vendor = b"pb";
+            let entry = format!("TITLE={name}");
+            let mut comment = Vec::new();
+            comment.extend_from_slice(&(vendor.len() as u32).to_le_bytes());
+            comment.extend_from_slice(vendor);
+            comment.extend_from_slice(&1_u32.to_le_bytes());
+            comment.extend_from_slice(&(entry.len() as u32).to_le_bytes());
+            comment.extend_from_slice(entry.as_bytes());
+
+            // VORBIS_COMMENT block (type 4, last = 0x84)
+            let len = comment.len() as u32;
+            flac.push(0x84);
+            flac.push(((len >> 16) & 0xFF) as u8);
+            flac.push(((len >> 8) & 0xFF) as u8);
+            flac.push((len & 0xFF) as u8);
+            flac.extend_from_slice(&comment);
+        }
+
+        // Minimal FLAC frame header (sync, 4096 samples, 44.1 kHz, mono, 16-bit, frame 0, CRC-8)
+        let header = [0xFF_u8, 0xF8, 0xC9, 0x08, 0x00];
+        let mut crc = 0_u8;
+        for &byte in &header {
+            crc ^= byte;
+            for _ in 0..8 {
+                crc = if (crc & 0x80) != 0 {
+                    (crc << 1) ^ 0x07
+                } else {
+                    crc << 1
+                };
+            }
+        }
+        flac.extend_from_slice(&header);
+        flac.push(crc);
+
+        flac
+    }
+
+    #[test]
+    fn reads_trimmed_track_title_from_tagged_audio_and_returns_none_when_untagged() {
+        let dir = tempdir().expect("tempdir");
+
+        let tagged = dir.path().join("track_01.flac");
+        fs::write(&tagged, build_flac(Some("  Nocturne in Eb  "))).expect("write tagged flac");
+        assert_eq!(read_audio_title(&tagged).as_deref(), Some("Nocturne in Eb"));
+
+        let untagged = dir.path().join("track_02.flac");
+        fs::write(&untagged, build_flac(None)).expect("write untagged flac");
+        assert_eq!(read_audio_title(&untagged), None);
+
+        let missing = dir.path().join("does_not_exist.flac");
+        assert_eq!(read_audio_title(&missing), None);
     }
 }

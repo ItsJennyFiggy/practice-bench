@@ -173,7 +173,7 @@
   let lastFrameAt = 0;
   let lastPollAt = 0;
 
-  $effect(() => {
+  $effect.pre(() => {
     applyTheme(document.documentElement, theme);
   });
 
@@ -1204,6 +1204,7 @@
     void Promise.allSettled([
       refreshWorkspace(),
       audioSettings.refreshOutputDevices(),
+      audioSettings.syncDefaultOutput(),
     ]);
 
     // Startup ordering: persisted settings hydrate before the MIDI listener

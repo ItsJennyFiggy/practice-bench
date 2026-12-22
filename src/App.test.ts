@@ -4485,6 +4485,42 @@ describe('App studio shell behavior', () => {
       });
     });
 
+    it('when startup default output synchronization fails, shows no error banner while still surfacing explicit device selection failures', async () => {
+      apiMocks.listAudioOutputDevices.mockResolvedValue([
+        { name: 'Roland FP-60X (USB)', is_default: true },
+        { name: 'MacBook Pro Speakers', is_default: false },
+      ]);
+      apiMocks.selectAudioOutputDevice.mockRejectedValue(
+        new Error('Device busy'),
+      );
+      mounted = mount(App, { target });
+      flushSync();
+
+      await vi.waitFor(() => {
+        expect(apiMocks.selectAudioOutputDevice).toHaveBeenCalledWith(null);
+      });
+      await vi.waitFor(() => {
+        expect(apiMocks.listAudioOutputDevices).toHaveBeenCalledTimes(1);
+      });
+      expect(target.querySelector('.error-strip')).toBeNull();
+
+      openSettingsModal();
+      const select = settingsDialog().querySelector<HTMLSelectElement>(
+        '#settings-output-select',
+      )!;
+      await vi.waitFor(() => {
+        expect(select.options.length).toBe(3);
+      });
+      select.value = 'MacBook Pro Speakers';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+
+      await vi.waitFor(() => {
+        expect(target.querySelector('.error-strip')?.textContent).toContain(
+          'Device busy',
+        );
+      });
+    });
+
     it('when the refresh control is clicked in the settings modal, requests a fresh device list', async () => {
       mounted = mount(App, { target });
       flushSync();
