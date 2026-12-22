@@ -3327,6 +3327,199 @@ describe('App studio shell behavior', () => {
     });
   });
 
+  describe('background MIDI hot-plug polling', () => {
+    async function mountAndSettleStartup() {
+      mounted = mount(App, { target });
+      flushSync();
+      await vi.waitFor(() => {
+        expect(apiMocks.reconcileMidiPorts).toHaveBeenCalledTimes(1);
+        expect(apiMocks.getMidiStatus).toHaveBeenCalledTimes(1);
+      });
+      await vi.advanceTimersByTimeAsync(0);
+    }
+
+    it('when a MIDI controller is connected after startup, updates the port list without manual refresh while skipping port-list refreshes on idle ticks', async () => {
+      vi.useFakeTimers();
+      await mountAndSettleStartup();
+      apiMocks.reconcileMidiPorts.mockClear();
+      apiMocks.listMidiPorts.mockClear();
+
+      // Idle tick: connection stays Disconnected, so reconcile runs without
+      // polling listMidiPorts.
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(apiMocks.reconcileMidiPorts).toHaveBeenCalledTimes(1);
+      expect(apiMocks.listMidiPorts).not.toHaveBeenCalled();
+
+      // Controller appears on the next tick: port list refreshes with both
+      // the connected port and a second available port that only comes from
+      // listMidiPorts.
+      apiMocks.reconcileMidiPorts.mockResolvedValue({
+        Connected: { port_name: 'Nord Stage' },
+      });
+      apiMocks.listMidiPorts.mockResolvedValue(['Nord Stage', 'KeyLab 61']);
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(apiMocks.reconcileMidiPorts).toHaveBeenCalledTimes(2);
+      expect(apiMocks.listMidiPorts).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => {
+        expect(target.textContent).toContain('Nord Stage');
+      });
+
+      target.querySelector<HTMLButtonElement>('#settings-btn')?.click();
+      flushSync();
+      const optionLabels = [
+        ...target.querySelectorAll<HTMLOptionElement>(
+          '#settings-midi-port-select option',
+        ),
+      ].map((option) => option.value);
+      expect(optionLabels).toContain('KeyLab 61');
+    });
+
+    it('when a previous hot-plug check is still in flight, does not start another check until it finishes', async () => {
+      vi.useFakeTimers();
+      await mountAndSettleStartup();
+
+      const pendingCheck = deferred<import('./lib/api').MidiConnectionState>();
+      apiMocks.reconcileMidiPorts.mockClear();
+      apiMocks.reconcileMidiPorts.mockImplementation(
+        () => pendingCheck.promise,
+      );
+
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(apiMocks.reconcileMidiPorts).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(apiMocks.reconcileMidiPorts).toHaveBeenCalledTimes(1);
+
+      // Positive control: once the in-flight check settles, the next scheduled
+      // check runs on the normal interval.
+      pendingCheck.resolve('Disconnected');
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(apiMocks.reconcileMidiPorts).toHaveBeenCalledTimes(2);
+    });
+
+    it('when background hot-plug checks keep failing, waits longer between retries without reopening a dismissed error banner and restores the normal interval after recovery', async () => {
+      vi.useFakeTimers();
+      await mountAndSettleStartup();
+
+      const pollTimes: number[] = [];
+      let failChecks = true;
+      apiMocks.reconcileMidiPorts.mockImplementation(async () => {
+        pollTimes.push(Date.now());
+        if (failChecks) {
+          throw { code: 'internal', message: 'midi busy' };
+        }
+        return 'Disconnected';
+      });
+
+      // Poll 1 fails after the initial 2500ms interval -> backoff 5000, and
+      // surfaces the error banner once.
+      await vi.advanceTimersByTimeAsync(2500);
+      await vi.waitFor(() => {
+        expect(target.querySelector('.error-strip')?.textContent).toContain(
+          'midi busy',
+        );
+      });
+      target.querySelector<HTMLButtonElement>('.relink-dismiss-btn')?.click();
+      flushSync();
+      expect(target.querySelector('.error-strip')).toBeNull();
+
+      // Poll 2 fails at +5000 -> backoff 10000; banner stays dismissed.
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(target.querySelector('.error-strip')).toBeNull();
+      // Poll 3 fails at +10000 -> backoff 20000; banner stays dismissed.
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(target.querySelector('.error-strip')).toBeNull();
+      // Poll 4 fails at +20000 -> backoff capped at 30000.
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(target.querySelector('.error-strip')).toBeNull();
+
+      expect(pollTimes).toHaveLength(4);
+      const gaps = pollTimes
+        .slice(1)
+        .map((time, index) => time - pollTimes[index]);
+      expect(gaps).toEqual([5000, 10_000, 20_000]);
+
+      // Positive control: poll 5 fires at the 30000ms cap, succeeds, and
+      // restores the normal 2500ms interval.
+      failChecks = false;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(pollTimes).toHaveLength(5);
+      expect(pollTimes[4] - pollTimes[3]).toBe(30_000);
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(pollTimes).toHaveLength(6);
+      expect(pollTimes[5] - pollTimes[4]).toBe(2500);
+    });
+
+    it('when the window closes between hot-plug checks, stops polling for controllers', async () => {
+      vi.useFakeTimers();
+      await mountAndSettleStartup();
+      apiMocks.reconcileMidiPorts.mockClear();
+
+      if (mounted) {
+        unmount(mounted);
+        mounted = null;
+      }
+
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(apiMocks.reconcileMidiPorts).not.toHaveBeenCalled();
+    });
+
+    it('when the window closes while a hot-plug check is in flight, refreshes no port list and schedules no further checks once it connects', async () => {
+      vi.useFakeTimers();
+      await mountAndSettleStartup();
+
+      const pendingCheck = deferred<import('./lib/api').MidiConnectionState>();
+      apiMocks.reconcileMidiPorts.mockClear();
+      apiMocks.listMidiPorts.mockClear();
+      apiMocks.reconcileMidiPorts.mockImplementation(
+        () => pendingCheck.promise,
+      );
+
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(apiMocks.reconcileMidiPorts).toHaveBeenCalledTimes(1);
+
+      if (mounted) {
+        unmount(mounted);
+        mounted = null;
+      }
+
+      // Resolving with a newly connected port after teardown must not refresh
+      // the port list or schedule another poll.
+      pendingCheck.resolve({ Connected: { port_name: 'Nord Stage' } });
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(apiMocks.reconcileMidiPorts).toHaveBeenCalledTimes(1);
+      expect(apiMocks.listMidiPorts).not.toHaveBeenCalled();
+    });
+
+    it('when the window closes while a hot-plug check is in flight, schedules no further checks once it settles', async () => {
+      vi.useFakeTimers();
+      await mountAndSettleStartup();
+
+      const pendingCheck = deferred<import('./lib/api').MidiConnectionState>();
+      apiMocks.reconcileMidiPorts.mockClear();
+      apiMocks.listMidiPorts.mockClear();
+      apiMocks.reconcileMidiPorts.mockImplementation(
+        () => pendingCheck.promise,
+      );
+
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(apiMocks.reconcileMidiPorts).toHaveBeenCalledTimes(1);
+
+      if (mounted) {
+        unmount(mounted);
+        mounted = null;
+      }
+
+      // Rejecting after teardown exercises the backoff reschedule path; no
+      // follow-up check or port-list refresh may fire.
+      pendingCheck.reject({ code: 'internal', message: 'midi busy' });
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(apiMocks.reconcileMidiPorts).toHaveBeenCalledTimes(1);
+      expect(apiMocks.listMidiPorts).not.toHaveBeenCalled();
+    });
+  });
+
   describe('MIDI Map Mode dock mapping', () => {
     async function mountWithReadyTrack(withSecondSong = false) {
       const song = makeSong('s1', 'Alicia', 't1');
@@ -4535,8 +4728,8 @@ describe('App studio shell behavior', () => {
       // passing poll. What this proves: no selectMidiPort invocation during
       // the refresh flow — ports, reconcile, and status are sequentially
       // awaited store calls, and the path contains no timers (the only
-      // timers in App.svelte are the onMount expiry-poll and hydration
-      // startup timers; the stores define none) — and none within the hazard
+      // timers in App.svelte are the onMount expiry-poll, hotplug-poll, and
+      // hydration startup timers; the stores define none) — and none within the hazard
       // window. Residual: a hypothetical future call delayed by a timer
       // beyond the window would not be caught by this assertion; no such
       // timer exists in the current production path.

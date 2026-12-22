@@ -90,6 +90,11 @@
   // doubles its cadence up to this cap instead of spamming IPC, and a
   // successful poll restores the fast tick.
   const MIDI_EXPIRY_POLL_BACKOFF_CAP_MS = 5000;
+  // Background MIDI hot-plug polling cadence: reconciles ports periodically
+  // so controllers plugged in or unplugged after startup update without a
+  // manual refresh, with exponential backoff up to the cap on failures.
+  const MIDI_HOTPLUG_POLL_INTERVAL_MS = 2500;
+  const MIDI_HOTPLUG_POLL_BACKOFF_CAP_MS = 30000;
   // Upper bound for the startup settings read before the MIDI listener starts
   // anyway: a hung `list_settings` IPC must not keep the listener from
   // starting (the pre-settings behavior listened immediately). Within the
@@ -1102,9 +1107,11 @@
     let unlistenDrop: api.UnlistenFn | null = null;
     let lastInteractionWasKeyboard = false;
     let expiryPollTimer: ReturnType<typeof setTimeout> | null = null;
+    let hotplugPollTimer: ReturnType<typeof setTimeout> | null = null;
     let hydrationStartupTimer: ReturnType<typeof setTimeout> | null = null;
     let expiryPollInFlight = false;
     let expiryPollBackoffMs = MIDI_EXPIRY_POLL_INTERVAL_MS;
+    let hotplugPollBackoffMs = MIDI_HOTPLUG_POLL_INTERVAL_MS;
 
     const markPointerInteraction = () => {
       lastInteractionWasKeyboard = false;
@@ -1156,6 +1163,38 @@
         expiryPollInFlight = false;
         if (!disposed) {
           scheduleExpiryPoll();
+        }
+      }
+    };
+
+    // Continuous hot-plug polling reconciles MIDI ports on a slower cadence
+    // than chord expiry. When the connected port changes, it refreshes the
+    // available port list so Settings and Map Mode dropdowns stay current
+    // without polling listMidiPorts on every idle tick.
+    const scheduleHotplugPoll = (): void => {
+      hotplugPollTimer = setTimeout(() => {
+        void pollMidiHotplug();
+      }, hotplugPollBackoffMs);
+    };
+
+    const pollMidiHotplug = async (): Promise<void> => {
+      if (disposed) {
+        return;
+      }
+      try {
+        const { changed } = await midi.reconcilePortsBackground();
+        hotplugPollBackoffMs = MIDI_HOTPLUG_POLL_INTERVAL_MS;
+        if (!disposed && changed) {
+          await midi.refreshPorts().catch(() => {});
+        }
+      } catch {
+        hotplugPollBackoffMs = Math.min(
+          hotplugPollBackoffMs * 2,
+          MIDI_HOTPLUG_POLL_BACKOFF_CAP_MS,
+        );
+      } finally {
+        if (!disposed) {
+          scheduleHotplugPoll();
         }
       }
     };
@@ -1225,7 +1264,12 @@
         onInput: (result) => midiCapture.handleEvent(result.event),
         onActions: dispatchMidiActions,
       });
-      void Promise.allSettled([refreshMidiConnection(), listening]);
+      void Promise.allSettled([refreshMidiConnection(), listening]).then(() => {
+        if (disposed) {
+          return;
+        }
+        scheduleHotplugPoll();
+      });
       void listening
         .then(() => {
           if (disposed || !midi.listening) {
@@ -1359,6 +1403,10 @@
       if (expiryPollTimer !== null) {
         clearTimeout(expiryPollTimer);
         expiryPollTimer = null;
+      }
+      if (hotplugPollTimer !== null) {
+        clearTimeout(hotplugPollTimer);
+        hotplugPollTimer = null;
       }
       if (hydrationStartupTimer !== null) {
         clearTimeout(hydrationStartupTimer);

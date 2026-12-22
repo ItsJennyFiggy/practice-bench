@@ -60,6 +60,7 @@ export class MidiStore {
   #listenToken = 0;
   #unlisten: (() => void) | null = null;
   #lastPollErrorKey: string | null = null;
+  #lastHotplugErrorKey: string | null = null;
   #queues: Record<QueueLane, Promise<void>> = {
     connection: Promise.resolve(),
     settings: Promise.resolve(),
@@ -202,6 +203,43 @@ export class MidiStore {
         { clearExistingError: false },
       ),
     );
+  }
+
+  /**
+   * Reconciles MIDI ports from the background hot-plug poll. Runs on the
+   * connection lane so it stays strictly ordered with explicit port selection
+   * and disconnection, reports whether the connected port changed, and
+   * deduplicates repeated failures so a persistent error cannot reopen a
+   * dismissed banner on every retry.
+   */
+  reconcilePortsBackground(): Promise<{
+    status: MidiConnectionState;
+    changed: boolean;
+  }> {
+    return this.#enqueue('connection', async () => {
+      const opSeq = ++this.#opSeq;
+      const previousPort = midiConnectedPortName(this.status);
+      try {
+        const nextStatus = await this.#api.reconcileMidiPorts();
+        this.#statusToken += 1;
+        this.status = nextStatus;
+        this.#lastHotplugErrorKey = null;
+        return {
+          status: nextStatus,
+          changed: midiConnectedPortName(nextStatus) !== previousPort,
+        };
+      } catch (err) {
+        const appError = api.toAppError(err);
+        const errorKey = `${appError.code}:${appError.message}`;
+        const isRepeat = errorKey === this.#lastHotplugErrorKey;
+        if (!isRepeat && opSeq > this.#errorEpoch) {
+          this.#lastHotplugErrorKey = errorKey;
+          this.error = appError;
+          this.#errorEpoch = opSeq;
+        }
+        throw appError;
+      }
+    });
   }
 
   disconnectPort(): Promise<MidiConnectionState> {
