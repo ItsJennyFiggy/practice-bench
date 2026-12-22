@@ -36,6 +36,8 @@ npm run build
 ```
 
 > `npm run test:e2e` runs Playwright smoke tests against **mocked IPC in Chromium** (no audio or MIDI hardware required).
+>
+> `npm run format:check` may warn on local untracked files not listed in `.prettierignore` (harmless in CI).
 
 ### Packaged Build Smoke Check
 
@@ -48,6 +50,8 @@ npm run tauri build
 ## Part 2 — Human-Only Hardware & Ears Pass (Run Second)
 
 Launch the packaged app from `src-tauri/target/release/bundle/macos/PracticeBench.app`, then work through only the physical, auditory, and interactive checks that automated suites cannot replace.
+
+> **macOS v0.1 note:** Physical USB MIDI unplug detection and OS-level default audio device switches may require refreshing or reselecting in **Settings**. Native CoreMIDI/CoreAudio change notifications are planned for v0.5.
 
 ### Audio Playback, Metronome & Timing Feel
 
