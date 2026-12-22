@@ -580,7 +580,10 @@ describe('SongsRail', () => {
   });
 
   it('clamps the row action menu anchor away from the left viewport edge', async () => {
-    const originalInnerWidth = window.innerWidth;
+    const originalDescriptor = Object.getOwnPropertyDescriptor(
+      window,
+      'innerWidth',
+    );
     Object.defineProperty(window, 'innerWidth', {
       configurable: true,
       value: 1280,
@@ -608,13 +611,12 @@ describe('SongsRail', () => {
       const menu = target.querySelector<HTMLElement>('[role="menu"]')!;
       const rightPx = Number.parseFloat(menu.style.right);
       expect(Number.isFinite(rightPx)).toBe(true);
-      // With a 220px max menu width inside a 1280px viewport, right <= 1052px keeps left >= 8px.
-      expect(rightPx).toBeLessThanOrEqual(1052);
+      // With a 220px max menu width inside a 1280px viewport, right === 1052px keeps left === 8px.
+      expect(rightPx).toBe(1052);
     } finally {
-      Object.defineProperty(window, 'innerWidth', {
-        configurable: true,
-        value: originalInnerWidth,
-      });
+      if (originalDescriptor) {
+        Object.defineProperty(window, 'innerWidth', originalDescriptor);
+      }
     }
   });
 });

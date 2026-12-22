@@ -938,6 +938,7 @@
                                 type="button"
                                 role="menuitem"
                                 class="rail-menu-item"
+                                title={targetSong.title}
                                 onclick={() => {
                                   closeMenu(false);
                                   safeInvoke(() =>
@@ -1362,6 +1363,7 @@
   }
 
   .rail-menu-item {
+    flex-shrink: 0;
     width: 100%;
     text-align: left;
     padding: 6px 8px;

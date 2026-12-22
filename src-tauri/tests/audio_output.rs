@@ -273,3 +273,48 @@ fn when_output_format_changes_during_playback_output_ramps_from_silence_over_5ms
         );
     }
 }
+
+#[test]
+fn when_device_switch_completes_undisturbed_playback_resumes() {
+    let mut renderer = PlaybackRenderer::new(48_000, 1).expect("renderer");
+    renderer.load_track(track_with(48_000, 1, vec![0.5; 2_000]));
+    renderer.set_playing(true);
+
+    let epoch = renderer
+        .begin_device_switch_fade_out()
+        .expect("playing renderer should return switch epoch");
+    assert!(!renderer.is_playing());
+
+    renderer.finish_device_switch(epoch);
+    assert!(renderer.is_playing());
+}
+
+#[test]
+fn when_paused_during_device_switch_playback_stays_paused() {
+    let mut renderer = PlaybackRenderer::new(48_000, 1).expect("renderer");
+    renderer.load_track(track_with(48_000, 1, vec![0.5; 2_000]));
+    renderer.set_playing(true);
+
+    let epoch = renderer
+        .begin_device_switch_fade_out()
+        .expect("playing renderer should return switch epoch");
+    renderer.set_playing(false);
+
+    renderer.finish_device_switch(epoch);
+    assert!(!renderer.is_playing());
+}
+
+#[test]
+fn when_track_changes_during_device_switch_playback_stays_paused() {
+    let mut renderer = PlaybackRenderer::new(48_000, 1).expect("renderer");
+    renderer.load_track(track_with(48_000, 1, vec![0.5; 2_000]));
+    renderer.set_playing(true);
+
+    let epoch = renderer
+        .begin_device_switch_fade_out()
+        .expect("playing renderer should return switch epoch");
+    renderer.load_track(track_with(48_000, 1, vec![0.3; 2_000]));
+
+    renderer.finish_device_switch(epoch);
+    assert!(!renderer.is_playing());
+}

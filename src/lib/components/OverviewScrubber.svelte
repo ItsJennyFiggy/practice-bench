@@ -133,6 +133,7 @@
     event.preventDefault();
     if (
       document.activeElement instanceof HTMLElement &&
+      document.activeElement !== document.body &&
       document.activeElement !== event.currentTarget
     ) {
       document.activeElement.blur();

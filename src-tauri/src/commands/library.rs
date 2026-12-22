@@ -262,21 +262,33 @@ fn validate_reveal_path(path: &str) -> Result<PathBuf, AppError> {
             message: format!("file not found: {trimmed}"),
         });
     }
-    Ok(target)
+    std::path::absolute(&target).map_err(|err| AppError {
+        code: AppErrorCode::Io,
+        message: format!("failed to resolve file path: {err}"),
+    })
 }
 
 fn spawn_file_manager(target: &Path) -> Result<(), AppError> {
     #[cfg(target_os = "macos")]
     let mut cmd = {
         let mut c = Command::new("open");
-        c.arg("-R").arg(target);
+        c.arg("-R").arg("--").arg(target);
         c
     };
 
     #[cfg(target_os = "windows")]
     let mut cmd = {
+        use std::os::windows::process::CommandExt;
+
+        let display = target.to_string_lossy();
+        if display.contains('"') {
+            return Err(AppError {
+                code: AppErrorCode::InvalidInput,
+                message: "file path cannot contain double quotes".to_string(),
+            });
+        }
         let mut c = Command::new("explorer");
-        c.arg(format!("/select,{}", target.display()));
+        c.raw_arg(format!("/select,\"{display}\""));
         c
     };
 
@@ -302,21 +314,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reveal_path_validation_rejects_blank_and_missing_paths_and_accepts_existing_file() {
+    fn reveal_path_validation_rejects_blank_path() {
         let err = validate_reveal_path("   ").expect_err("blank path should fail");
         assert_eq!(err.code, AppErrorCode::InvalidInput);
+    }
 
-        let missing = std::env::temp_dir().join("practice-bench-missing-reveal-target.wav");
-        let _ = std::fs::remove_file(&missing);
+    #[test]
+    fn reveal_path_validation_rejects_missing_path() {
+        let dir = tempfile::tempdir().expect("create tempdir");
+        let missing = dir.path().join("missing-target.wav");
         let err =
             validate_reveal_path(&missing.to_string_lossy()).expect_err("missing path should fail");
         assert_eq!(err.code, AppErrorCode::NotFound);
+    }
 
-        let existing = std::env::temp_dir().join("practice-bench-existing-reveal-target.tmp");
+    #[test]
+    fn reveal_path_validation_accepts_existing_file_as_absolute_path() {
+        let dir = tempfile::tempdir().expect("create tempdir");
+        let existing = dir.path().join("existing-target.wav");
         std::fs::write(&existing, b"ok").expect("create temp file");
         let resolved =
             validate_reveal_path(&existing.to_string_lossy()).expect("existing file should pass");
-        assert_eq!(resolved, existing);
-        let _ = std::fs::remove_file(&existing);
+        assert!(resolved.is_absolute());
+        assert_eq!(resolved, std::path::absolute(&existing).expect("absolute"));
     }
 }
