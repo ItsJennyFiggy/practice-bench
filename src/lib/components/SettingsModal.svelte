@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
   import type {
     AudioOutputDeviceInfo,
     AudioStreamInfo,
@@ -13,11 +12,8 @@
   import LibrarySection from './LibrarySection.svelte';
   import MidiControllerSection from './MidiControllerSection.svelte';
   import PracticeDefaultsSection from './PracticeDefaultsSection.svelte';
-  import { createSettingsScrollSpy } from './settings-scroll-spy';
 
-  // Rail categories follow the settings-v1 export; Tablet Companion is
-  // omitted because no companion client exists. The stacked pane mounts a
-  // dedicated section component per category.
+  // Rail categories switch the detail pane to the selected category view.
   const CATEGORIES = [
     { id: 'audio', label: 'Audio & output' },
     { id: 'midi', label: 'MIDI controller' },
@@ -91,8 +87,6 @@
   }: Props = $props();
 
   let dialogEl = $state<HTMLDialogElement | null>(null);
-  let closeBtnEl = $state<HTMLButtonElement | null>(null);
-  let paneEl = $state<HTMLElement | null>(null);
   let activeCategory = $state<CategoryId>('audio');
   // Plain (non-reactive) dialog bookkeeping: only the exported open/close and
   // event handlers read or write these, never the template.
@@ -120,7 +114,7 @@
     } else {
       dialogEl.setAttribute('open', '');
     }
-    closeBtnEl?.focus();
+    dialogEl.focus({ preventScroll: true });
   }
 
   function close(): void {
@@ -160,38 +154,15 @@
     }
   }
 
-  // Scroll-spy lives in settings-scroll-spy.ts (mechanism rationale in
-  // DESIGN_DELTAS.md). The shell owns the rail-click path.
-  const scrollSpy = createSettingsScrollSpy({
-    getPane: () => paneEl,
-    onActivate: (id) => (activeCategory = id as CategoryId),
-  });
-
-  onDestroy(() => scrollSpy.destroy());
-
   function activateCategory(id: CategoryId): void {
     activeCategory = id;
-    scrollSpy.suppressForProgrammaticScroll();
-    const target = paneEl?.querySelector<HTMLElement>(`[data-section="${id}"]`);
-    if (target && typeof target.scrollIntoView === 'function') {
-      target.scrollIntoView({ block: 'start' });
-    }
   }
-
-  // User scroll intent re-enables the scroll-spy immediately, ahead of the
-  // scroll it causes (listener attachment lives in the scroll-spy module).
-  $effect(() => {
-    const pane = paneEl;
-    if (!pane) {
-      return;
-    }
-    return scrollSpy.attachUserIntentListeners(pane);
-  });
 </script>
 
 <dialog
   bind:this={dialogEl}
   class="settings-modal"
+  tabindex="-1"
   aria-labelledby="settings-modal-title"
   aria-modal="true"
   onkeydown={handleDialogKeydown}
@@ -207,7 +178,6 @@
     <div class="modal-header-actions">
       <span class="esc-hint" aria-hidden="true">Esc</span>
       <button
-        bind:this={closeBtnEl}
         type="button"
         class="modal-close-btn"
         aria-label="Close settings"
@@ -233,50 +203,44 @@
       {/each}
     </nav>
 
-    <div
-      bind:this={paneEl}
-      class="detail-pane"
-      onscroll={scrollSpy.handleScroll}
-    >
-      {#each CATEGORIES as category (category.id)}
-        {#if category.id === 'audio'}
-          <AudioOutputSection
-            {clickSound}
-            {outputDevices}
-            {preferredDevice}
-            {activeOutput}
-            {loadingDevices}
-            {onSelectClickSound}
-            {onSelectOutputDevice}
-            {onRefreshOutputDevices}
-          />
-        {:else if category.id === 'midi'}
-          <MidiControllerSection
-            ports={midiPorts}
-            connectedPort={midiConnectedPort}
-            preferredPort={midiPreferredPort}
-            {chordWindowMs}
-            loadingPorts={loadingMidiPorts}
-            onSelectPort={onSelectMidiPort}
-            onDisconnectPort={onDisconnectMidiPort}
-            onRefreshPorts={onRefreshMidiPorts}
-            {onChordWindowChange}
-          />
-        {:else if category.id === 'practice'}
-          <PracticeDefaultsSection
-            {defaultTrackVolume}
-            {defaultCueVolume}
-            trackMuted={mixer.track_muted}
-            cueMuted={mixer.cue_muted}
-            {onDefaultVolumeChange}
-            {onUpdateMixer}
-          />
-        {:else if category.id === 'appearance'}
-          <AppearanceSection {theme} {onSelectTheme} />
-        {:else}
-          <LibrarySection {onExportLibrary} {onImportLibrary} />
-        {/if}
-      {/each}
+    <div class="detail-pane">
+      {#if activeCategory === 'audio'}
+        <AudioOutputSection
+          {clickSound}
+          {outputDevices}
+          {preferredDevice}
+          {activeOutput}
+          {loadingDevices}
+          {onSelectClickSound}
+          {onSelectOutputDevice}
+          {onRefreshOutputDevices}
+        />
+      {:else if activeCategory === 'midi'}
+        <MidiControllerSection
+          ports={midiPorts}
+          connectedPort={midiConnectedPort}
+          preferredPort={midiPreferredPort}
+          {chordWindowMs}
+          loadingPorts={loadingMidiPorts}
+          onSelectPort={onSelectMidiPort}
+          onDisconnectPort={onDisconnectMidiPort}
+          onRefreshPorts={onRefreshMidiPorts}
+          {onChordWindowChange}
+        />
+      {:else if activeCategory === 'practice'}
+        <PracticeDefaultsSection
+          {defaultTrackVolume}
+          {defaultCueVolume}
+          trackMuted={mixer.track_muted}
+          cueMuted={mixer.cue_muted}
+          {onDefaultVolumeChange}
+          {onUpdateMixer}
+        />
+      {:else if activeCategory === 'appearance'}
+        <AppearanceSection {theme} {onSelectTheme} />
+      {:else}
+        <LibrarySection {onExportLibrary} {onImportLibrary} />
+      {/if}
     </div>
   </div>
 </dialog>
@@ -305,6 +269,10 @@
 
   /* Author display must stay scoped to [open] so the UA's
      dialog:not([open]) { display: none } keep closed dialogs hidden. */
+  .settings-modal:focus {
+    outline: none;
+  }
+
   .settings-modal[open] {
     display: flex;
     flex-direction: column;
@@ -414,6 +382,7 @@
 
   .detail-pane {
     min-width: 0;
+    overflow-x: hidden;
     overflow-y: auto;
     display: flex;
     flex-direction: column;

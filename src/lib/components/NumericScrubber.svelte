@@ -13,6 +13,7 @@
     placeholder?: string;
     inputMode?: 'decimal' | 'numeric' | 'text';
     formatValue?: (value: number) => string;
+    formatEditValue?: (value: number) => string;
     parseValue?: (raw: string) => number | null;
     label: string;
     disabled?: boolean;
@@ -31,6 +32,7 @@
     placeholder = '—',
     inputMode = 'decimal',
     formatValue = (v: number) => String(v),
+    formatEditValue,
     parseValue = (raw: string) => {
       const parsed = Number(raw);
       return raw.length > 0 && Number.isFinite(parsed) ? parsed : null;
@@ -97,7 +99,12 @@
       return;
     }
     suppressCommit = false;
-    draft = value === null ? '' : formatValue(value);
+    draft =
+      value === null
+        ? ''
+        : formatEditValue
+          ? formatEditValue(value)
+          : formatValue(value);
     editing = true;
     void tick().then(() => {
       inputEl?.focus();

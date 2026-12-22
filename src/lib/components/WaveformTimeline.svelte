@@ -23,7 +23,6 @@
     checkpoints: Checkpoint[];
     activeCheckpointId: string | null;
     trackDefaultBpm: number | null;
-    isPlaying: boolean;
     isOffline?: boolean;
     theme?: 'dark' | 'light';
     onSeek: (positionMs: number) => void;
@@ -39,7 +38,6 @@
     checkpoints,
     activeCheckpointId,
     trackDefaultBpm,
-    isPlaying,
     isOffline = false,
     theme = 'dark',
     onSeek,
@@ -114,11 +112,9 @@
 
   $effect(() => {
     const head = clampedPlayhead;
-    const playing = isPlaying;
     const zoom = untrack(() => zoomFactor);
     const currentViewport = untrack(() => viewport);
     if (
-      playing &&
       zoom > 1 &&
       scrubbingPointerId === null &&
       (head < currentViewport.startMs || head > currentViewport.endMs)
@@ -173,6 +169,26 @@
     drawStage();
   });
 
+  $effect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') {
+      return;
+    }
+    const repaint = () => drawStage();
+    document.addEventListener('selectionchange', repaint);
+    window.addEventListener('focus', repaint);
+    return () => {
+      document.removeEventListener('selectionchange', repaint);
+      window.removeEventListener('focus', repaint);
+    };
+  });
+
+  function handleOverviewSeek(ms: number): void {
+    if (zoomFactor > 1) {
+      centerMs = ms;
+    }
+    onSeek(ms);
+  }
+
   function applyZoom(direction: 'in' | 'out' | 'fit', anchorMs?: number): void {
     if (safeDurationMs <= 0) {
       return;
@@ -213,6 +229,8 @@
     if (event.button !== 0 || isOffline || safeDurationMs <= 0) {
       return;
     }
+    event.preventDefault();
+    window.getSelection?.()?.removeAllRanges();
     scrubbingPointerId = event.pointerId;
     const target = event.currentTarget as HTMLElement | null;
     if (typeof target?.setPointerCapture === 'function') {
@@ -267,7 +285,7 @@
     {checkpoints}
     {isOffline}
     {theme}
-    {onSeek}
+    onSeek={handleOverviewSeek}
   />
 
   <div class="time-ruler" aria-label="Time ruler">
@@ -469,6 +487,8 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+    user-select: none;
+    -webkit-user-select: none;
   }
 
   .time-ruler {

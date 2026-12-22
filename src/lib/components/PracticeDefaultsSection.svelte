@@ -143,9 +143,12 @@
   .volume-controls {
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     gap: var(--space-sm);
-    width: 320px;
-    flex: none;
+    width: 280px;
+    max-width: 100%;
+    margin-left: auto;
+    flex: 1;
   }
 
   .pct {

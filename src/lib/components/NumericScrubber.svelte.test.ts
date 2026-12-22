@@ -324,4 +324,33 @@ describe('NumericScrubber', () => {
 
     expect(onCommit).toHaveBeenCalledTimes(1);
   });
+
+  it('seeds the text input with the editable format while showing the display format at rest', () => {
+    const onCommit = vi.fn();
+    mounted = mount(NumericScrubber, {
+      target,
+      props: {
+        label: 'Count-in',
+        value: 0,
+        min: 0,
+        max: 64,
+        formatValue: (v) => (v === 0 ? 'Off' : `${v} beats`),
+        formatEditValue: (v) => String(v),
+        onCommit,
+      },
+    });
+    flushSync();
+
+    const button = target.querySelector<HTMLButtonElement>(
+      '[role="spinbutton"]',
+    )!;
+    expect(button.textContent?.trim()).toBe('Off');
+
+    dispatchPointer(button, 'pointerdown', { clientX: 10, clientY: 10 });
+    dispatchPointer(window, 'pointerup', { clientX: 10, clientY: 10 });
+    flushSync();
+
+    const input = target.querySelector<HTMLInputElement>('input')!;
+    expect(input.value).toBe('0');
+  });
 });

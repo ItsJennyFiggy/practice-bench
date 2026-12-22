@@ -393,6 +393,7 @@
                         defaultValue={0}
                         inputMode="numeric"
                         formatValue={formatCountInBeats}
+                        formatEditValue={(v) => String(v)}
                         parseValue={parseCountInBeats}
                         onCommit={(beats) =>
                           submitPatch(cp, { countInBeats: Math.round(beats) })}

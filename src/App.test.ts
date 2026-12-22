@@ -394,6 +394,10 @@ describe('App studio shell behavior', () => {
       settingsBtn.click();
       flushSync();
     }
+    [...dialog.querySelectorAll<HTMLButtonElement>('.category-btn')]
+      .find((button) => button.textContent?.trim() === 'Appearance')!
+      .click();
+    flushSync();
     return [...dialog.querySelectorAll<HTMLButtonElement>('.segment-btn')].find(
       (button) => button.textContent?.trim() === label,
     )!;
@@ -3366,6 +3370,10 @@ describe('App studio shell behavior', () => {
 
       target.querySelector<HTMLButtonElement>('#settings-btn')?.click();
       flushSync();
+      [...target.querySelectorAll<HTMLButtonElement>('.category-btn')]
+        .find((button) => button.textContent?.trim() === 'MIDI controller')!
+        .click();
+      flushSync();
       const optionLabels = [
         ...target.querySelectorAll<HTMLOptionElement>(
           '#settings-midi-port-select option',
@@ -4404,6 +4412,7 @@ describe('App studio shell behavior', () => {
       mounted = mount(App, { target });
       flushSync();
       openSettingsModal();
+      selectSettingsCategory('Practice defaults');
 
       // Let the startup hydration apply land, then ignore it: only the
       // interactive write's ordering is under test.
@@ -4437,6 +4446,7 @@ describe('App studio shell behavior', () => {
       mounted = mount(App, { target });
       flushSync();
       openSettingsModal();
+      selectSettingsCategory('Practice defaults');
 
       const mute = [
         ...settingsDialog().querySelectorAll<HTMLButtonElement>('.mute-btn'),
@@ -4504,6 +4514,7 @@ describe('App studio shell behavior', () => {
       mounted = mount(App, { target });
       flushSync();
       openSettingsModal();
+      selectSettingsCategory('MIDI controller');
 
       const select = settingsDialog().querySelector<HTMLSelectElement>(
         '#settings-midi-port-select',
@@ -4574,6 +4585,7 @@ describe('App studio shell behavior', () => {
       mounted = mount(App, { target });
       flushSync();
       openSettingsModal();
+      selectSettingsCategory('MIDI controller');
 
       let disconnect: HTMLButtonElement | null = null;
       await vi.waitFor(() => {
@@ -4611,6 +4623,7 @@ describe('App studio shell behavior', () => {
       mounted = mount(App, { target });
       flushSync();
       openSettingsModal();
+      selectSettingsCategory('MIDI controller');
 
       let disconnect: HTMLButtonElement | null = null;
       await vi.waitFor(() => {
@@ -4641,6 +4654,7 @@ describe('App studio shell behavior', () => {
       mounted = mount(App, { target });
       flushSync();
       openSettingsModal();
+      selectSettingsCategory('MIDI controller');
 
       let disconnect: HTMLButtonElement | null = null;
       await vi.waitFor(() => {
@@ -4681,6 +4695,7 @@ describe('App studio shell behavior', () => {
       mounted = mount(App, { target });
       flushSync();
       openSettingsModal();
+      selectSettingsCategory('MIDI controller');
 
       let disconnect: HTMLButtonElement | null = null;
       await vi.waitFor(() => {
@@ -4765,6 +4780,7 @@ describe('App studio shell behavior', () => {
       mounted = mount(App, { target });
       flushSync();
       openSettingsModal();
+      selectSettingsCategory('MIDI controller');
 
       let disconnect: HTMLButtonElement | null = null;
       await vi.waitFor(() => {
@@ -4804,6 +4820,7 @@ describe('App studio shell behavior', () => {
       mounted = mount(App, { target });
       flushSync();
       openSettingsModal();
+      selectSettingsCategory('MIDI controller');
 
       // Let the startup hydration apply land, then ignore it: only the
       // interactive write's ordering is under test.
@@ -4836,6 +4853,7 @@ describe('App studio shell behavior', () => {
       mounted = mount(App, { target });
       flushSync();
       openSettingsModal();
+      selectSettingsCategory('Appearance');
 
       const light = [
         ...settingsDialog().querySelectorAll<HTMLButtonElement>('.segment-btn'),
@@ -4858,6 +4876,7 @@ describe('App studio shell behavior', () => {
           expect(dialog.hasAttribute('open')).toBe(true);
         });
 
+        selectSettingsCategory('MIDI controller');
         const portSelect = dialog.querySelector<HTMLSelectElement>(
           '#settings-midi-port-select',
         )!;
@@ -4870,6 +4889,7 @@ describe('App studio shell behavior', () => {
         )!;
         expect(scrubber.textContent?.trim()).toBe('80 ms');
 
+        selectSettingsCategory('Practice defaults');
         const practiceSection = dialog.querySelector<HTMLElement>(
           '[data-section="practice"]',
         )!;
@@ -4879,6 +4899,7 @@ describe('App studio shell behavior', () => {
         ].map((pct) => pct.textContent?.trim());
         expect(pcts).toEqual(['82%', '65%']);
 
+        selectSettingsCategory('Appearance');
         const segmentLabels = [
           ...dialog.querySelectorAll<HTMLButtonElement>('.segment-btn'),
         ].map((button) => button.textContent?.trim());
@@ -4909,6 +4930,7 @@ describe('App studio shell behavior', () => {
           expect(dialog.hasAttribute('open')).toBe(true);
         });
 
+        selectSettingsCategory('Practice defaults');
         const slider = dialog.querySelector<HTMLInputElement>(
           '#settings-track-volume',
         )!;
@@ -4932,7 +4954,17 @@ describe('App studio shell behavior', () => {
       }
     });
 
+    function selectSettingsCategory(label: string): void {
+      [...settingsDialog().querySelectorAll<HTMLButtonElement>('.category-btn')]
+        .find((button) => button.textContent?.trim() === label)!
+        .click();
+      flushSync();
+    }
+
     function libraryButton(label: string): HTMLButtonElement {
+      if (!settingsDialog().querySelector('[data-section="library"]')) {
+        selectSettingsCategory('Library & backups');
+      }
       return [
         ...settingsDialog().querySelectorAll<HTMLButtonElement>(
           '[data-section="library"] button',

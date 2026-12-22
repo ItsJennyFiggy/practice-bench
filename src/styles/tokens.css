@@ -136,8 +136,8 @@
   --color-accent-error: #bd2628;
   --color-accent-on-error: #ffffff;
 
-  --color-waveform-peak: #b8b4aa;
-  --color-waveform-rms: #6c717d;
+  --color-waveform-peak: #c9c5bb;
+  --color-waveform-rms: #858a96;
 
   --shadow-elevated: 0 1px 2px rgba(22, 24, 28, 0.06);
   --shadow-popover: 0 6px 20px rgba(22, 24, 28, 0.12);

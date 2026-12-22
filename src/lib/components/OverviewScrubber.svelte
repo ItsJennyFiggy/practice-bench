@@ -103,6 +103,19 @@
     drawOverview();
   });
 
+  $effect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') {
+      return;
+    }
+    const repaint = () => drawOverview();
+    document.addEventListener('selectionchange', repaint);
+    window.addEventListener('focus', repaint);
+    return () => {
+      document.removeEventListener('selectionchange', repaint);
+      window.removeEventListener('focus', repaint);
+    };
+  });
+
   function seekAtClientX(clientX: number): void {
     if (isOffline || safeDurationMs <= 0 || !containerEl) {
       return;
@@ -117,6 +130,8 @@
     if (event.button !== 0 || isOffline || safeDurationMs <= 0) {
       return;
     }
+    event.preventDefault();
+    window.getSelection?.()?.removeAllRanges();
     scrubbingPointerId = event.pointerId;
     if (typeof containerEl?.setPointerCapture === 'function') {
       try {

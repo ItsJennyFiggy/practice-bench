@@ -87,66 +87,6 @@ describe('SettingsModal', () => {
     ].find((button) => button.textContent?.trim() === label)!;
   }
 
-  /**
-   * happy-dom has no layout engine, so scroll-spy tests stub the pane's
-   * scroll metrics and every section's bounding rect explicitly.
-   */
-  function stubPaneLayout(options: {
-    scrollTop: number;
-    clientHeight: number;
-    scrollHeight: number;
-    sectionTops: Record<string, number>;
-  }): HTMLElement {
-    const pane = target.querySelector<HTMLElement>('.detail-pane')!;
-    for (const [key, value] of Object.entries({
-      scrollTop: options.scrollTop,
-      clientHeight: options.clientHeight,
-      scrollHeight: options.scrollHeight,
-    })) {
-      Object.defineProperty(pane, key, { value, configurable: true });
-    }
-    vi.spyOn(pane, 'getBoundingClientRect').mockReturnValue({
-      top: 0,
-    } as unknown as DOMRect);
-    for (const section of pane.querySelectorAll<HTMLElement>(
-      '[data-section]',
-    )) {
-      const top = options.sectionTops[section.dataset.section ?? ''];
-      vi.spyOn(section, 'getBoundingClientRect').mockReturnValue({
-        top,
-      } as unknown as DOMRect);
-    }
-    return pane;
-  }
-
-  // Pane geometry measured at 1280×800 (?preview=settings, real Chrome):
-  // 474px client vs 597px content (123px overflow). Section content tops:
-  // audio 0, midi 152.58, practice 331.94, appearance 428.33,
-  // library 502.72.
-  const MEASURED_CLIENT_HEIGHT = 474;
-  const MEASURED_SCROLL_HEIGHT = 597;
-  const MEASURED_CONTENT_TOPS: Record<string, number> = {
-    audio: 0,
-    midi: 152.58,
-    practice: 331.94,
-    appearance: 428.33,
-    library: 502.72,
-  };
-
-  function measuredLayout(scrollTop: number) {
-    return {
-      scrollTop,
-      clientHeight: MEASURED_CLIENT_HEIGHT,
-      scrollHeight: MEASURED_SCROLL_HEIGHT,
-      sectionTops: Object.fromEntries(
-        Object.entries(MEASURED_CONTENT_TOPS).map(([id, top]) => [
-          id,
-          top - scrollTop,
-        ]),
-      ),
-    };
-  }
-
   beforeEach(() => {
     target = document.createElement('div');
     document.body.appendChild(target);
@@ -164,7 +104,7 @@ describe('SettingsModal', () => {
     vi.restoreAllMocks();
   });
 
-  it('moves focus into the dialog when opened', () => {
+  it('moves focus to the dialog container instead of the close button when opened', () => {
     trigger.focus();
     const { instance } = mountModal();
 
@@ -172,10 +112,10 @@ describe('SettingsModal', () => {
     flushSync();
 
     expect(dialog().hasAttribute('open')).toBe(true);
+    expect(document.activeElement).toBe(dialog());
     const closeBtn =
       dialog().querySelector<HTMLButtonElement>('.modal-close-btn')!;
-    expect(document.activeElement).toBe(closeBtn);
-    expect(dialog().contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(closeBtn);
   });
 
   it('when the close control is clicked, closes the dialog and returns focus to the trigger', () => {
@@ -278,195 +218,46 @@ describe('SettingsModal', () => {
     expect(document.activeElement).toBe(trigger);
   });
 
-  it('when a category is selected, scrolls the stacked pane to its anchor and keeps every section rendered', () => {
-    let scrolledEl: Element | null = null;
-    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (
-      this: Element,
-    ) {
-      scrolledEl = this;
-    });
+  it('when a category is selected, renders only that category section and updates the active rail item', () => {
     const { instance } = mountModal();
     instance.open();
     flushSync();
 
     const pane = target.querySelector<HTMLElement>('.detail-pane')!;
-    const midiButton = categoryButton('MIDI controller');
-    midiButton.click();
-    flushSync();
-
-    expect(scrolledEl).toBe(pane.querySelector('[data-section="midi"]'));
-    expect(midiButton.getAttribute('aria-current')).toBe('page');
-    expect(
-      categoryButton('Audio & output').getAttribute('aria-current'),
-    ).toBeNull();
-
-    // Stacked pane preserved: every section stays rendered, nothing hides.
-    const sections = pane.querySelectorAll<HTMLElement>(
-      'section[data-section]',
+    expect(pane.querySelectorAll('section[data-section]').length).toBe(1);
+    expect(pane.querySelector('[data-section="audio"]')).not.toBeNull();
+    expect(categoryButton('Audio & output').getAttribute('aria-current')).toBe(
+      'page',
     );
-    expect(sections.length).toBe(5);
-    for (const section of sections) {
-      expect(section.hasAttribute('hidden')).toBe(false);
-    }
-    expect(pane.querySelector('#settings-output-select')).not.toBeNull();
-  });
 
-  it('when the detail pane is scrolled manually, moves the rail highlight through every populated section', () => {
-    const { instance } = mountModal();
-    instance.open();
-    flushSync();
-
-    // Scroll positions against the measured 1280×800 geometry (123px
-    // overflow), each landing the sweeping trigger line inside a different
-    // section. Every populated section must be reachable by wheel-scroll,
-    // not only by rail click.
-    const cases: Array<[number, string]> = [
-      [0, 'Audio & output'],
-      [37, 'MIDI controller'],
-      [74, 'Practice defaults'],
-      [92, 'Appearance'],
-      [111, 'Library & backups'],
-      [123, 'Library & backups'],
+    const cases: Array<[string, string]> = [
+      ['MIDI controller', 'midi'],
+      ['Practice defaults', 'practice'],
+      ['Appearance', 'appearance'],
+      ['Library & backups', 'library'],
+      ['Audio & output', 'audio'],
     ];
-    for (const [scrollTop, expectedLabel] of cases) {
-      const pane = stubPaneLayout(measuredLayout(scrollTop));
-      pane.dispatchEvent(new Event('scroll'));
+
+    for (const [label, sectionId] of cases) {
+      const button = categoryButton(label);
+      button.click();
       flushSync();
 
-      expect(categoryButton(expectedLabel).getAttribute('aria-current')).toBe(
-        'page',
+      const sections = pane.querySelectorAll<HTMLElement>(
+        'section[data-section]',
       );
-      for (const button of target.querySelectorAll('.category-btn')) {
-        if (button.textContent?.trim() !== expectedLabel) {
-          expect(button.getAttribute('aria-current')).toBeNull();
+      expect(sections.length).toBe(1);
+      expect(sections[0].dataset.section).toBe(sectionId);
+      expect(button.getAttribute('aria-current')).toBe('page');
+      for (const other of target.querySelectorAll('.category-btn')) {
+        if (other !== button) {
+          expect(other.getAttribute('aria-current')).toBeNull();
         }
       }
     }
   });
 
-  it('when a rail category is clicked, keeps the clicked highlight even when the pane scroll event follows', () => {
-    const { instance } = mountModal();
-    instance.open();
-    flushSync();
-
-    categoryButton('Practice defaults').click();
-    flushSync();
-    expect(
-      categoryButton('Practice defaults').getAttribute('aria-current'),
-    ).toBe('page');
-
-    // The click's programmatic scroll clamps at the pane bottom (short
-    // overflow), where the position-derived section is Library; the
-    // suppression window must keep the clicked highlight.
-    const pane = stubPaneLayout(measuredLayout(123));
-    pane.dispatchEvent(new Event('scroll'));
-    flushSync();
-
-    expect(
-      categoryButton('Practice defaults').getAttribute('aria-current'),
-    ).toBe('page');
-    expect(
-      categoryButton('Library & backups').getAttribute('aria-current'),
-    ).toBeNull();
-  });
-
-  it('when the user scrolls after a rail click, the highlight follows the scroll position again', () => {
-    const { instance } = mountModal();
-    instance.open();
-    flushSync();
-
-    categoryButton('Practice defaults').click();
-    flushSync();
-
-    // A wheel interaction inside the pane re-enables the scroll-spy
-    // handler immediately, ahead of the scroll it causes.
-    const pane = stubPaneLayout(measuredLayout(0));
-    pane.dispatchEvent(new Event('wheel', { bubbles: true }));
-    pane.dispatchEvent(new Event('scroll'));
-    flushSync();
-
-    expect(categoryButton('Audio & output').getAttribute('aria-current')).toBe(
-      'page',
-    );
-    expect(
-      categoryButton('Practice defaults').getAttribute('aria-current'),
-    ).toBeNull();
-  });
-
-  it('when the pane is scrolled by keyboard after a rail click, the highlight follows the scroll position once the fallback window elapses', () => {
-    vi.useFakeTimers();
-    try {
-      const { instance } = mountModal();
-      instance.open();
-      flushSync();
-
-      categoryButton('Practice defaults').click();
-      flushSync();
-
-      // Keyboard-driven scrolls fire no wheel or pointer events, so the
-      // scroll-spy stays suppressed until the 250ms fallback timer lifts it.
-      const pane = stubPaneLayout(measuredLayout(0));
-      pane.dispatchEvent(new Event('scroll'));
-      flushSync();
-      expect(
-        categoryButton('Practice defaults').getAttribute('aria-current'),
-      ).toBe('page');
-
-      vi.advanceTimersByTime(250);
-      pane.dispatchEvent(new Event('scroll'));
-      flushSync();
-
-      expect(
-        categoryButton('Audio & output').getAttribute('aria-current'),
-      ).toBe('page');
-      expect(
-        categoryButton('Practice defaults').getAttribute('aria-current'),
-      ).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('when the pane has no scrollable range, keeps the current highlight on scroll events', () => {
-    vi.useFakeTimers();
-    try {
-      const { instance } = mountModal();
-      instance.open();
-      flushSync();
-
-      categoryButton('MIDI controller').click();
-      flushSync();
-      // Let the click's suppression window expire so the scroll handler is
-      // live again, then fire a scroll event against a pane whose content
-      // fits entirely (no position-derived highlight exists).
-      vi.advanceTimersByTime(300);
-      const pane = stubPaneLayout({
-        scrollTop: 0,
-        clientHeight: MEASURED_CLIENT_HEIGHT,
-        scrollHeight: MEASURED_CLIENT_HEIGHT,
-        sectionTops: MEASURED_CONTENT_TOPS,
-      });
-      pane.dispatchEvent(new Event('scroll'));
-      flushSync();
-
-      expect(
-        categoryButton('MIDI controller').getAttribute('aria-current'),
-      ).toBe('page');
-      expect(
-        categoryButton('Audio & output').getAttribute('aria-current'),
-      ).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('when the library category is selected, scrolls the pane to the library section and shows its backup controls', () => {
-    let scrolledEl: Element | null = null;
-    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (
-      this: Element,
-    ) {
-      scrolledEl = this;
-    });
+  it('when the library category is selected, shows its backup controls', () => {
     const { instance } = mountModal();
     instance.open();
     flushSync();
@@ -475,7 +266,6 @@ describe('SettingsModal', () => {
     categoryButton('Library & backups').click();
     flushSync();
 
-    expect(scrolledEl).toBe(pane.querySelector('[data-section="library"]'));
     expect(
       categoryButton('Library & backups').getAttribute('aria-current'),
     ).toBe('page');
@@ -490,7 +280,7 @@ describe('SettingsModal', () => {
     expect(labels).toContain('Import…');
   });
 
-  it('shows the current audio settings and persisted default volumes when the dialog is opened', () => {
+  it('shows the current audio settings and persisted default volumes in their respective categories', () => {
     const { instance } = mountModal({
       mixer: { ...baseMixer, cue_muted: true },
       clickSound: 'Soft',
@@ -530,9 +320,14 @@ describe('SettingsModal', () => {
     expect(
       target.querySelector('.status-dot')?.classList.contains('is-connected'),
     ).toBe(true);
+    expect(audioSection.querySelector('#settings-track-volume')).toBeNull();
+    expect(audioSection.querySelector('#settings-cue-volume')).toBeNull();
 
-    // The default-volume sliders live in the Practice defaults section and
+    // The default-volume sliders live in the Practice defaults category and
     // render the persisted defaults, not the live mixer values.
+    categoryButton('Practice defaults').click();
+    flushSync();
+
     const practiceSection = target.querySelector<HTMLElement>(
       '[data-section="practice"]',
     )!;
@@ -546,17 +341,12 @@ describe('SettingsModal', () => {
     ];
     expect(muteButtons[0].getAttribute('aria-pressed')).toBe('false');
     expect(muteButtons[1].getAttribute('aria-pressed')).toBe('true');
-
-    // The audio section no longer carries the volume sliders (positive
-    // control above: the same ids render inside the practice section).
     expect(
       practiceSection.querySelector('#settings-track-volume'),
     ).not.toBeNull();
     expect(
       practiceSection.querySelector('#settings-cue-volume'),
     ).not.toBeNull();
-    expect(audioSection.querySelector('#settings-track-volume')).toBeNull();
-    expect(audioSection.querySelector('#settings-cue-volume')).toBeNull();
   });
 
   it('preserves a second default track volume edit even if the first save resolves before the second', async () => {
@@ -572,6 +362,8 @@ describe('SettingsModal', () => {
     });
     const { instance } = mountModal({ onDefaultVolumeChange });
     instance.open();
+    flushSync();
+    categoryButton('Practice defaults').click();
     flushSync();
 
     const slider = target.querySelector<HTMLInputElement>(
@@ -620,6 +412,8 @@ describe('SettingsModal', () => {
     });
     const { instance } = mountModal({ onDefaultVolumeChange });
     instance.open();
+    flushSync();
+    categoryButton('Practice defaults').click();
     flushSync();
 
     const slider = target.querySelector<HTMLInputElement>(
