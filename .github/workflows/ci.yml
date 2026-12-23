@@ -6,6 +6,21 @@ on:
     tags:
       - 'v*.*.*'
       - 'practice-bench-v*.*.*'
+    paths:
+      - 'src/**'
+      - 'e2e/**'
+      - 'public/**'
+      - 'shared/**'
+      - 'src-tauri/**'
+      - 'index.html'
+      - 'vite.config.*'
+      - 'vitest.config.*'
+      - 'playwright.config.*'
+      - 'svelte.config.*'
+      - 'tsconfig*.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/**'
   pull_request:
   workflow_dispatch:
 
@@ -57,9 +72,7 @@ jobs:
                 RUST=true
                 FRONTEND=true
                 ;;
-              *.md|docs/*|design/*|.github/ISSUE_TEMPLATE/*|.github/PULL_REQUEST_TEMPLATE.md|LICENSE)
-                ;;
-              *)
+              src/*|e2e/*|public/*|index.html|vite.config.*|vitest.config.*|playwright.config.*|svelte.config.*|tsconfig*.json)
                 FRONTEND=true
                 ;;
             esac
