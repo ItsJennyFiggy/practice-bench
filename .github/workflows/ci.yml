@@ -3,7 +3,11 @@ name: CI
 on:
   push:
     branches: [main]
+    tags:
+      - 'v*.*.*'
+      - 'practice-bench-v*.*.*'
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -13,7 +17,64 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+      rust: ${{ steps.filter.outputs.rust }}
+      rust_os_matrix: ${{ steps.filter.outputs.rust_os_matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        with:
+          fetch-depth: 2
+      - id: filter
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "frontend=true" >> "$GITHUB_OUTPUT"
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo 'rust_os_matrix=["ubuntu-latest","macos-latest"]' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED_FILES=$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD || true)
+          if [ -z "$CHANGED_FILES" ]; then
+            echo "frontend=true" >> "$GITHUB_OUTPUT"
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo 'rust_os_matrix=["ubuntu-latest","macos-latest"]' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          FRONTEND=false
+          RUST=false
+
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+
+            case "$file" in
+              src-tauri/*|shared/*|package.json|package-lock.json|.github/workflows/*)
+                RUST=true
+                FRONTEND=true
+                ;;
+              *.md|docs/*|design/*|.github/ISSUE_TEMPLATE/*|.github/PULL_REQUEST_TEMPLATE.md|LICENSE)
+                ;;
+              *)
+                FRONTEND=true
+                ;;
+            esac
+          done <<< "$CHANGED_FILES"
+
+          echo "frontend=$FRONTEND" >> "$GITHUB_OUTPUT"
+          echo "rust=$RUST" >> "$GITHUB_OUTPUT"
+          if [ "$RUST" = "true" ]; then
+            echo 'rust_os_matrix=["ubuntu-latest","macos-latest"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'rust_os_matrix=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
+          fi
+
   frontend:
+    needs: changes
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -23,11 +84,16 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run format:check
-      - run: npm run check
-      - run: npm test
-      - run: npm run build
+      - if: needs.changes.outputs.frontend == 'true'
+        run: npm run check
+      - if: needs.changes.outputs.frontend == 'true'
+        run: npm test
+      - if: needs.changes.outputs.frontend == 'true'
+        run: npm run build
 
   e2e:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,31 +106,44 @@ jobs:
       - run: npm run test:e2e
 
   rust:
+    needs: changes
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(needs.changes.outputs.rust_os_matrix) }}
     runs-on: ${{ matrix.os }}
     steps:
+      - name: Skip Rust checks (no relevant changes)
+        if: needs.changes.outputs.rust != 'true'
+        run: echo "No Rust, Tauri, shared, or CI workflow changes detected; skipping Rust build and tests."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.rust == 'true'
       - name: Install Tauri Linux dependencies
-        if: runner.os == 'Linux'
+        if: needs.changes.outputs.rust == 'true' && runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev libasound2-dev
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: needs.changes.outputs.rust == 'true'
         with:
           node-version: '24'
           cache: npm
-      - run: npm ci && npm run build
+      - if: needs.changes.outputs.rust == 'true'
+        run: npm ci && npm run build
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        if: needs.changes.outputs.rust == 'true'
         with:
           toolchain: stable
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: needs.changes.outputs.rust == 'true'
         with:
           workspaces: src-tauri -> target
-      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
-      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
-      - run: cargo check --manifest-path src-tauri/Cargo.toml --locked --features custom-protocol
+      - if: needs.changes.outputs.rust == 'true'
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+      - if: needs.changes.outputs.rust == 'true'
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+      - if: needs.changes.outputs.rust == 'true'
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - if: needs.changes.outputs.rust == 'true'
+        run: cargo check --manifest-path src-tauri/Cargo.toml --locked --features custom-protocol
