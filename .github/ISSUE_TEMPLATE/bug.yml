@@ -1,0 +1,56 @@
+name: Bug report
+type: Bug
+description: Report unexpected behavior in PracticeBench
+body:
+  - type: textarea
+    id: observable-problem
+    attributes:
+      label: Observable problem
+      description: Describe what actually happened in plain user-facing terms.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected-behavior
+    attributes:
+      label: Expected behavior
+      description: Describe what should have happened instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction-steps
+    attributes:
+      label: Reproduction steps
+      description: List the steps needed to reproduce the issue.
+      placeholder: |
+        1. Open ...
+        2. Trigger ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Select the primary area affected.
+      options:
+        - audio
+        - midi
+        - library
+        - commands
+        - ui
+        - docs
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment & hardware context
+      description: Optional details about your OS, USB Audio/MIDI device if relevant, and whether this occurred with mocked or real hardware.
+      placeholder: |
+        - OS:
+        - USB Audio / MIDI device:
+        - Setup: mocked / real hardware

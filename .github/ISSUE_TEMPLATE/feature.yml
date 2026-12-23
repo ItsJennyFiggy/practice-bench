@@ -1,0 +1,55 @@
+name: Feature request
+type: Feature
+description: Propose a new user-facing capability
+body:
+  - type: textarea
+    id: user-outcome
+    attributes:
+      label: User outcome / problem
+      description: Describe the problem to solve and the user-visible outcome you want.
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance-criteria
+    attributes:
+      label: Observable acceptance criteria
+      description: List verifiable, user-facing criteria that show when this feature is complete.
+      placeholder: |
+        - When ..., ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of scope
+      description: Note anything explicitly excluded from this request.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Select the primary area affected.
+      options:
+        - audio
+        - midi
+        - library
+        - commands
+        - ui
+        - docs
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: verification-notes
+    attributes:
+      label: Verification notes
+      description: Check the verification steps expected for this feature.
+      options:
+        - label: Unit / integration tests
+        - label: Playwright E2E
+        - label: '`1280×800` screenshot check against `design/DESIGN_DELTAS.md`'
+        - label: Physical USB Audio/MIDI pass per `docs/HARDWARE_CHECKLIST.md`
