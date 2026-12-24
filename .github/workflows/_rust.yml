@@ -3,6 +3,9 @@ name: Rust
 on:
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
   rust:
     strategy:

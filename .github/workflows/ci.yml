@@ -6,6 +6,8 @@ on:
     tags:
       - 'v*.*.*'
       - 'practice-bench-v*.*.*'
+    # Keep in sync with the `case "$file"` block in the `changes` job when
+    # adding new top-level config or script paths.
     paths:
       - 'src/**'
       - 'e2e/**'
@@ -44,8 +46,10 @@ jobs:
         with:
           fetch-depth: 2
       - id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
+          if [ "$EVENT_NAME" != "pull_request" ]; then
             echo "frontend=true" >> "$GITHUB_OUTPUT"
             echo "rust=true" >> "$GITHUB_OUTPUT"
             exit 0
@@ -64,6 +68,8 @@ jobs:
           while IFS= read -r file; do
             [ -z "$file" ] && continue
 
+            # Keep in sync with `on.push.paths` above when adding new top-level
+            # config or script paths.
             case "$file" in
               src-tauri/*|shared/*|package.json|package-lock.json|.github/workflows/*)
                 RUST=true
@@ -103,6 +109,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Verify required CI results
+        env:
+          RESULT_CHANGES: ${{ needs.changes.result }}
+          RESULT_FORMAT: ${{ needs.format.result }}
+          RESULT_FRONTEND: ${{ needs.frontend.result }}
+          RESULT_E2E: ${{ needs.e2e.result }}
+          RESULT_RUST: ${{ needs.rust.result }}
+          OUT_FRONTEND: ${{ needs.changes.outputs.frontend }}
+          OUT_RUST: ${{ needs.changes.outputs.rust }}
         run: |
           check_required() {
             local name="$1"
@@ -122,12 +136,25 @@ jobs:
             fi
           }
 
+          check_bool() {
+            local name="$1"
+            local value="$2"
+            if [ "$value" != "true" ] && [ "$value" != "false" ]; then
+              echo "::error::Output 'changes.$name' must be 'true' or 'false', got: '$value'"
+              FAILED=1
+            fi
+          }
+
           FAILED=0
-          check_required "changes" "${{ needs.changes.result }}"
-          check_required "format" "${{ needs.format.result }}"
-          check_optional "frontend" "${{ needs.frontend.result }}"
-          check_optional "e2e" "${{ needs.e2e.result }}"
-          check_optional "rust" "${{ needs.rust.result }}"
+          check_required "changes" "$RESULT_CHANGES"
+          check_required "format" "$RESULT_FORMAT"
+          if [ "$RESULT_CHANGES" = "success" ]; then
+            check_bool "frontend" "$OUT_FRONTEND"
+            check_bool "rust" "$OUT_RUST"
+          fi
+          check_optional "frontend" "$RESULT_FRONTEND"
+          check_optional "e2e" "$RESULT_E2E"
+          check_optional "rust" "$RESULT_RUST"
 
           if [ "$FAILED" -ne 0 ]; then
             exit 1
