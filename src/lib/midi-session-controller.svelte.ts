@@ -304,11 +304,11 @@ export class MidiSessionController {
     // interactive choice made while the read was hung.
     void (async () => {
       const hydration = this.#settings.hydrate();
-      const hydrationTimedOut = await Promise.race([
-        hydration.then(() => false),
-        new Promise<true>((resolve) => {
+      const applied = await Promise.race([
+        hydration,
+        new Promise<null>((resolve) => {
           this.#hydrationStartupTimer = setTimeout(
-            () => resolve(true),
+            () => resolve(null),
             SETTINGS_HYDRATION_STARTUP_TIMEOUT_MS,
           );
         }),
@@ -320,28 +320,42 @@ export class MidiSessionController {
       if (this.#disposed) {
         return;
       }
-      if (!hydrationTimedOut) {
-        await this.#midi.applyHydratedChordWindow(this.#settings.chordWindowMs);
-        if (this.#disposed) {
-          return;
+      if (applied !== null) {
+        const {
+          chordWindowMs,
+          defaultTrackVolume,
+          defaultCueVolume,
+          preferredPort,
+        } = this.#settings;
+        if (applied.chordWindowMs) {
+          await this.#midi.applyHydratedChordWindow(chordWindowMs);
+          if (this.#disposed) {
+            return;
+          }
         }
-        // Persisted practice defaults apply over the factory mixer at
-        // startup, best-effort like the chord window above.
-        await this.#audioSettings.applyHydratedDefaultVolumes(
-          this.#settings.defaultTrackVolume,
-          this.#settings.defaultCueVolume,
-        );
-        if (this.#disposed) {
-          return;
+        if (applied.defaultTrackVolume || applied.defaultCueVolume) {
+          // Persisted practice defaults apply over the factory mixer at
+          // startup, best-effort like the chord window above.
+          await this.#audioSettings.applyHydratedDefaultVolumes(
+            defaultTrackVolume,
+            defaultCueVolume,
+            {
+              applyTrack: applied.defaultTrackVolume,
+              applyCue: applied.defaultCueVolume,
+            },
+          );
+          if (this.#disposed) {
+            return;
+          }
         }
-        if (this.#settings.preferredPort !== null) {
+        if (applied.preferredPort && preferredPort !== null) {
           // Pushing the saved preference through port selection sets the
           // runtime preference and immediately reconciles (connecting when the
           // port is present); a failure here must not abort startup.
-          await this.#midi
-            .selectPort(this.#settings.preferredPort)
-            .catch(() => {});
+          await this.#midi.applyHydratedPreferredPort(preferredPort);
         }
+      } else {
+        this.#settings.clearLoading();
       }
       if (this.#disposed) {
         return;

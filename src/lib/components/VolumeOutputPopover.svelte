@@ -26,6 +26,7 @@
     mixer: MixerSettings;
     defaultTrackVolume?: number;
     defaultCueVolume?: number;
+    loadingDefaults?: boolean;
     clickSound: ClickSound;
     outputDevices: AudioOutputDeviceInfo[];
     preferredDevice: string | null;
@@ -41,6 +42,7 @@
     mixer,
     defaultTrackVolume = DEFAULT_TRACK_VOLUME,
     defaultCueVolume = DEFAULT_CUE_VOLUME,
+    loadingDefaults = false,
     clickSound,
     outputDevices,
     preferredDevice,
@@ -69,8 +71,9 @@
   let clampedDefaultTrackVolume = $derived(clamp01(defaultTrackVolume));
   let clampedDefaultCueVolume = $derived(clamp01(defaultCueVolume));
   let canResetVolumes = $derived(
-    Math.abs(effectiveTrackVolume - clampedDefaultTrackVolume) > 0.001 ||
-      Math.abs(effectiveCueVolume - clampedDefaultCueVolume) > 0.001,
+    !loadingDefaults &&
+      (Math.abs(effectiveTrackVolume - clampedDefaultTrackVolume) > 0.001 ||
+        Math.abs(effectiveCueVolume - clampedDefaultCueVolume) > 0.001),
   );
 
   let uniqueOutputDevices = $derived.by(() => {
@@ -385,6 +388,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: var(--space-xs);
     border-bottom: 1px solid var(--color-border-subtle);
     padding-bottom: var(--space-xs);
   }
@@ -396,14 +400,15 @@
     font-weight: 600;
     letter-spacing: 0.06em;
     text-transform: uppercase;
+    white-space: nowrap;
     color: var(--color-ink-subtle);
   }
 
   .reset-defaults-btn {
-    height: 20px;
+    height: 24px;
     padding: 0 var(--space-xs);
     border: 1px solid var(--color-border-subtle);
-    border-radius: var(--radius-xs);
+    border-radius: var(--radius-sm);
     background: var(--color-surface-panel);
     color: var(--color-ink-muted);
     font-family: var(--font-sans);

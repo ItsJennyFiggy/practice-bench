@@ -9,6 +9,8 @@
     preferredPort: string | null;
     chordWindowMs: number;
     loadingPorts?: boolean;
+    loadingPreferredPort?: boolean;
+    loadingChordWindow?: boolean;
     onSelectPort: (portName: string | null) => Promise<void> | void;
     onDisconnectPort: () => Promise<void> | void;
     onRefreshPorts: () => Promise<void> | void;
@@ -21,6 +23,8 @@
     preferredPort,
     chordWindowMs,
     loadingPorts = false,
+    loadingPreferredPort = false,
+    loadingChordWindow = false,
     onSelectPort,
     onDisconnectPort,
     onRefreshPorts,
@@ -54,7 +58,7 @@
 >
   <h3 class="section-header">MIDI controller</h3>
 
-  <div class="row">
+  <div class="row" aria-busy={loadingPreferredPort || undefined}>
     <label class="row-label" for="settings-midi-port-select">
       Input port
     </label>
@@ -110,7 +114,11 @@
     </div>
   </div>
 
-  <ChordWindowControl value={chordWindowMs} onChange={onChordWindowChange} />
+  <ChordWindowControl
+    value={chordWindowMs}
+    loading={loadingChordWindow}
+    onChange={onChordWindowChange}
+  />
 </section>
 
 <style>

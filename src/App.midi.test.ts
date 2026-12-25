@@ -1374,6 +1374,90 @@ describe('App MIDI session, dispatch, startup, and hot-plug behavior', () => {
         );
       });
     });
+
+    it('when the user adjusts live track volume before startup settings finish loading, keeps the live track volume while applying the saved cue volume', async () => {
+      const settingsRead = deferred<Record<string, string>>();
+      apiMocks.listSettings.mockReturnValue(settingsRead.promise);
+
+      mounted = mount(App, { target });
+      flushSync();
+
+      // Adjust live track volume in the Transport Dock popover while startup settings are still loading.
+      target.querySelector<HTMLButtonElement>('#volume-btn')!.click();
+      await tick();
+      const dockSlider = target.querySelector<HTMLInputElement>(
+        '#track-volume-slider',
+      )!;
+      dockSlider.value = '0.25';
+      dockSlider.dispatchEvent(new Event('input', { bubbles: true }));
+
+      await vi.waitFor(() => {
+        expect(apiMocks.setMixer).toHaveBeenCalledWith(
+          expect.objectContaining({ track_volume: 0.25 }),
+        );
+      });
+      apiMocks.setMixer.mockClear();
+
+      settingsRead.resolve({
+        'practice.defaultTrackVolume': '0.9',
+        'practice.defaultCueVolume': '0.35',
+      });
+
+      await vi.waitFor(() => {
+        expect(apiMocks.setMixer).toHaveBeenCalledWith(
+          expect.objectContaining({ track_volume: 0.25, cue_volume: 0.35 }),
+        );
+      });
+      expect(apiMocks.setMixer).not.toHaveBeenCalledWith(
+        expect.objectContaining({ track_volume: 0.9 }),
+      );
+    });
+
+    it('when the user changes the chord window before startup settings finish loading, keeps the chosen window while still connecting the saved preferred port', async () => {
+      const settingsRead = deferred<Record<string, string>>();
+      apiMocks.listSettings.mockReturnValue(settingsRead.promise);
+      apiMocks.listMidiPorts.mockResolvedValue(['Nord Stage']);
+
+      mounted = mount(App, { target });
+      flushSync();
+
+      target.querySelector<HTMLButtonElement>('#settings-btn')!.click();
+      flushSync();
+      [...target.querySelectorAll<HTMLButtonElement>('.category-btn')]
+        .find((button) => button.textContent?.trim() === 'MIDI controller')!
+        .click();
+      flushSync();
+
+      target
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Increase chord window"]',
+        )!
+        .click();
+
+      await vi.waitFor(() => {
+        expect(apiMocks.setSetting).toHaveBeenCalledWith(
+          'midi.chordWindowMs',
+          '90',
+        );
+        expect(apiMocks.setMidiChordWindow).toHaveBeenCalledWith(90);
+      });
+      apiMocks.setMidiChordWindow.mockClear();
+
+      settingsRead.resolve({
+        'midi.chordWindowMs': '250',
+        'midi.preferredPort': 'Nord Stage',
+      });
+
+      await vi.waitFor(() => {
+        expect(apiMocks.selectMidiPort).toHaveBeenCalledWith('Nord Stage');
+      });
+      expect(apiMocks.setMidiChordWindow).not.toHaveBeenCalled();
+      expect(
+        target
+          .querySelector<HTMLElement>('[role="spinbutton"]')
+          ?.textContent?.trim(),
+      ).toBe('90 ms');
+    });
   });
 
   describe('background MIDI hot-plug polling', () => {

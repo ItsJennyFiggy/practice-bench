@@ -26,7 +26,11 @@
   import { createLibraryStore } from './lib/stores/library.svelte';
   import { createMidiBindingsStore } from './lib/stores/midi-bindings.svelte';
   import { createMidiStore } from './lib/stores/midi.svelte';
-  import { createSettingsStore } from './lib/stores/settings.svelte';
+  import {
+    createSettingsStore,
+    DEFAULT_SETTINGS_LOADING,
+    type SettingFieldMap,
+  } from './lib/stores/settings.svelte';
   import { createTransportStore } from './lib/stores/transport.svelte';
   import {
     applyTheme,
@@ -187,6 +191,9 @@
   );
   let settingsDefaultCueVolume = $derived(
     preview ? preview.defaultCueVolume : settings.defaultCueVolume,
+  );
+  let settingsLoading = $derived<Readonly<SettingFieldMap<boolean>>>(
+    preview ? DEFAULT_SETTINGS_LOADING : settings.loading,
   );
   let showInspector = $derived(songs.length > 0 || midiMapOpen);
   let activeErrorMessage = $derived(
@@ -454,6 +461,8 @@
     {mixer}
     defaultTrackVolume={settingsDefaultTrackVolume}
     defaultCueVolume={settingsDefaultCueVolume}
+    loadingDefaults={settingsLoading.defaultTrackVolume ||
+      settingsLoading.defaultCueVolume}
     {clickSound}
     {outputDevices}
     {preferredDevice}
@@ -857,6 +866,7 @@
     loadingMidiPorts={preview === null && midi.loadingPorts}
     defaultTrackVolume={settingsDefaultTrackVolume}
     defaultCueVolume={settingsDefaultCueVolume}
+    {settingsLoading}
     {theme}
     onDefaultVolumeChange={handleDefaultVolumeChange}
     onSelectClickSound={handleSelectClickSound}

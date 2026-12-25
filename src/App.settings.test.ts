@@ -183,7 +183,7 @@ describe('App settings and reveal in Finder', () => {
           '0.35',
         );
       });
-      await tick();
+      await new Promise((resolve) => setTimeout(resolve, 0));
       expect(apiMocks.setMixer).not.toHaveBeenCalled();
 
       // Positive control: moving the live Track slider in the Transport Dock still updates the live mixer.
@@ -265,7 +265,7 @@ describe('App settings and reveal in Finder', () => {
           expect.objectContaining({ track_muted: true }),
         );
       });
-      await tick();
+      await new Promise((resolve) => setTimeout(resolve, 0));
       expect(apiMocks.setSetting).not.toHaveBeenCalled();
 
       // Positive control: updating default track volume in Settings still persists via setSetting.
@@ -357,6 +357,90 @@ describe('App settings and reveal in Finder', () => {
       await vi.waitFor(() => {
         expect(resetBtn.disabled).toBe(true);
       });
+    });
+
+    it('when Settings opens while initial settings are still loading, keeps controls interactive, marks only loading rows busy, and keeps an early edit after initial settings finish loading', async () => {
+      const settingsRead = deferred<Record<string, string>>();
+      apiMocks.listSettings.mockReturnValue(settingsRead.promise);
+
+      mounted = mount(App, { target });
+      flushSync();
+      openSettingsModal();
+      selectSettingsCategory('Practice defaults');
+
+      const trackSlider = settingsDialog().querySelector<HTMLInputElement>(
+        '#settings-track-volume',
+      )!;
+      const cueSlider = settingsDialog().querySelector<HTMLInputElement>(
+        '#settings-cue-volume',
+      )!;
+      const trackRow = trackSlider.closest('.row-line')!;
+      const cueRow = cueSlider.closest('.row-line')!;
+
+      expect(settingsDialog().getAttribute('aria-busy')).toBeNull();
+      expect(trackRow.getAttribute('aria-busy')).toBe('true');
+      expect(cueRow.getAttribute('aria-busy')).toBe('true');
+      expect(trackSlider.disabled).toBe(false);
+      expect(cueSlider.disabled).toBe(false);
+
+      // Edit track volume before initial settings finish loading.
+      trackSlider.value = '0.5';
+      trackSlider.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+
+      // Track row clears busy immediately while cue row stays busy until the read settles.
+      expect(trackRow.getAttribute('aria-busy')).toBeNull();
+      expect(cueRow.getAttribute('aria-busy')).toBe('true');
+
+      await vi.waitFor(() => {
+        expect(apiMocks.setSetting).toHaveBeenCalledWith(
+          'practice.defaultTrackVolume',
+          '0.5',
+        );
+      });
+
+      // Now finish the slow startup read with a conflicting track default and a saved cue default.
+      settingsRead.resolve({
+        'practice.defaultTrackVolume': '0.9',
+        'practice.defaultCueVolume': '0.35',
+      });
+
+      await vi.waitFor(() => {
+        expect(cueRow.getAttribute('aria-busy')).toBeNull();
+        const pcts = [
+          ...settingsDialog().querySelectorAll<HTMLElement>(
+            '[data-section="practice"] .pct',
+          ),
+        ].map((el) => el.textContent?.trim());
+        expect(pcts).toEqual(['50%', '35%']);
+      });
+    });
+
+    it('clears busy rows in Settings when startup settings take too long to load', async () => {
+      vi.useFakeTimers();
+      const settingsLoad = deferred<Record<string, string>>();
+      apiMocks.listSettings.mockReturnValue(settingsLoad.promise);
+
+      mounted = mount(App, { target });
+      flushSync();
+      openSettingsModal();
+      selectSettingsCategory('Practice defaults');
+
+      const trackRow = settingsDialog()
+        .querySelector('#settings-track-volume')!
+        .closest('.row-line')!;
+      const cueRow = settingsDialog()
+        .querySelector('#settings-cue-volume')!
+        .closest('.row-line')!;
+      expect(trackRow.getAttribute('aria-busy')).toBe('true');
+      expect(cueRow.getAttribute('aria-busy')).toBe('true');
+
+      // Advance past the 5-second startup wait bound while listSettings remains hung.
+      await vi.advanceTimersByTimeAsync(5000);
+      flushSync();
+
+      expect(trackRow.getAttribute('aria-busy')).toBeNull();
+      expect(cueRow.getAttribute('aria-busy')).toBeNull();
     });
 
     it('when an output device is chosen in the settings modal, requests that device selection', async () => {
