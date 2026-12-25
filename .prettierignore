@@ -4,6 +4,7 @@ coverage/
 src-tauri/target/
 src-tauri/gen/
 package-lock.json
+CHANGELOG.md
 DESIGN.md
 design/
 docs/archive/
