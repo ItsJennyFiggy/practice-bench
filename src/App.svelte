@@ -30,22 +30,14 @@
   import { createMidiCaptureSession } from './lib/midi-capture';
   import type { MidiMapScope } from './lib/midi-learn';
   import {
-    createEmptyPreviewMidiMapState,
-    createPreviewFixture,
-    resolvePreviewMode,
-    type PreviewFixture,
-    type PreviewMidiMapState,
-  } from './lib/preview-fixtures';
+    createPreviewSession,
+    type PreviewSession,
+  } from './lib/preview-session.svelte';
+  import { resolvePreviewMode } from './lib/preview-fixtures';
   import { createAudioSettingsStore } from './lib/stores/audio-settings.svelte';
   import { createLibraryStore } from './lib/stores/library.svelte';
-  import {
-    createMidiBindingsStore,
-    type EffectiveMidiBinding,
-  } from './lib/stores/midi-bindings.svelte';
-  import {
-    createMidiStore,
-    midiConnectedPortName,
-  } from './lib/stores/midi.svelte';
+  import { createMidiBindingsStore } from './lib/stores/midi-bindings.svelte';
+  import { createMidiStore } from './lib/stores/midi.svelte';
   import { createSettingsStore } from './lib/stores/settings.svelte';
   import { createTransportStore } from './lib/stores/transport.svelte';
   import {
@@ -105,8 +97,8 @@
     import.meta.env.DEV && typeof window !== 'undefined'
       ? resolvePreviewMode(window.location.search)
       : null;
-  const previewFixture: PreviewFixture | null = previewMode
-    ? createPreviewFixture(previewMode)
+  const preview: PreviewSession | null = previewMode
+    ? createPreviewSession(previewMode)
     : null;
 
   const library = createLibraryStore(api);
@@ -125,20 +117,12 @@
 
   let sidebarOpen = $state(true);
   let theme = $state<ThemeMode>(readStoredTheme());
-  let midiMapScope = $state<MidiMapScope>(
-    previewFixture?.midiMap?.scope ?? 'global',
-  );
-  let tracksBySongId = $state<Record<string, Track[]>>(
-    previewFixture ? previewFixture.tracksBySongId : {},
-  );
-  let offlineTrackIds = $state<Set<string>>(
-    previewFixture ? new Set(previewFixture.offlineTrackIds) : new Set(),
-  );
-  let selectedCheckpointId = $state<string | null>(
-    previewFixture ? previewFixture.activeCheckpointId : null,
-  );
+  let midiMapScope = $state<MidiMapScope>(preview?.midiMap?.scope ?? 'global');
+  let liveTracksBySongId = $state<Record<string, Track[]>>({});
+  let liveOfflineTrackIds = $state<Set<string>>(new Set());
+  let liveSelectedCheckpointId = $state<string | null>(null);
   let hoverTimeMs = $state<number | null>(null);
-  let displayPositionMs = $state<number>(previewFixture?.positionMs ?? 0);
+  let displayPositionMs = $state<number>(0);
   let isExternalDragOverStage = $state(false);
   let externalDropSongId = $state<string | null>(null);
   let siblingRelinks = $state<{
@@ -151,13 +135,6 @@
   let settingsOpen = $state(false);
   let settingsModalEl = $state<{ open: () => void } | null>(null);
   let dialogReturnTarget: HTMLElement | null = null;
-  let previewState = $state<PreviewFixture | null>(previewFixture);
-  /**
-   * Map Mode state preserved when a preview exits Map Mode, so re-entering
-   * restores the fixture's bindings, scope, and ports instead of rebuilding
-   * an empty map. Cleared once restored.
-   */
-  let stashedPreviewMidiMap: PreviewMidiMapState | null = null;
   let tracksSyncSeq = 0;
   let offlineSyncSeq = 0;
   let trackSelectSeq = 0;
@@ -177,54 +154,49 @@
     applyTheme(document.documentElement, theme);
   });
 
-  let songs = $derived<Song[]>(
-    previewState ? [...previewState.songs] : [...library.songs],
+  let songs = $derived<Song[]>(preview ? preview.songs : [...library.songs]);
+  let tracksBySongId = $derived<Record<string, Track[]>>(
+    preview ? preview.tracksBySongId : liveTracksBySongId,
+  );
+  let offlineTrackIds = $derived<Set<string>>(
+    preview ? preview.offlineTrackIds : liveOfflineTrackIds,
+  );
+  let selectedCheckpointId = $derived<string | null>(
+    preview ? preview.selectedCheckpointId : liveSelectedCheckpointId,
   );
   let activeSong = $derived<Song | null>(
-    previewState
-      ? (previewState.songs.find((s) => s.id === previewState?.activeSongId) ??
-          null)
-      : library.activeSong,
+    preview ? preview.activeSong : library.activeSong,
   );
   let activeTracks = $derived<Track[]>(
-    previewState && activeSong
-      ? [...(previewState.tracksBySongId[activeSong.id] ?? [])]
-      : [...library.tracks],
+    preview ? preview.activeTracks : [...library.tracks],
   );
   let activeTrack = $derived<Track | null>(
-    previewState && activeSong
-      ? ((previewState.tracksBySongId[activeSong.id] ?? []).find(
-          (t) => t.id === previewState?.activeTrackId,
-        ) ?? null)
-      : library.activeTrack,
+    preview ? preview.activeTrack : library.activeTrack,
   );
   let checkpoints = $derived<Checkpoint[]>(
-    previewState ? [...previewState.checkpoints] : [...library.checkpoints],
+    preview ? preview.checkpoints : [...library.checkpoints],
   );
   let isActiveTrackOffline = $derived(
-    activeTrack !== null && offlineTrackIds.has(activeTrack.id),
+    preview
+      ? preview.isActiveTrackOffline
+      : activeTrack !== null && offlineTrackIds.has(activeTrack.id),
   );
   let isTrackReady = $derived(
-    previewState
-      ? activeTrack !== null && !isActiveTrackOffline
+    preview
+      ? preview.isTrackReady
       : activeTrack !== null &&
           !isActiveTrackOffline &&
           !transport.loading &&
           transport.trackId === activeTrack.id,
   );
   let waveform = $derived(
-    previewState
-      ? previewState.waveform
-      : isTrackReady
-        ? transport.waveform
-        : null,
+    preview ? preview.waveform : isTrackReady ? transport.waveform : null,
   );
-  let isPlaying = $derived(
-    previewState ? previewState.isPlaying : transport.isPlaying,
-  );
+  let isPlaying = $derived(preview ? preview.isPlaying : transport.isPlaying);
+  let positionMs = $derived(preview ? preview.positionMs : displayPositionMs);
   let durationMs = $derived(
-    previewState
-      ? previewState.durationMs
+    preview
+      ? preview.durationMs
       : !isTrackReady
         ? 0
         : transport.durationMs > 0
@@ -241,60 +213,49 @@
       : null,
   );
   let mixer = $derived<MixerSettings>(
-    previewState ? previewState.mixer : audioSettings.mixer,
+    preview ? preview.mixer : audioSettings.mixer,
   );
   let clickSound = $derived<ClickSound>(
-    previewState ? previewState.clickSound : audioSettings.clickSound,
+    preview ? preview.clickSound : audioSettings.clickSound,
   );
   let outputDevices = $derived(
-    previewState
-      ? [...previewState.outputDevices]
-      : [...audioSettings.outputDevices],
+    preview ? preview.outputDevices : [...audioSettings.outputDevices],
   );
   let preferredDevice = $derived(
-    previewState ? previewState.preferredDevice : audioSettings.preferredDevice,
+    preview ? preview.preferredDevice : audioSettings.preferredDevice,
   );
   let activeOutput = $derived(
-    previewState ? previewState.activeOutput : audioSettings.activeOutput,
+    preview ? preview.activeOutput : audioSettings.activeOutput,
   );
-  let previewMidiMap = $derived(previewState?.midiMap ?? null);
   let midiMapOpen = $derived(
-    previewMidiMap !== null || midiBindings.mapModeActive,
+    preview ? preview.midiMapOpen : midiBindings.mapModeActive,
   );
   let midiEffectiveBindings = $derived(
-    previewMidiMap?.bindings ??
-      previewState?.dispatchBindings ??
-      midiBindings.effectiveBindings,
+    preview?.midiEffectiveBindings ?? midiBindings.effectiveBindings,
   );
   let midiArmedTarget = $derived(
-    previewMidiMap ? previewMidiMap.armedTarget : midiBindings.armedTarget,
+    preview ? preview.midiArmedTarget : midiBindings.armedTarget,
   );
   // Bottom-bar MIDI status: Map Mode reads the fixture map's connection,
   // other previews read the fixture's own connection state, and production
   // reads the midi store — so the normal-mode status block and its dispatch
   // flash stay truthful in every mode without a backend.
   let midiConnectedPort = $derived(
-    previewMidiMap
-      ? midiConnectedPortName(previewMidiMap.connectionState)
-      : previewState
-        ? midiConnectedPortName(previewState.midiConnectionState)
-        : midi.connectedPort,
+    preview ? preview.midiConnectedPort : midi.connectedPort,
   );
   // Settings-modal MIDI state: preview fixtures carry their own hardware
   // fixture, production reads the midi store.
   let settingsMidiPorts = $derived(
-    previewState ? [...previewState.midiPorts] : [...midi.ports],
+    preview ? preview.midiPorts : [...midi.ports],
   );
   let settingsMidiConnectedPort = $derived(
-    previewState
-      ? midiConnectedPortName(previewState.midiConnectionState)
-      : midi.connectedPort,
+    preview ? preview.settingsMidiConnectedPort : midi.connectedPort,
   );
   let settingsMidiPreferredPort = $derived(
-    previewState ? previewState.midiPreferredPort : midi.preferredPort,
+    preview ? preview.midiPreferredPort : midi.preferredPort,
   );
   let settingsChordWindowMs = $derived(
-    previewState ? previewState.chordWindowMs : midi.chordWindowMs,
+    preview ? preview.chordWindowMs : midi.chordWindowMs,
   );
   // Action-bar echo text for the active dispatch feedback (DESIGN.md — Active MIDI Trigger):
   // the bottom bar's left slot momentarily shows the trigger instead of the
@@ -310,12 +271,10 @@
   // Settings-modal practice defaults: preview fixtures carry their own
   // persisted-default fixture, production reads the settings store.
   let settingsDefaultTrackVolume = $derived(
-    previewState
-      ? previewState.defaultTrackVolume
-      : settings.defaultTrackVolume,
+    preview ? preview.defaultTrackVolume : settings.defaultTrackVolume,
   );
   let settingsDefaultCueVolume = $derived(
-    previewState ? previewState.defaultCueVolume : settings.defaultCueVolume,
+    preview ? preview.defaultCueVolume : settings.defaultCueVolume,
   );
   let midiBoundActions = $derived(
     midiEffectiveBindings
@@ -327,17 +286,16 @@
       midiBindings.activeSongId === (activeSong?.id ?? null),
   );
   let midiBindingsStatus = $derived<'ready' | 'loading' | 'error'>(
-    previewMidiMap !== null
-      ? 'ready'
-      : midiBindingsSynced
+    preview?.midiBindingsStatus ??
+      (midiBindingsSynced
         ? 'ready'
         : !midiBindings.loading && midiBindings.error !== null
           ? 'error'
-          : 'loading',
+          : 'loading'),
   );
   let showInspector = $derived(songs.length > 0 || midiMapOpen);
   let activeErrorMessage = $derived(
-    previewState
+    preview
       ? null
       : (actionErrorMessage ??
           library.error?.message ??
@@ -392,11 +350,8 @@
   async function handleUpdateMixer(
     patch: Partial<MixerSettings>,
   ): Promise<void> {
-    if (previewState) {
-      previewState = {
-        ...previewState,
-        mixer: { ...previewState.mixer, ...patch },
-      };
+    if (preview) {
+      preview.updateMixer(patch);
       return;
     }
     await audioSettings.updateMixer(patch);
@@ -412,14 +367,8 @@
   async function handleDefaultVolumeChange(
     patch: Partial<Pick<MixerSettings, 'track_volume' | 'cue_volume'>>,
   ): Promise<void> {
-    if (previewState) {
-      previewState = {
-        ...previewState,
-        defaultTrackVolume:
-          patch.track_volume ?? previewState.defaultTrackVolume,
-        defaultCueVolume: patch.cue_volume ?? previewState.defaultCueVolume,
-        mixer: { ...previewState.mixer, ...patch },
-      };
+    if (preview) {
+      preview.updateDefaultVolume(patch);
       return;
     }
     if (patch.track_volume !== undefined) {
@@ -432,8 +381,8 @@
   }
 
   async function handleSelectClickSound(sound: ClickSound): Promise<void> {
-    if (previewState) {
-      previewState = { ...previewState, clickSound: sound };
+    if (preview) {
+      preview.selectClickSound(sound);
       return;
     }
     await audioSettings.setClickSound(sound);
@@ -442,21 +391,15 @@
   async function handleSelectOutputDevice(
     deviceName: string | null,
   ): Promise<void> {
-    if (previewState) {
-      previewState = { ...previewState, preferredDevice: deviceName };
+    if (preview) {
+      preview.selectOutputDevice(deviceName);
       return;
     }
     await audioSettings.selectOutputDevice(deviceName);
   }
 
-  async function handleRefreshOutputDevices(): Promise<void> {
-    if (!previewState) {
-      await audioSettings.refreshOutputDevices();
-    }
-  }
-
   function handleRevealInFinder(path: string): void {
-    if (previewState) {
+    if (preview) {
       return;
     }
     clearAllErrors();
@@ -465,17 +408,11 @@
     });
   }
 
-  // MIDI settings handlers for the settings modal: preview fixtures mutate
+  // MIDI settings handlers for the settings modal: preview sessions mutate
   // fixture state, production goes through the midi/settings stores.
   async function handleSelectMidiPort(portName: string | null): Promise<void> {
-    if (previewState) {
-      previewState = {
-        ...previewState,
-        midiPreferredPort: portName,
-        midiConnectionState: portName
-          ? { Connected: { port_name: portName } }
-          : 'Disconnected',
-      };
+    if (preview) {
+      preview.selectMidiPort(portName);
       return;
     }
     await midi.selectPort(portName);
@@ -497,22 +434,12 @@
    * leaves the saved preference untouched.
    */
   async function handleDisconnectMidiPort(): Promise<void> {
-    if (previewState) {
-      previewState = {
-        ...previewState,
-        midiConnectionState: 'Disconnected',
-        midiPreferredPort: null,
-      };
+    if (preview) {
+      preview.disconnectMidiPort();
       return;
     }
     await midi.disconnectPort();
     await settings.setPreferredPort(null);
-  }
-
-  async function handleRefreshMidiPorts(): Promise<void> {
-    if (!previewState) {
-      await refreshMidiConnection();
-    }
   }
 
   /**
@@ -524,8 +451,8 @@
    * live in the meantime.
    */
   async function handleChordWindowChange(windowMs: number): Promise<void> {
-    if (previewState) {
-      previewState = { ...previewState, chordWindowMs: windowMs };
+    if (preview) {
+      preview.setChordWindowMs(windowMs);
       return;
     }
     await settings.setChordWindowMs(windowMs);
@@ -547,7 +474,7 @@
    * track-map/offline refreshes every other library mutation performs.
    */
   async function handleExportLibrary(): Promise<string | null> {
-    if (previewState) {
+    if (preview) {
       return 'practice-bench-library.json';
     }
     const path = await api.pickJsonSavePath({ title: 'Export library' });
@@ -559,7 +486,7 @@
   }
 
   async function handleImportLibrary(): Promise<LibraryImportSummary | null> {
-    if (previewState) {
+    if (preview) {
       return { songs_imported: 2, songs_skipped: 1 };
     }
     const path = await api.pickJsonOpenPath({ title: 'Import library' });
@@ -572,19 +499,8 @@
   }
 
   function exitMidiMapMode(restoreFocus = false): void {
-    if (previewState) {
-      if (previewState.midiMap) {
-        // Mirror the production exit, which clears any armed target, while
-        // preserving the fixture map for re-entry.
-        stashedPreviewMidiMap = { ...previewState.midiMap, armedTarget: null };
-      }
-      previewState = { ...previewState, midiMap: null };
-      // The preview exit returns before the production teardown below (no
-      // store exit, no clear_pending_midi_notes IPC), but focus restoration
-      // is backend-free and must not be dropped on this path.
-      if (restoreFocus) {
-        document.getElementById('midi-toggle-btn')?.focus();
-      }
+    if (preview) {
+      preview.exitMidiMapMode(restoreFocus);
       return;
     }
     midiBindings.exitMapMode();
@@ -610,16 +526,8 @@
   }
 
   function toggleMidiMapMode(): void {
-    if (previewState) {
-      if (previewState.midiMap) {
-        exitMidiMapMode(true);
-        return;
-      }
-      previewState = {
-        ...previewState,
-        midiMap: stashedPreviewMidiMap ?? createEmptyPreviewMidiMapState(),
-      };
-      stashedPreviewMidiMap = null;
+    if (preview) {
+      preview.toggleMidiMapMode();
       return;
     }
     if (midiBindings.mapModeActive) {
@@ -647,20 +555,8 @@
     action: PracticeAction,
     scope: MidiMapScope,
   ): void {
-    if (previewState) {
-      if (!previewState.midiMap) {
-        return;
-      }
-      previewState = {
-        ...previewState,
-        midiMap: {
-          ...previewState.midiMap,
-          armedTarget:
-            scope === 'song' && activeSong
-              ? { scope: 'song', songId: activeSong.id, action }
-              : { scope: 'global', songId: null, action },
-        },
-      };
+    if (preview) {
+      preview.armMidiAction(action, scope);
       return;
     }
     if (scope === 'song') {
@@ -682,14 +578,8 @@
   }
 
   function handleCancelMidiArm(): void {
-    if (previewState) {
-      if (!previewState.midiMap) {
-        return;
-      }
-      previewState = {
-        ...previewState,
-        midiMap: { ...previewState.midiMap, armedTarget: null },
-      };
+    if (preview) {
+      preview.cancelMidiArm();
       return;
     }
     midiBindings.cancelArm();
@@ -697,40 +587,15 @@
 
   /**
    * Map Mode drawer handlers. Like their settings-modal siblings, preview
-   * fixtures mutate fixture state and return before any store call, so a
+   * sessions mutate fixture state and return before any store call, so a
    * preview URL opened inside a live Tauri dev shell invokes zero real IPC
    * or persisted mutations; production delegates to the stores.
    */
-  function patchPreviewMapBinding(
-    action: PracticeAction,
-    patch: (binding: EffectiveMidiBinding) => EffectiveMidiBinding,
-  ): void {
-    if (!previewState?.midiMap) {
-      return;
-    }
-    previewState = {
-      ...previewState,
-      midiMap: {
-        ...previewState.midiMap,
-        bindings: previewState.midiMap.bindings.map((binding) =>
-          binding.action === action ? patch(binding) : binding,
-        ),
-      },
-    };
-  }
-
   async function handleClearGlobalBinding(
     action: PracticeAction,
   ): Promise<void> {
-    if (previewState) {
-      patchPreviewMapBinding(action, (binding) => ({
-        ...binding,
-        origin: binding.origin === 'global' ? 'unbound' : binding.origin,
-        trigger: binding.origin === 'global' ? null : binding.trigger,
-        label: binding.origin === 'global' ? null : binding.label,
-        globalTrigger: null,
-        globalLabel: null,
-      }));
+    if (preview) {
+      preview.clearGlobalBinding(action);
       return;
     }
     clearAllErrors();
@@ -741,21 +606,8 @@
     if (!activeSong) {
       return;
     }
-    if (previewState) {
-      const songId = activeSong.id;
-      patchPreviewMapBinding(action, (binding) => ({
-        ...binding,
-        origin: 'disabled',
-        trigger: null,
-        label: null,
-        songOverride: {
-          id: `preview-override-${action}`,
-          song_id: songId,
-          action,
-          trigger_spec: null,
-          disabled: true,
-        },
-      }));
+    if (preview) {
+      preview.disableForSong(action);
       return;
     }
     clearAllErrors();
@@ -772,14 +624,8 @@
     if (!activeSong) {
       return;
     }
-    if (previewState) {
-      patchPreviewMapBinding(action, (binding) => ({
-        ...binding,
-        origin: binding.globalTrigger !== null ? 'global' : 'unbound',
-        trigger: binding.globalTrigger,
-        label: binding.globalLabel,
-        songOverride: null,
-      }));
+    if (preview) {
+      preview.resetSongOverride(action);
       return;
     }
     clearAllErrors();
@@ -787,23 +633,8 @@
   }
 
   async function handleMapSelectPort(portName: string | null): Promise<void> {
-    if (previewState) {
-      previewState = {
-        ...previewState,
-        midiPreferredPort: portName,
-        midiConnectionState: portName
-          ? { Connected: { port_name: portName } }
-          : 'Disconnected',
-        midiMap: previewState.midiMap
-          ? {
-              ...previewState.midiMap,
-              preferredPort: portName,
-              connectionState: portName
-                ? { Connected: { port_name: portName } }
-                : 'Disconnected',
-            }
-          : null,
-      };
+    if (preview) {
+      preview.selectMapPort(portName);
       return;
     }
     clearAllErrors();
@@ -812,12 +643,6 @@
     // a failed persist surfaces via the settings store error state and
     // leaves the active connection untouched.
     await settings.setPreferredPort(portName);
-  }
-
-  async function handleMapRefreshPorts(): Promise<void> {
-    if (!previewState) {
-      await refreshMidiConnection();
-    }
   }
 
   /**
@@ -852,12 +677,12 @@
   }
 
   async function syncAllSongTracks(): Promise<void> {
-    if (previewState) {
+    if (preview) {
       return;
     }
     const seq = ++tracksSyncSeq;
     const currentSongs = library.songs;
-    const existing = tracksBySongId;
+    const existing = liveTracksBySongId;
     const nextMap: Record<string, Track[]> = {};
     if (library.activeSongId) {
       nextMap[library.activeSongId] = [...library.tracks];
@@ -878,19 +703,19 @@
       }),
     );
     if (seq === tracksSyncSeq) {
-      tracksBySongId = nextMap;
+      liveTracksBySongId = nextMap;
     }
   }
 
   async function refreshOfflineStatus(): Promise<void> {
-    if (previewState) {
+    if (preview) {
       return;
     }
     const seq = ++offlineSyncSeq;
     try {
       const missingTracks = await api.listOfflineTracks();
       if (seq === offlineSyncSeq) {
-        offlineTrackIds = new Set(missingTracks.map((track) => track.id));
+        liveOfflineTrackIds = new Set(missingTracks.map((track) => track.id));
       }
     } catch {
       // Ignore outside Tauri runtime.
@@ -898,7 +723,7 @@
   }
 
   async function syncActiveTrackAudio(track: Track | null): Promise<void> {
-    if (previewState) {
+    if (preview) {
       return;
     }
     const seq = ++audioLoadSeq;
@@ -907,12 +732,12 @@
       await transport.unloadTrack().catch(() => {});
       if (seq === audioLoadSeq) {
         displayPositionMs = 0;
-        selectedCheckpointId = null;
+        liveSelectedCheckpointId = null;
       }
       return;
     }
 
-    if (offlineTrackIds.has(track.id)) {
+    if (liveOfflineTrackIds.has(track.id)) {
       await transport.unloadTrack().catch(() => {});
       if (seq === audioLoadSeq) {
         displayPositionMs = 0;
@@ -925,10 +750,10 @@
       if (seq === audioLoadSeq) {
         displayPositionMs = transport.positionMs;
         actionErrorMessage = null;
-        if (offlineTrackIds.has(track.id)) {
-          const next = new Set(offlineTrackIds);
+        if (liveOfflineTrackIds.has(track.id)) {
+          const next = new Set(liveOfflineTrackIds);
           next.delete(track.id);
-          offlineTrackIds = next;
+          liveOfflineTrackIds = next;
         }
       }
     } catch (error) {
@@ -936,9 +761,9 @@
         const appErr = api.toAppError(error);
         if (appErr.code === 'io' || appErr.code === 'not_found') {
           transport.clearError();
-          const next = new Set(offlineTrackIds);
+          const next = new Set(liveOfflineTrackIds);
           next.add(track.id);
-          offlineTrackIds = next;
+          liveOfflineTrackIds = next;
           await transport.unloadTrack().catch(() => {});
           if (seq === audioLoadSeq) {
             displayPositionMs = 0;
@@ -963,14 +788,14 @@
   }
 
   $effect(() => {
-    if (previewState) {
+    if (preview) {
       return;
     }
     const songId = library.activeSongId;
     const currentTracks = library.tracks;
     if (songId) {
-      const existing = untrack(() => tracksBySongId);
-      tracksBySongId = {
+      const existing = untrack(() => liveTracksBySongId);
+      liveTracksBySongId = {
         ...existing,
         [songId]: [...currentTracks],
       };
@@ -978,7 +803,7 @@
   });
 
   $effect(() => {
-    if (previewState) {
+    if (preview) {
       return;
     }
     const songId = activeSong?.id ?? null;
@@ -1006,7 +831,7 @@
   });
 
   $effect(() => {
-    if (previewState) {
+    if (preview) {
       return;
     }
     const matchingTrack = activeTrack;
@@ -1024,22 +849,22 @@
   });
 
   $effect(() => {
-    if (previewState) {
+    if (preview) {
       return;
     }
-    const currentSelected = untrack(() => selectedCheckpointId);
+    const currentSelected = untrack(() => liveSelectedCheckpointId);
     if (
       checkpoints.length > 0 &&
       !checkpoints.some((cp) => cp.id === currentSelected)
     ) {
-      selectedCheckpointId = checkpoints[0].id;
+      liveSelectedCheckpointId = checkpoints[0].id;
     } else if (checkpoints.length === 0 && currentSelected !== null) {
-      selectedCheckpointId = null;
+      liveSelectedCheckpointId = null;
     }
   });
 
   $effect(() => {
-    if (previewState || !isTrackReady) {
+    if (preview || !isTrackReady) {
       return;
     }
     const snapshotPosition = transport.positionMs;
@@ -1049,7 +874,7 @@
   });
 
   $effect(() => {
-    if (previewState || !isPlaying || !isTrackReady) {
+    if (preview || !isPlaying || !isTrackReady) {
       if (rafId !== null) {
         cancelAnimationFrame(rafId);
         rafId = null;
@@ -1110,7 +935,7 @@
   });
 
   onMount(() => {
-    if (previewState) {
+    if (preview) {
       return;
     }
     let unlistenDrop: api.UnlistenFn | null = null;
@@ -1434,55 +1259,16 @@
   });
 
   onMount(() => {
-    if (!previewState) {
+    if (!preview) {
       return;
     }
-    if (previewState.initialSettingsOpen) {
-      openSettings();
-    }
-    // The production onMount above skips preview fixtures entirely, so the
-    // Map Mode keys are registered here with the same guard clauses and the
-    // shared preview-aware handler; every other shortcut stays
-    // production-only because it drives the backend.
-    // Dev-only probe hook for the Active MIDI Trigger feedback
-    // (DESIGN.md — Active MIDI Trigger): keys 1–4 route the four dispatchable actions through
-    // the real normal-mode dispatch path so the pulse, status-dot flash, and
-    // action-bar echo are verifiable in a plain browser with zero IPC.
-    const PREVIEW_DISPATCH_KEYS: Record<string, PracticeAction> = {
-      '1': 'PlayPause',
-      '2': 'PrevCheckpoint',
-      '3': 'RestartCheckpoint',
-      '4': 'NextCheckpoint',
-    };
-    const handlePreviewKeydown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || confirmation) {
-        return;
-      }
-      const el = event.target instanceof Element ? event.target : null;
-      const tag = el?.tagName.toLowerCase();
-      if (
-        tag === 'input' ||
-        tag === 'textarea' ||
-        tag === 'select' ||
-        (el instanceof HTMLElement && el.isContentEditable) ||
-        Boolean(el?.closest('dialog, [role="menu"]'))
-      ) {
-        return;
-      }
-      if (handleMapModeKeys(event)) {
-        return;
-      }
-      const simulatedAction = PREVIEW_DISPATCH_KEYS[event.key];
-      if (simulatedAction !== undefined) {
-        event.preventDefault();
-        dispatchMidiActions([simulatedAction]);
-      }
-    };
-    window.addEventListener('keydown', handlePreviewKeydown);
-    return () => {
-      dispatchFeedback.dispose();
-      window.removeEventListener('keydown', handlePreviewKeydown);
-    };
+    return preview.mount({
+      openSettings,
+      handleMapModeKeys,
+      dispatchFeedback,
+      dispatchMidiActions,
+      isBlocked: () => confirmation !== null,
+    });
   });
 
   async function handleFileDrop(
@@ -1513,7 +1299,7 @@
   }
 
   async function handleImportAudioDialog(songId?: string): Promise<void> {
-    if (previewState) {
+    if (preview) {
       return;
     }
     try {
@@ -1544,8 +1330,8 @@
   }
 
   async function handleSelectTrack(trackId: string): Promise<void> {
-    if (previewState) {
-      previewState = { ...previewState, activeTrackId: trackId };
+    if (preview) {
+      preview.selectTrack(trackId);
       return;
     }
     const seq = ++trackSelectSeq;
@@ -1584,14 +1370,8 @@
    * the live monitor).
    */
   function cancelArmedCapture(): void {
-    if (previewState) {
-      if (!previewState.midiMap) {
-        return;
-      }
-      previewState = {
-        ...previewState,
-        midiMap: { ...previewState.midiMap, armedTarget: null },
-      };
+    if (preview) {
+      preview.cancelMidiArm();
       return;
     }
     midiBindings.cancelArm();
@@ -1600,20 +1380,8 @@
   }
 
   async function handleSelectSong(songId: string): Promise<void> {
-    if (previewState) {
-      const song = previewState.songs.find((s) => s.id === songId);
-      const tracks = previewState.tracksBySongId[songId] ?? [];
-      const songChanged = songId !== previewState.activeSongId;
-      previewState = {
-        ...previewState,
-        activeSongId: songId,
-        activeTrackId: song?.active_track_id ?? tracks[0]?.id ?? null,
-        // Product decision: armed bindings cancel immediately on song switch.
-        midiMap:
-          songChanged && previewState.midiMap
-            ? { ...previewState.midiMap, armedTarget: null }
-            : previewState.midiMap,
-      };
+    if (preview) {
+      preview.selectSong(songId);
       return;
     }
     if (songId !== library.activeSongId) {
@@ -1641,11 +1409,39 @@
     confirmation = next;
   }
 
+  async function handleRenameSong(id: string, title: string): Promise<void> {
+    if (preview) {
+      preview.renameSong(id, title);
+      return;
+    }
+    clearAllErrors();
+    try {
+      await library.renameSong(id, title);
+      await syncAllSongTracks();
+    } catch (error) {
+      recordUnexpectedError(error);
+    }
+  }
+
+  async function handleRenameTrack(id: string, label: string): Promise<void> {
+    if (preview) {
+      preview.renameTrack(id, label);
+      return;
+    }
+    clearAllErrors();
+    try {
+      await library.renameTrack(id, label);
+      await syncAllSongTracks();
+    } catch (error) {
+      recordUnexpectedError(error);
+    }
+  }
+
   async function handleMoveTrack(
     trackId: string,
     targetSongId: string,
   ): Promise<void> {
-    if (previewState) {
+    if (preview) {
       return;
     }
     clearAllErrors();
@@ -1677,7 +1473,7 @@
   }
 
   async function handleDeleteTrack(trackId: string): Promise<void> {
-    if (previewState) {
+    if (preview) {
       return;
     }
     clearAllErrors();
@@ -1702,7 +1498,7 @@
   }
 
   async function handleDeleteSong(songId: string): Promise<void> {
-    if (previewState) {
+    if (preview) {
       return;
     }
     if (songId === library.activeSongId) {
@@ -1721,7 +1517,7 @@
     trackId: string,
     bpm: number | null,
   ): Promise<void> {
-    if (previewState) {
+    if (preview) {
       return;
     }
     clearAllErrors();
@@ -1734,15 +1530,11 @@
   }
 
   async function handleSelectCheckpoint(cp: Checkpoint): Promise<void> {
-    selectedCheckpointId = cp.id;
-    if (previewState) {
-      previewState = {
-        ...previewState,
-        activeCheckpointId: cp.id,
-        positionMs: cp.timestamp_ms,
-      };
+    if (preview) {
+      preview.selectCheckpoint(cp);
       return;
     }
+    liveSelectedCheckpointId = cp.id;
     if (!isTrackReady) {
       return;
     }
@@ -1763,29 +1555,8 @@
     if (!isTrackReady || checkpoints.length === 0) {
       return;
     }
-    if (previewState) {
-      const sorted = [...previewState.checkpoints].sort(
-        (a, b) => a.timestamp_ms - b.timestamp_ms,
-      );
-      const currentIdx = Math.max(
-        0,
-        sorted.findIndex((cp) => cp.id === selectedCheckpointId),
-      );
-      const targetIdx =
-        kind === 'prev'
-          ? Math.max(0, currentIdx - 1)
-          : kind === 'next'
-            ? Math.min(sorted.length - 1, currentIdx + 1)
-            : currentIdx;
-      const target = sorted[targetIdx];
-      if (target) {
-        selectedCheckpointId = target.id;
-        previewState = {
-          ...previewState,
-          activeCheckpointId: target.id,
-          positionMs: target.timestamp_ms,
-        };
-      }
+    if (preview) {
+      preview.transportNav(kind);
       return;
     }
     const seq = ++transportActionSeq;
@@ -1805,7 +1576,7 @@
   }
 
   async function handleAddCheckpoint(): Promise<void> {
-    if (!activeTrack || previewState) {
+    if (!activeTrack || preview) {
       return;
     }
     clearAllErrors();
@@ -1819,7 +1590,7 @@
         countInBeats: 4,
         cueDuringPlayback: false,
       });
-      selectedCheckpointId = created.id;
+      liveSelectedCheckpointId = created.id;
       await transport.syncMarkers(activeTrack.id);
     } catch (error) {
       recordUnexpectedError(error);
@@ -1830,7 +1601,7 @@
     checkpointId: string,
     patch: CheckpointPatch,
   ): Promise<void> {
-    if (previewState) {
+    if (preview) {
       return;
     }
     clearAllErrors();
@@ -1850,7 +1621,7 @@
   }
 
   async function handleDeleteCheckpoint(checkpointId: string): Promise<void> {
-    if (previewState) {
+    if (preview) {
       return;
     }
     clearAllErrors();
@@ -1869,8 +1640,8 @@
     if (!isTrackReady) {
       return;
     }
-    if (previewState) {
-      previewState = { ...previewState, isPlaying: !previewState.isPlaying };
+    if (preview) {
+      preview.togglePlayPause();
       return;
     }
     const seq = ++transportActionSeq;
@@ -1969,9 +1740,8 @@
     if (!isTrackReady) {
       return;
     }
-    if (previewState) {
-      previewState = { ...previewState, positionMs: targetMs };
-      displayPositionMs = targetMs;
+    if (preview) {
+      preview.seek(targetMs);
       return;
     }
     const seq = ++transportActionSeq;
@@ -1986,7 +1756,7 @@
   }
 
   async function handleRetryOffline(): Promise<void> {
-    if (previewState || !activeTrack) {
+    if (preview || !activeTrack) {
       return;
     }
     clearAllErrors();
@@ -1994,7 +1764,7 @@
   }
 
   async function handleRelocateActiveTrack(): Promise<void> {
-    if (previewState || !activeTrack) {
+    if (preview || !activeTrack) {
       return;
     }
     clearAllErrors();
@@ -2107,7 +1877,7 @@
   <TransportDock
     hasTrack={isTrackReady}
     {isPlaying}
-    positionMs={previewState ? previewState.positionMs : displayPositionMs}
+    {positionMs}
     hasCheckpoints={checkpoints.length > 0}
     {sidebarOpen}
     {mixer}
@@ -2116,14 +1886,12 @@
     {preferredDevice}
     {activeOutput}
     {midiMapOpen}
-    showMidiMap={previewState === null ||
-      previewMidiMap !== null ||
-      previewState.mode === 'midi-map'}
+    showMidiMap={preview === null || preview.showMidiMap}
     {midiBoundActions}
     midiArmedAction={midiArmedTarget?.action ?? null}
     midiDispatchPulse={dispatchFeedback.current}
     {settingsOpen}
-    initialVolumeOpen={previewState?.initialVolumeOpen ?? false}
+    initialVolumeOpen={preview?.initialVolumeOpen ?? false}
     onToggleSidebar={() => {
       sidebarOpen = !sidebarOpen;
     }}
@@ -2135,7 +1903,9 @@
     onUpdateMixer={handleUpdateMixer}
     onSelectClickSound={handleSelectClickSound}
     onSelectOutputDevice={handleSelectOutputDevice}
-    onRefreshOutputDevices={handleRefreshOutputDevices}
+    onRefreshOutputDevices={preview
+      ? () => {}
+      : () => audioSettings.refreshOutputDevices()}
     onToggleMidiMap={toggleMidiMapMode}
     onOpenSettings={openSettings}
     onArmMidiAction={handleDockArmMidiAction}
@@ -2180,43 +1950,8 @@
           {externalDropSongId}
           onSelectSong={(id) => void handleSelectSong(id).catch(() => {})}
           onSelectTrack={(id) => void handleSelectTrack(id).catch(() => {})}
-          onRenameSong={async (id, title) => {
-            if (previewState) {
-              previewState = {
-                ...previewState,
-                songs: previewState.songs.map((song) =>
-                  song.id === id ? { ...song, title } : song,
-                ),
-              };
-              return;
-            }
-            clearAllErrors();
-            try {
-              await library.renameSong(id, title);
-              await syncAllSongTracks();
-            } catch (error) {
-              recordUnexpectedError(error);
-            }
-          }}
-          onRenameTrack={async (id, label) => {
-            if (previewState) {
-              const nextMap = { ...previewState.tracksBySongId };
-              for (const [songId, list] of Object.entries(nextMap)) {
-                nextMap[songId] = list.map((track) =>
-                  track.id === id ? { ...track, label } : track,
-                );
-              }
-              previewState = { ...previewState, tracksBySongId: nextMap };
-              return;
-            }
-            clearAllErrors();
-            try {
-              await library.renameTrack(id, label);
-              await syncAllSongTracks();
-            } catch (error) {
-              recordUnexpectedError(error);
-            }
-          }}
+          onRenameSong={handleRenameSong}
+          onRenameTrack={handleRenameTrack}
           onAddVersion={(id) =>
             void handleImportAudioDialog(id).catch(() => {})}
           onMoveTrack={handleMoveTrack}
@@ -2255,25 +1990,7 @@
           {activeTrack}
           {offlineTrackIds}
           onSelectTrack={(id) => void handleSelectTrack(id).catch(() => {})}
-          onRenameTrack={async (id, label) => {
-            if (previewState) {
-              const nextMap = { ...previewState.tracksBySongId };
-              for (const [songId, list] of Object.entries(nextMap)) {
-                nextMap[songId] = list.map((track) =>
-                  track.id === id ? { ...track, label } : track,
-                );
-              }
-              previewState = { ...previewState, tracksBySongId: nextMap };
-              return;
-            }
-            clearAllErrors();
-            try {
-              await library.renameTrack(id, label);
-              await syncAllSongTracks();
-            } catch (error) {
-              recordUnexpectedError(error);
-            }
-          }}
+          onRenameTrack={handleRenameTrack}
           onAddVersion={(id) =>
             void handleImportAudioDialog(id).catch(() => {})}
           onDeleteTrack={handleDeleteTrack}
@@ -2403,9 +2120,7 @@
         <WaveformTimeline
           trackId={activeTrack?.id ?? null}
           {waveform}
-          positionMs={previewState
-            ? previewState.positionMs
-            : displayPositionMs}
+          {positionMs}
           {durationMs}
           {checkpoints}
           activeCheckpointId={selectedCheckpointId}
@@ -2430,10 +2145,11 @@
             effectiveBindings={midiEffectiveBindings}
             bindingsStatus={midiBindingsStatus}
             armedTarget={midiArmedTarget}
-            ports={previewMidiMap?.ports ?? midi.ports}
-            connectionState={previewMidiMap?.connectionState ?? midi.status}
-            preferredPort={previewMidiMap?.preferredPort ?? midi.preferredPort}
-            monitorEntries={previewMidiMap?.monitorEntries ??
+            ports={preview?.midiMap?.ports ?? midi.ports}
+            connectionState={preview?.midiMap?.connectionState ?? midi.status}
+            preferredPort={preview?.midiMap?.preferredPort ??
+              midi.preferredPort}
+            monitorEntries={preview?.midiMap?.monitorEntries ??
               midi.monitorEntries}
             scope={midiMapScope}
             onScopeChange={(next) => {
@@ -2445,7 +2161,7 @@
             onDisableForSong={handleDisableForSong}
             onResetSongOverride={handleResetSongOverride}
             onSelectPort={handleMapSelectPort}
-            onRefreshPorts={handleMapRefreshPorts}
+            onRefreshPorts={preview ? () => {} : refreshMidiConnection}
           />
         {:else}
           <CheckpointsPanel
@@ -2468,7 +2184,8 @@
     <div class="bottom-left">
       {#if midiMapOpen}
         <span class="midi-mode-status">
-          <span class="midi-mode-status-dot" aria-hidden="true"></span>
+          <span class="status-dot midi-mode-status-dot" aria-hidden="true"
+          ></span>
           <span>
             {#if midiArmedTarget}
               Listening for MIDI input — press Esc to cancel
@@ -2479,7 +2196,7 @@
         </span>
       {:else if isActiveTrackOffline}
         <span class="offline-status">
-          <span class="offline-status-dot" aria-hidden="true"></span>
+          <span class="status-dot offline-status-dot" aria-hidden="true"></span>
           <span>File unreachable — checkpoints preserved</span>
         </span>
       {:else if dispatchEchoText !== null}
@@ -2489,10 +2206,7 @@
       {:else}
         <span id="bottom-cursor-readout" class="cursor-readout tabular-nums">
           {#if activeTrack}
-            Cursor {formatTimecode(
-              hoverTimeMs ??
-                (previewState ? previewState.positionMs : displayPositionMs),
-            )}
+            Cursor {formatTimecode(hoverTimeMs ?? positionMs)}
           {:else}
             Ready
           {/if}
@@ -2536,7 +2250,7 @@
       <div class="bottom-output">
         {#if midiMapOpen}
           <span
-            class="bottom-output-dot"
+            class="status-dot bottom-output-dot"
             class:is-midi-connected={midiConnectedPort !== null}
             aria-hidden="true"
           ></span>
@@ -2545,7 +2259,7 @@
           </span>
         {:else}
           <span
-            class="bottom-output-dot"
+            class="status-dot bottom-output-dot"
             class:is-connected={activeOutput !== null}
             aria-hidden="true"
           ></span>
@@ -2562,7 +2276,7 @@
         <div class="bottom-output bottom-midi-status">
           {#key dispatchFeedback.current?.seq ?? 0}
             <span
-              class="bottom-output-dot is-midi-connected"
+              class="status-dot bottom-output-dot is-midi-connected"
               class:is-dispatch-pulsing={dispatchFeedback.current !== null}
               aria-hidden="true"
             ></span>
@@ -2582,12 +2296,12 @@
     {outputDevices}
     {preferredDevice}
     {activeOutput}
-    loadingDevices={previewState === null && audioSettings.loadingDevices}
+    loadingDevices={preview === null && audioSettings.loadingDevices}
     midiPorts={settingsMidiPorts}
     midiConnectedPort={settingsMidiConnectedPort}
     midiPreferredPort={settingsMidiPreferredPort}
     chordWindowMs={settingsChordWindowMs}
-    loadingMidiPorts={previewState === null && midi.loadingPorts}
+    loadingMidiPorts={preview === null && midi.loadingPorts}
     defaultTrackVolume={settingsDefaultTrackVolume}
     defaultCueVolume={settingsDefaultCueVolume}
     {theme}
@@ -2595,10 +2309,12 @@
     onDefaultVolumeChange={handleDefaultVolumeChange}
     onSelectClickSound={handleSelectClickSound}
     onSelectOutputDevice={handleSelectOutputDevice}
-    onRefreshOutputDevices={handleRefreshOutputDevices}
+    onRefreshOutputDevices={preview
+      ? () => {}
+      : () => audioSettings.refreshOutputDevices()}
     onSelectMidiPort={handleSelectMidiPort}
     onDisconnectMidiPort={handleDisconnectMidiPort}
-    onRefreshMidiPorts={handleRefreshMidiPorts}
+    onRefreshMidiPorts={preview ? () => {} : refreshMidiConnection}
     onChordWindowChange={handleChordWindowChange}
     onSelectTheme={handleSelectTheme}
     onExportLibrary={handleExportLibrary}
@@ -2978,11 +2694,7 @@
     text-overflow: ellipsis;
   }
 
-  .offline-status-dot,
-  .midi-mode-status-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: var(--radius-full);
+  .offline-status-dot {
     background: var(--color-accent-error);
   }
 
@@ -3031,18 +2743,6 @@
     min-width: 0;
     padding-left: var(--space-sm);
     border-left: 1px solid var(--color-border-subtle);
-  }
-
-  .bottom-output-dot {
-    width: 7px;
-    height: 7px;
-    flex: none;
-    border-radius: var(--radius-full);
-    background: var(--color-ink-subtle);
-  }
-
-  .bottom-output-dot.is-connected {
-    background: var(--color-accent-step-ramp);
   }
 
   .bottom-output-dot.is-midi-connected {

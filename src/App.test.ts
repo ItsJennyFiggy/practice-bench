@@ -12,6 +12,7 @@ const apiMocks = vi.hoisted(
       listCheckpoints: vi.fn<(trackId: string) => Promise<Checkpoint[]>>(),
       listOfflineTracks: vi.fn<() => Promise<Track[]>>(),
       importTrackAsSong: vi.fn(),
+      renameTrack: vi.fn(),
       deleteTrack: vi.fn(),
       moveTrack: vi.fn(),
       setActiveTrack: vi.fn(),
@@ -69,6 +70,7 @@ vi.mock('./lib/api', async () => {
     listCheckpoints: apiMocks.listCheckpoints,
     listOfflineTracks: apiMocks.listOfflineTracks,
     importTrackAsSong: apiMocks.importTrackAsSong,
+    renameTrack: apiMocks.renameTrack,
     deleteTrack: apiMocks.deleteTrack,
     moveTrack: apiMocks.moveTrack,
     setActiveTrack: apiMocks.setActiveTrack,
@@ -3086,6 +3088,62 @@ describe('App studio shell behavior', () => {
         expect(pulseOverlay('PlayPause')).not.toBeNull();
       } finally {
         vi.useRealTimers();
+        window.history.replaceState({}, '', '/');
+      }
+    });
+
+    it('when a track is renamed in the workstation preview, updates the label in both the song list and stage header with zero backend calls', async () => {
+      window.history.replaceState({}, '', '/?preview=workstation');
+      try {
+        mounted = mount(App, { target });
+        flushSync();
+        await tick();
+        flushSync();
+
+        const actionsBtn = target.querySelector<HTMLButtonElement>(
+          '#songs-rail button[aria-label="Version actions for Piano Transcription"]',
+        );
+        expect(actionsBtn).not.toBeNull();
+        actionsBtn!.click();
+        await tick();
+        flushSync();
+
+        const renameItem = Array.from(
+          target.querySelectorAll<HTMLButtonElement>(
+            '#songs-rail button[role="menuitem"]',
+          ),
+        ).find((el) => el.textContent?.trim() === 'Rename');
+        expect(renameItem).not.toBeUndefined();
+        renameItem!.click();
+        await tick();
+        flushSync();
+
+        const input = target.querySelector<HTMLInputElement>(
+          '#songs-rail input[aria-label="Rename version"]',
+        );
+        expect(input).not.toBeNull();
+        input!.value = 'Concert Take';
+        input!.dispatchEvent(new Event('input', { bubbles: true }));
+        input!.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Enter',
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+
+        await vi.waitFor(() => {
+          expect(target.querySelector('#songs-rail')?.textContent).toContain(
+            'Concert Take',
+          );
+          expect(
+            target.querySelector('header.stage-header')?.textContent,
+          ).toContain('Concert Take');
+        });
+        expect(apiMocks.renameTrack).not.toHaveBeenCalled();
+        expect(apiMocks.listTracks).not.toHaveBeenCalled();
+        expect(apiMocks.listSongs).not.toHaveBeenCalled();
+      } finally {
         window.history.replaceState({}, '', '/');
       }
     });
