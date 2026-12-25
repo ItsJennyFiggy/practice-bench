@@ -237,11 +237,10 @@
     settingsModalEl?.open();
   }
 
-  // Live-session mixer handler: used by the transport dock popover sliders
-  // and by the settings modal's mute toggles. The modal's default-volume
-  // sliders do NOT come through here — they use handleDefaultVolumeChange
-  // below (persisted defaults), so the dock stays session-only and the modal
-  // sliders never silently act as a live-mixer control.
+  // Live-session mixer handler: used exclusively by the transport dock
+  // Volume & Output popover (track/cue volume sliders, mute toggles, and
+  // Reset to defaults). Live adjustments never overwrite persisted Practice
+  // defaults in Settings.
   async function handleUpdateMixer(
     patch: Partial<MixerSettings>,
   ): Promise<void> {
@@ -253,11 +252,9 @@
   }
 
   /**
-   * Practice-defaults dual-write: persist first via the settings store, then
-   * live-apply to the session mixer (mirroring the chord-window ordering and
-   * the startup apply). A failed persist leaves the mixer untouched; a mixer
-   * failure after a successful persist leaves the saved value in place to
-   * apply on the next launch and surfaces via the audio-settings error state.
+   * Practice-defaults persistence handler: saves default track/cue volumes
+   * for future launches via the settings store without altering active live
+   * session mixer levels or mute state.
    */
   async function handleDefaultVolumeChange(
     patch: Partial<Pick<MixerSettings, 'track_volume' | 'cue_volume'>>,
@@ -272,7 +269,6 @@
     if (patch.cue_volume !== undefined) {
       await settings.setDefaultCueVolume(patch.cue_volume);
     }
-    await audioSettings.updateMixer(patch);
   }
 
   async function handleSelectClickSound(sound: ClickSound): Promise<void> {
@@ -456,6 +452,8 @@
     hasCheckpoints={checkpoints.length > 0}
     {sidebarOpen}
     {mixer}
+    defaultTrackVolume={settingsDefaultTrackVolume}
+    defaultCueVolume={settingsDefaultCueVolume}
     {clickSound}
     {outputDevices}
     {preferredDevice}
@@ -847,7 +845,6 @@
 
   <SettingsModal
     bind:this={settingsModalEl}
-    {mixer}
     {clickSound}
     {outputDevices}
     {preferredDevice}
@@ -861,7 +858,6 @@
     defaultTrackVolume={settingsDefaultTrackVolume}
     defaultCueVolume={settingsDefaultCueVolume}
     {theme}
-    onUpdateMixer={handleUpdateMixer}
     onDefaultVolumeChange={handleDefaultVolumeChange}
     onSelectClickSound={handleSelectClickSound}
     onSelectOutputDevice={handleSelectOutputDevice}

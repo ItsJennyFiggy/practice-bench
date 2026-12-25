@@ -8,6 +8,10 @@
     PracticeAction,
   } from '../api';
   import { formatTimecode } from '../format';
+  import {
+    DEFAULT_CUE_VOLUME,
+    DEFAULT_TRACK_VOLUME,
+  } from '../settings-contract';
   import VolumeOutputPopover from './VolumeOutputPopover.svelte';
 
   interface Props {
@@ -17,6 +21,8 @@
     hasCheckpoints?: boolean;
     sidebarOpen: boolean;
     mixer: MixerSettings;
+    defaultTrackVolume?: number;
+    defaultCueVolume?: number;
     clickSound: ClickSound;
     outputDevices: AudioOutputDeviceInfo[];
     preferredDevice: string | null;
@@ -56,6 +62,8 @@
     hasCheckpoints = true,
     sidebarOpen,
     mixer,
+    defaultTrackVolume = DEFAULT_TRACK_VOLUME,
+    defaultCueVolume = DEFAULT_CUE_VOLUME,
     clickSound,
     outputDevices,
     preferredDevice,
@@ -475,6 +483,8 @@
     <VolumeOutputPopover
       triggerEl={volumeBtnEl}
       {mixer}
+      {defaultTrackVolume}
+      {defaultCueVolume}
       {clickSound}
       {outputDevices}
       {preferredDevice}

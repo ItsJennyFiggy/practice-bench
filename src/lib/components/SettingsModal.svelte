@@ -25,7 +25,6 @@
   type CategoryId = (typeof CATEGORIES)[number]['id'];
 
   interface Props {
-    mixer: MixerSettings;
     clickSound: ClickSound;
     outputDevices: readonly AudioOutputDeviceInfo[];
     preferredDevice: string | null;
@@ -39,7 +38,6 @@
     defaultTrackVolume: number;
     defaultCueVolume: number;
     theme: ThemeMode;
-    onUpdateMixer: (patch: Partial<MixerSettings>) => Promise<void> | void;
     onDefaultVolumeChange: (
       patch: Partial<Pick<MixerSettings, 'track_volume' | 'cue_volume'>>,
     ) => Promise<void> | void;
@@ -57,7 +55,6 @@
   }
 
   let {
-    mixer,
     clickSound,
     outputDevices,
     preferredDevice,
@@ -71,7 +68,6 @@
     defaultTrackVolume,
     defaultCueVolume,
     theme,
-    onUpdateMixer,
     onDefaultVolumeChange,
     onSelectClickSound,
     onSelectOutputDevice,
@@ -231,10 +227,7 @@
         <PracticeDefaultsSection
           {defaultTrackVolume}
           {defaultCueVolume}
-          trackMuted={mixer.track_muted}
-          cueMuted={mixer.cue_muted}
           {onDefaultVolumeChange}
-          {onUpdateMixer}
         />
       {:else if activeCategory === 'appearance'}
         <AppearanceSection {theme} {onSelectTheme} />

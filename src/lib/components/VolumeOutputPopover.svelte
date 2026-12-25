@@ -6,6 +6,10 @@
     ClickSound,
     MixerSettings,
   } from '../api';
+  import {
+    DEFAULT_CUE_VOLUME,
+    DEFAULT_TRACK_VOLUME,
+  } from '../settings-contract';
   import MuteButton from './MuteButton.svelte';
   import SegmentedControl from './SegmentedControl.svelte';
   import SelectRow from './SelectRow.svelte';
@@ -20,6 +24,8 @@
   interface Props {
     triggerEl: HTMLButtonElement | null;
     mixer: MixerSettings;
+    defaultTrackVolume?: number;
+    defaultCueVolume?: number;
     clickSound: ClickSound;
     outputDevices: AudioOutputDeviceInfo[];
     preferredDevice: string | null;
@@ -33,6 +39,8 @@
   let {
     triggerEl,
     mixer,
+    defaultTrackVolume = DEFAULT_TRACK_VOLUME,
+    defaultCueVolume = DEFAULT_CUE_VOLUME,
     clickSound,
     outputDevices,
     preferredDevice,
@@ -57,6 +65,12 @@
   );
   let effectiveCueVolume = $derived(
     clamp01(draftCueVolume ?? mixer.cue_volume),
+  );
+  let clampedDefaultTrackVolume = $derived(clamp01(defaultTrackVolume));
+  let clampedDefaultCueVolume = $derived(clamp01(defaultCueVolume));
+  let canResetVolumes = $derived(
+    Math.abs(effectiveTrackVolume - clampedDefaultTrackVolume) > 0.001 ||
+      Math.abs(effectiveCueVolume - clampedDefaultCueVolume) > 0.001,
   );
 
   let uniqueOutputDevices = $derived.by(() => {
@@ -189,6 +203,28 @@
     }
   }
 
+  async function resetVolumesToDefaults(): Promise<void> {
+    const nextTrack = clampedDefaultTrackVolume;
+    const nextCue = clampedDefaultCueVolume;
+    draftTrackVolume = nextTrack;
+    draftCueVolume = nextCue;
+    try {
+      await onUpdateMixer({
+        track_volume: nextTrack,
+        cue_volume: nextCue,
+      });
+    } catch {
+      // Errors are surfaced by the store/caller.
+    } finally {
+      if (draftTrackVolume === nextTrack) {
+        draftTrackVolume = null;
+      }
+      if (draftCueVolume === nextCue) {
+        draftCueVolume = null;
+      }
+    }
+  }
+
   function percentLabel(value: number): string {
     return `${Math.round(clamp01(value) * 100)}%`;
   }
@@ -209,6 +245,14 @@
 
   <div class="popover-header">
     <h3 class="popover-title">VOLUME &amp; OUTPUT</h3>
+    <button
+      type="button"
+      class="reset-defaults-btn"
+      disabled={!canResetVolumes}
+      onclick={() => void resetVolumesToDefaults()}
+    >
+      Reset to defaults
+    </button>
   </div>
 
   <div class="slider-group">
@@ -355,6 +399,38 @@
     color: var(--color-ink-subtle);
   }
 
+  .reset-defaults-btn {
+    height: 20px;
+    padding: 0 var(--space-xs);
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--radius-xs);
+    background: var(--color-surface-panel);
+    color: var(--color-ink-muted);
+    font-family: var(--font-sans);
+    font-size: var(--text-label-sm-size);
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition:
+      background-color var(--motion-state-change),
+      color var(--motion-state-change),
+      border-color var(--motion-state-change);
+  }
+
+  .reset-defaults-btn:hover:not(:disabled) {
+    background: var(--color-surface-hover);
+    color: var(--color-ink-primary);
+  }
+
+  .reset-defaults-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
   .slider-group,
   .click-group {
     display: flex;
@@ -399,5 +475,8 @@
 
   .output-row :global(.select-control) {
     min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 </style>

@@ -281,4 +281,53 @@ describe('VolumeOutputPopover', () => {
     );
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('disables Reset to defaults when live volumes already match persisted defaults even if a channel is muted', () => {
+    mountPopover({
+      mixer: {
+        track_volume: 0.75,
+        cue_volume: 0.4,
+        track_muted: true,
+        cue_muted: false,
+      },
+      defaultTrackVolume: 0.75,
+      defaultCueVolume: 0.4,
+    });
+
+    const resetBtn = target.querySelector<HTMLButtonElement>(
+      '.reset-defaults-btn',
+    )!;
+    expect(resetBtn.textContent?.trim()).toBe('Reset to defaults');
+    expect(resetBtn.disabled).toBe(true);
+  });
+
+  it('when Reset to defaults is clicked, requests restoring live volumes to the persisted defaults without changing mute state', () => {
+    const { onUpdateMixer } = mountPopover({
+      mixer: {
+        track_volume: 0.25,
+        cue_volume: 0.15,
+        track_muted: true,
+        cue_muted: true,
+      },
+      defaultTrackVolume: 0.85,
+      defaultCueVolume: 0.6,
+    });
+
+    const resetBtn = target.querySelector<HTMLButtonElement>(
+      '.reset-defaults-btn',
+    )!;
+    expect(resetBtn.disabled).toBe(false);
+
+    resetBtn.click();
+    flushSync();
+
+    expect(onUpdateMixer).toHaveBeenCalledTimes(1);
+    expect(onUpdateMixer).toHaveBeenCalledWith({
+      track_volume: 0.85,
+      cue_volume: 0.6,
+    });
+    const patch = onUpdateMixer.mock.calls[0][0];
+    expect(patch).not.toHaveProperty('track_muted');
+    expect(patch).not.toHaveProperty('cue_muted');
+  });
 });
