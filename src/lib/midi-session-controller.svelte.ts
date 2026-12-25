@@ -354,6 +354,8 @@ export class MidiSessionController {
           // port is present); a failure here must not abort startup.
           await this.#midi.applyHydratedPreferredPort(preferredPort);
         }
+      } else {
+        this.#settings.clearLoading();
       }
       if (this.#disposed) {
         return;

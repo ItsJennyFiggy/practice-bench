@@ -359,7 +359,7 @@ describe('App settings and reveal in Finder', () => {
       });
     });
 
-    it('when Settings opens while initial settings are still loading, keeps controls interactive, marks only loading rows busy, and keeps an early edit after the read finishes', async () => {
+    it('when Settings opens while initial settings are still loading, keeps controls interactive, marks only loading rows busy, and keeps an early edit after initial settings finish loading', async () => {
       const settingsRead = deferred<Record<string, string>>();
       apiMocks.listSettings.mockReturnValue(settingsRead.promise);
 
@@ -414,6 +414,33 @@ describe('App settings and reveal in Finder', () => {
         ].map((el) => el.textContent?.trim());
         expect(pcts).toEqual(['50%', '35%']);
       });
+    });
+
+    it('clears busy rows in Settings when startup settings take too long to load', async () => {
+      vi.useFakeTimers();
+      const settingsLoad = deferred<Record<string, string>>();
+      apiMocks.listSettings.mockReturnValue(settingsLoad.promise);
+
+      mounted = mount(App, { target });
+      flushSync();
+      openSettingsModal();
+      selectSettingsCategory('Practice defaults');
+
+      const trackRow = settingsDialog()
+        .querySelector('#settings-track-volume')!
+        .closest('.row-line')!;
+      const cueRow = settingsDialog()
+        .querySelector('#settings-cue-volume')!
+        .closest('.row-line')!;
+      expect(trackRow.getAttribute('aria-busy')).toBe('true');
+      expect(cueRow.getAttribute('aria-busy')).toBe('true');
+
+      // Advance past the 5-second startup wait bound while listSettings remains hung.
+      await vi.advanceTimersByTimeAsync(5000);
+      flushSync();
+
+      expect(trackRow.getAttribute('aria-busy')).toBeNull();
+      expect(cueRow.getAttribute('aria-busy')).toBeNull();
     });
 
     it('when an output device is chosen in the settings modal, requests that device selection', async () => {

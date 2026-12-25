@@ -844,7 +844,7 @@ describe('TransportDock', () => {
     expect(overlay()).toBeNull();
   });
 
-  it('when Reset to defaults is clicked in the Volume and output popover, requests the forwarded Practice defaults', async () => {
+  it('when Reset to defaults is clicked in the Volume and output popover, requests restoring live volumes to the saved Practice defaults', async () => {
     const { onUpdateMixer } = mountDock({
       mixer: {
         track_volume: 0.3,

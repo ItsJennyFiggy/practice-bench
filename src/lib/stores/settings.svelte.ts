@@ -43,10 +43,10 @@ interface RunOptions {
 
 /**
  * Reactive Svelte 5 store owning the persisted app-settings contract:
- * per-field startup hydration with silent fallbacks, per-field interaction
- * epochs so an early user edit is never overwritten by a slow initial read,
- * and serialized per-key writes so a slow earlier write cannot clobber a
- * newer value.
+ * per-field startup hydration with silent fallbacks, per-field committed
+ * epochs and pending-write counters so an early user edit is never
+ * overwritten by a slow initial load, and serialized per-key writes so a
+ * slow earlier write cannot clobber a newer value.
  *
  * Write policy:
  * - Writes for the same key are serialized through a per-key queue, so the
@@ -58,23 +58,27 @@ interface RunOptions {
  *   the previous value in place.
  * - Hydration is best-effort: missing, corrupt, or unreadable values fall
  *   back to defaults without throwing and without setting `error`.
- * - Per-field interaction epoch invariant: every write method validates its
- *   input synchronously first, then synchronously increments
- *   `#fieldEpochs[field]` and clears `loading[field]` before awaiting IPC.
- *   Invalid inputs do not advance the field epoch or clear loading.
+ * - Per-field epoch & pending-write invariant: numeric setters
+ *   (`setChordWindowMs`, `setDefaultTrackVolume`, `setDefaultCueVolume`)
+ *   validate their input synchronously first (while `setPreferredPort`
+ *   accepts `string | null`), then synchronously increment
+ *   `#pendingWrites[field]` and clear `loading[field]` before awaiting IPC.
+ *   `#committedEpochs[field]` increments only after persistence succeeds, and
+ *   `#pendingWrites[field]` decrements in `finally`, so a rejected or failed
+ *   early write still allows startup settings to apply for that field.
  */
 export class SettingsStore {
   #api: SettingsStoreApi;
   #opSeq = 0;
   #errorEpoch = 0;
   #hydrateToken = 0;
-  #fieldEpochs: SettingFieldMap<number> = {
+  #committedEpochs: SettingFieldMap<number> = {
     chordWindowMs: 0,
     preferredPort: 0,
     defaultTrackVolume: 0,
     defaultCueVolume: 0,
   };
-  #activeFieldHydrateToken: SettingFieldMap<number> = {
+  #pendingWrites: SettingFieldMap<number> = {
     chordWindowMs: 0,
     preferredPort: 0,
     defaultTrackVolume: 0,
@@ -101,6 +105,12 @@ export class SettingsStore {
   clearError(): void {
     this.error = null;
     this.#errorEpoch = ++this.#opSeq;
+  }
+
+  clearLoading(): void {
+    for (const field of SETTING_FIELDS) {
+      this.loading[field] = false;
+    }
   }
 
   async #run<T>(
@@ -137,8 +147,8 @@ export class SettingsStore {
     return next;
   }
 
-  #markFieldInteraction(field: SettingField): void {
-    this.#fieldEpochs[field] += 1;
+  #beginFieldWrite(field: SettingField): void {
+    this.#pendingWrites[field] += 1;
     this.loading[field] = false;
   }
 
@@ -147,16 +157,19 @@ export class SettingsStore {
    * its documented fallback. Never throws and never sets `error`: startup must
    * stay quiet and functional even when storage is unreadable.
    *
-   * Returns a per-field map indicating which fields were applied by this read
-   * (fields edited interactively before this read settled, or superseded by a
-   * newer read, return `false` and keep their newer state).
+   * Returns a per-field map indicating which fields were applied by this load
+   * (fields already saved or actively saving, or loads superseded by a newer
+   * load, return `false` and keep their newer state).
    */
   async hydrate(): Promise<SettingFieldMap<boolean>> {
-    const startEpochs: SettingFieldMap<number> = { ...this.#fieldEpochs };
     const hydrateToken = ++this.#hydrateToken;
     for (const field of SETTING_FIELDS) {
-      this.#activeFieldHydrateToken[field] = hydrateToken;
-      this.loading[field] = true;
+      if (
+        this.#committedEpochs[field] === 0 &&
+        this.#pendingWrites[field] === 0
+      ) {
+        this.loading[field] = true;
+      }
     }
 
     const applied: SettingFieldMap<boolean> = {
@@ -172,16 +185,15 @@ export class SettingsStore {
     } catch {
       // Best-effort startup: defaults apply silently to untouched fields.
     } finally {
-      for (const field of SETTING_FIELDS) {
-        if (this.#activeFieldHydrateToken[field] === hydrateToken) {
-          this.loading[field] = false;
-        }
+      if (this.#hydrateToken === hydrateToken) {
+        this.clearLoading();
       }
     }
 
     const canApply = (field: SettingField): boolean =>
-      this.#activeFieldHydrateToken[field] === hydrateToken &&
-      this.#fieldEpochs[field] === startEpochs[field];
+      this.#hydrateToken === hydrateToken &&
+      this.#committedEpochs[field] === 0 &&
+      this.#pendingWrites[field] === 0;
 
     if (canApply('chordWindowMs')) {
       this.chordWindowMs =
@@ -218,23 +230,35 @@ export class SettingsStore {
    */
   setPreferredPort(port: string | null): Promise<void> {
     const target = port;
-    this.#markFieldInteraction('preferredPort');
+    this.#beginFieldWrite('preferredPort');
     return this.#enqueueWrite(SETTINGS_KEYS.midiPreferredPort, () =>
       this.#run(async () => {
-        if (target === null) {
-          await this.#api.deleteSetting(SETTINGS_KEYS.midiPreferredPort);
-        } else {
-          await this.#api.setSetting(SETTINGS_KEYS.midiPreferredPort, target);
+        try {
+          if (target === null) {
+            await this.#api.deleteSetting(SETTINGS_KEYS.midiPreferredPort);
+          } else {
+            await this.#api.setSetting(SETTINGS_KEYS.midiPreferredPort, target);
+          }
+          this.preferredPort = target;
+          this.#committedEpochs.preferredPort += 1;
+        } finally {
+          this.#pendingWrites.preferredPort -= 1;
         }
-        this.preferredPort = target;
       }),
     );
   }
 
   /**
    * Persists the chord window (`midi.chordWindowMs`). Validates synchronously
-   * before advancing the field epoch so invalid input never suppresses
-   * startup loading for this field.
+   * before marking a pending write so invalid input never suppresses startup
+   * loading for this field.
+   *
+   * Dual-write policy: this method only persists. Applying the window to the
+   * live runtime is the caller's job and must happen AFTER this write
+   * succeeds (mirroring the startup ordering in `applyHydratedChordWindow`):
+   * a failed persist leaves the runtime untouched, while a runtime failure
+   * after a successful persist leaves the saved value in place to apply on
+   * the next launch.
    */
   setChordWindowMs(windowMs: number): Promise<void> {
     const parsed = parseChordWindowMs(String(windowMs));
@@ -248,22 +272,32 @@ export class SettingsStore {
         }),
       );
     }
-    this.#markFieldInteraction('chordWindowMs');
+    this.#beginFieldWrite('chordWindowMs');
     return this.#enqueueWrite(SETTINGS_KEYS.midiChordWindowMs, () =>
       this.#run(async () => {
-        await this.#api.setSetting(
-          SETTINGS_KEYS.midiChordWindowMs,
-          String(parsed),
-        );
-        this.chordWindowMs = parsed;
+        try {
+          await this.#api.setSetting(
+            SETTINGS_KEYS.midiChordWindowMs,
+            String(parsed),
+          );
+          this.chordWindowMs = parsed;
+          this.#committedEpochs.chordWindowMs += 1;
+        } finally {
+          this.#pendingWrites.chordWindowMs -= 1;
+        }
       }),
     );
   }
 
   /**
-   * Persists the default track volume (`practice.defaultTrackVolume`).
-   * Validates synchronously before advancing the field epoch so invalid input
-   * never suppresses startup loading for this field.
+   * Persists the default track volume (`practice.defaultTrackVolume`) for
+   * future launches. Validates synchronously before marking a pending write
+   * so invalid input never suppresses startup loading for this field.
+   *
+   * Persist-only policy: callers must NOT also update the active session's
+   * live mixer mid-session; live playback levels are owned exclusively by the
+   * Transport Dock Volume & Output popover (with `Reset to defaults` as the
+   * explicit opt-in bridge).
    */
   setDefaultTrackVolume(volume: number): Promise<void> {
     const parsed = parseVolume01(String(volume));
@@ -277,22 +311,28 @@ export class SettingsStore {
         }),
       );
     }
-    this.#markFieldInteraction('defaultTrackVolume');
+    this.#beginFieldWrite('defaultTrackVolume');
     return this.#enqueueWrite(SETTINGS_KEYS.practiceDefaultTrackVolume, () =>
       this.#run(async () => {
-        await this.#api.setSetting(
-          SETTINGS_KEYS.practiceDefaultTrackVolume,
-          String(parsed),
-        );
-        this.defaultTrackVolume = parsed;
+        try {
+          await this.#api.setSetting(
+            SETTINGS_KEYS.practiceDefaultTrackVolume,
+            String(parsed),
+          );
+          this.defaultTrackVolume = parsed;
+          this.#committedEpochs.defaultTrackVolume += 1;
+        } finally {
+          this.#pendingWrites.defaultTrackVolume -= 1;
+        }
       }),
     );
   }
 
   /**
-   * Persists the default cue volume (`practice.defaultCueVolume`). Same
-   * serialization, synchronous validation, and epoch policy as
-   * `setDefaultTrackVolume`.
+   * Persists the default cue volume (`practice.defaultCueVolume`) for future
+   * launches. Same serialization, synchronous validation, and persist-only
+   * policy as `setDefaultTrackVolume`: callers must NOT update the active
+   * session's live mixer mid-session.
    */
   setDefaultCueVolume(volume: number): Promise<void> {
     const parsed = parseVolume01(String(volume));
@@ -306,14 +346,19 @@ export class SettingsStore {
         }),
       );
     }
-    this.#markFieldInteraction('defaultCueVolume');
+    this.#beginFieldWrite('defaultCueVolume');
     return this.#enqueueWrite(SETTINGS_KEYS.practiceDefaultCueVolume, () =>
       this.#run(async () => {
-        await this.#api.setSetting(
-          SETTINGS_KEYS.practiceDefaultCueVolume,
-          String(parsed),
-        );
-        this.defaultCueVolume = parsed;
+        try {
+          await this.#api.setSetting(
+            SETTINGS_KEYS.practiceDefaultCueVolume,
+            String(parsed),
+          );
+          this.defaultCueVolume = parsed;
+          this.#committedEpochs.defaultCueVolume += 1;
+        } finally {
+          this.#pendingWrites.defaultCueVolume -= 1;
+        }
       }),
     );
   }

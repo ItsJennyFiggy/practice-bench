@@ -461,6 +461,8 @@
     {mixer}
     defaultTrackVolume={settingsDefaultTrackVolume}
     defaultCueVolume={settingsDefaultCueVolume}
+    loadingDefaults={settingsLoading.defaultTrackVolume ||
+      settingsLoading.defaultCueVolume}
     {clickSound}
     {outputDevices}
     {preferredDevice}

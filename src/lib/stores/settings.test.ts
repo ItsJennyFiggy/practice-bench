@@ -563,7 +563,7 @@ describe('SettingsStore', () => {
     expect(store.defaultCueVolume).toBe(0.35);
   });
 
-  it('clears loading for an edited setting immediately while keeping untouched settings loading until the initial read finishes', async () => {
+  it('clears loading for an edited setting immediately while keeping untouched settings loading until initial settings finish loading', async () => {
     const read = deferred<Record<string, string>>();
     const save = deferred<void>();
     const setSetting = vi
@@ -610,7 +610,7 @@ describe('SettingsStore', () => {
     expect(store.chordWindowMs).toBe(150);
   });
 
-  it('when overlapping initial reads finish in order, keeps settings loading until the latest read settles and ignores the older read', async () => {
+  it('when overlapping initial settings loads finish in order, keeps settings loading until the latest load settles and ignores the older load', async () => {
     const firstRead = deferred<Record<string, string>>();
     const secondRead = deferred<Record<string, string>>();
     let calls = 0;
@@ -669,7 +669,7 @@ describe('SettingsStore', () => {
     expect(store.preferredPort).toBe('New Port');
   });
 
-  it('when an older initial read resolves after a newer read, ignores the older values', async () => {
+  it('when an older initial settings load finishes after a newer load, ignores the older values', async () => {
     const firstRead = deferred<Record<string, string>>();
     const secondRead = deferred<Record<string, string>>();
     let calls = 0;
@@ -748,5 +748,62 @@ describe('SettingsStore', () => {
     expect(store.defaultTrackVolume).toBe(0.55);
     expect(store.defaultCueVolume).toBe(0.4);
     expect(setSetting).not.toHaveBeenCalled();
+  });
+
+  it('when an early edit fails to save, still applies the saved value when initial settings finish loading', async () => {
+    const load = deferred<Record<string, string>>();
+    const setSetting = vi
+      .fn<SettingsStoreApi['setSetting']>()
+      .mockRejectedValueOnce({ code: 'db', message: 'disk full' });
+    const store = createSettingsStore(
+      createFakeApi({ listSettings: () => load.promise, setSetting }),
+    );
+
+    const startup = store.hydrate();
+    await expect(store.setChordWindowMs(150)).rejects.toMatchObject({
+      code: 'db',
+    });
+
+    load.resolve({
+      'midi.chordWindowMs': '160',
+    });
+    const applied = await startup;
+
+    expect(applied.chordWindowMs).toBe(true);
+    expect(store.chordWindowMs).toBe(160);
+  });
+
+  it('keeps an earlier saved edit when initial settings load again', async () => {
+    const setSetting = vi
+      .fn<SettingsStoreApi['setSetting']>()
+      .mockResolvedValue(undefined);
+    const secondLoad = deferred<Record<string, string>>();
+    const store = createSettingsStore(
+      createFakeApi({
+        setSetting,
+        listSettings: () => secondLoad.promise,
+      }),
+    );
+
+    await store.setPreferredPort('KeyLab 61');
+    expect(store.preferredPort).toBe('KeyLab 61');
+
+    const reload = store.hydrate();
+    // Already-saved field must not re-enter loading, while untouched fields do.
+    expect(store.loading.preferredPort).toBe(false);
+    expect(store.loading.chordWindowMs).toBe(true);
+
+    secondLoad.resolve({
+      'midi.preferredPort': 'Nord Stage',
+      'midi.chordWindowMs': '130',
+    });
+    const applied = await reload;
+
+    expect(applied.preferredPort).toBe(false);
+    expect(applied.chordWindowMs).toBe(true);
+    expect(store.preferredPort).toBe('KeyLab 61');
+    expect(store.chordWindowMs).toBe(130);
+    expect(store.loading.preferredPort).toBe(false);
+    expect(store.loading.chordWindowMs).toBe(false);
   });
 });

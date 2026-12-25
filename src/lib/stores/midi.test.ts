@@ -427,7 +427,7 @@ describe('MidiStore', () => {
     expect(store.chordWindowMs).toBe(140);
   });
 
-  it('when a saved preferred port is applied at startup, requests connecting it and stays quiet on failure', async () => {
+  it('when a saved preferred port is applied at startup, requests connecting it and remembers the port', async () => {
     const selectPort = vi
       .fn<MidiStoreApi['selectMidiPort']>()
       .mockResolvedValueOnce({ Connected: { port_name: 'Nord Stage' } });
@@ -439,8 +439,10 @@ describe('MidiStore', () => {
     expect(selectPort).toHaveBeenCalledWith('Nord Stage');
     expect(store.connectedPort).toBe('Nord Stage');
     expect(store.preferredPort).toBe('Nord Stage');
+  });
 
-    const failingStore = createMidiStore(
+  it('stays quiet and leaves preferred port unset when connecting a saved port at startup fails', async () => {
+    const store = createMidiStore(
       createFakeApi({
         selectMidiPort: vi.fn().mockRejectedValue({
           code: 'midi_connect',
@@ -449,17 +451,25 @@ describe('MidiStore', () => {
       }),
     );
 
-    expect(await failingStore.applyHydratedPreferredPort('Missing Port')).toBe(
-      false,
-    );
-    expect(failingStore.error).toBeNull();
-    expect(failingStore.preferredPort).toBeNull();
+    expect(await store.applyHydratedPreferredPort('Missing Port')).toBe(false);
+    expect(store.error).toBeNull();
+    expect(store.preferredPort).toBeNull();
+  });
 
-    // Positive control: explicit port selection still surfaces connection failures.
-    await expect(failingStore.selectPort('Missing Port')).rejects.toMatchObject(
-      { code: 'midi_connect' },
+  it('surfaces connection errors when the user explicitly selects an unavailable MIDI port', async () => {
+    const store = createMidiStore(
+      createFakeApi({
+        selectMidiPort: vi.fn().mockRejectedValue({
+          code: 'midi_connect',
+          message: 'port unavailable',
+        }),
+      }),
     );
-    expect(failingStore.error?.code).toBe('midi_connect');
+
+    await expect(store.selectPort('Missing Port')).rejects.toMatchObject({
+      code: 'midi_connect',
+    });
+    expect(store.error?.code).toBe('midi_connect');
   });
 
   it('keeps an early MIDI port selection even when startup tries to apply the saved preferred port', async () => {
@@ -503,7 +513,7 @@ describe('MidiStore', () => {
     expect(store.connectedPort).toBeNull();
   });
 
-  it('keeps an early MIDI port selection made while a startup preferred-port apply is waiting behind an in-flight reconcile', async () => {
+  it('keeps a user MIDI port selection made while startup port reconnection is still in progress', async () => {
     const reconcileGate = deferred<'Disconnected'>();
     const selectedPorts: Array<string | null | undefined> = [];
     const store = createMidiStore(

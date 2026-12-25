@@ -506,7 +506,7 @@ describe('AudioSettingsStore', () => {
     expect(store.mixer).toEqual(payloads[1]);
   });
 
-  it('keeps a live track volume adjustment made while a startup volume apply is waiting behind an earlier mixer update', async () => {
+  it('keeps a live track volume adjustment made while startup defaults are still waiting to apply', async () => {
     const firstGate = deferred<void>();
     const payloads: MixerSettings[] = [];
     const store = createAudioSettingsStore(
@@ -574,7 +574,7 @@ describe('AudioSettingsStore', () => {
     );
   });
 
-  it('applies only the untouched volume channels requested by startup options', async () => {
+  it('applies only the untouched volume channel when startup skips the other channel', async () => {
     const setMixer = vi
       .fn<AudioSettingsApi['setMixer']>()
       .mockResolvedValue(undefined);
