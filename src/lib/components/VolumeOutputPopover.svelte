@@ -130,8 +130,9 @@
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopImmediatePropagation();
+        const trigger = triggerEl;
         onClose();
-        triggerEl?.focus();
+        trigger?.focus();
       }
     };
     const handleResize = () => {
