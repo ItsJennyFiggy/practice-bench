@@ -1577,7 +1577,8 @@
   // time so Map Mode capture owns the input (midiMapOpen is the preview-aware
   // derived, identical to the store flag in production), any open modal —
   // the settings dialog or a confirmation dialog — keeps transport actions
-  // inert (matching the keyboard shortcut gate at handleGlobalKeydown), and
+  // inert (matching the keyboard shortcut gate in installGlobalKeyboardShortcuts
+  // in src/lib/keyboard-shortcuts.ts), and
   // nothing dispatches after teardown. The device listener itself keeps
   // running while a modal is open, so the live monitor still appends raw
   // input; opening Settings separately cancels any armed learn capture

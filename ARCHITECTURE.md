@@ -19,8 +19,9 @@ shared/
 └── factory-defaults.json       # Audio, MIDI, and theme factory defaults shared by Rust and TypeScript
 
 src/
-├── App.svelte                  # Top-level studio shell, shortcuts, native file-drop routing, modal state
+├── App.svelte                  # Top-level studio shell and modal state
 ├── styles/                     # Canonical DESIGN.md tokens (tokens.css) and shared row utilities (rows.css)
+├── test/                       # Shared App shell test harness
 └── lib/
     ├── api.ts                  # Typed IPC bridge (56 commands, 3 dialog helpers, midi://input event stream)
     ├── stores/                 # Svelte 5 rune stores (library, transport, audio-settings, midi, midi-bindings, settings)

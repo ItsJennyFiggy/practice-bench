@@ -64,7 +64,7 @@ describe('installNativeFileDrop', () => {
     vi.restoreAllMocks();
   });
 
-  it('when dragging over, leaving, and dropping on a song row, highlights that song and routes dropped files to it', async () => {
+  it('when dragging over, leaving, and dropping on a song row, reports it as the hover target and routes dropped files to it', async () => {
     let handler: EventCallback<DragDropEvent> | null = null;
     webviewMock.onDragDropEvent.mockImplementation(async (cb) => {
       handler = cb;
@@ -129,7 +129,7 @@ describe('installNativeFileDrop', () => {
     });
   });
 
-  it('when dropping files away from any song row, falls back to the active song and then to the library when no song is open', async () => {
+  it('when dragging over and dropping away from song rows with a song open, reports stage hover and routes dropped files to the active song', async () => {
     let handler: EventCallback<DragDropEvent> | null = null;
     webviewMock.onDragDropEvent.mockImplementation(async (cb) => {
       handler = cb;
@@ -144,11 +144,10 @@ describe('installNativeFileDrop', () => {
       value: vi.fn(() => [stage]),
     });
 
-    let activeSongId: string | null = 'song-active';
     const onHoverChange = vi.fn();
     const onDrop = vi.fn();
     cleanup = installNativeFileDrop({
-      getActiveSongId: () => activeSongId,
+      getActiveSongId: () => 'song-active',
       onHoverChange,
       onDrop,
     });
@@ -175,12 +174,38 @@ describe('installNativeFileDrop', () => {
         position: new PhysicalPosition(300, 200),
       }),
     );
-    expect(onDrop).toHaveBeenLastCalledWith(['/music/version.wav'], {
+    expect(onDrop).toHaveBeenCalledWith(['/music/version.wav'], {
       kind: 'song',
       songId: 'song-active',
     });
+  });
 
-    activeSongId = null;
+  it('when dropping away from song rows with no song open, routes dropped files to the library', async () => {
+    let handler: EventCallback<DragDropEvent> | null = null;
+    webviewMock.onDragDropEvent.mockImplementation(async (cb) => {
+      handler = cb;
+      return () => {};
+    });
+
+    const stage = document.createElement('main');
+    document.body.appendChild(stage);
+    Object.defineProperty(document, 'elementsFromPoint', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => [stage]),
+    });
+
+    const onDrop = vi.fn();
+    cleanup = installNativeFileDrop({
+      getActiveSongId: () => null,
+      onHoverChange: vi.fn(),
+      onDrop,
+    });
+
+    await vi.waitFor(() => {
+      expect(handler).not.toBeNull();
+    });
+
     handler!(
       makeDropEvent({
         type: 'drop',
@@ -188,12 +213,12 @@ describe('installNativeFileDrop', () => {
         position: new PhysicalPosition(300, 200),
       }),
     );
-    expect(onDrop).toHaveBeenLastCalledWith(['/music/new-song.mp3'], {
+    expect(onDrop).toHaveBeenCalledWith(['/music/new-song.mp3'], {
       kind: 'library',
     });
   });
 
-  it('when unmounted while drag-and-drop registration is still pending, unsubscribes once registration resolves and ignores late events', async () => {
+  it('when cleanup runs while the drag-and-drop listener is still being set up, removes the listener once setup finishes and ignores events that arrive late', async () => {
     const registration = deferred<UnlistenFn>();
     let registeredHandler: EventCallback<DragDropEvent> | null = null;
     const unlisten = vi.fn();
@@ -271,6 +296,32 @@ describe('installNativeFileDrop', () => {
     expect(onDrop).not.toHaveBeenCalled();
   });
 
+  it('skips drag-and-drop listener setup when cleanup runs immediately after install', async () => {
+    webviewMock.onDragDropEvent.mockResolvedValue(() => {});
+
+    // Positive control: a normal install calls onDragDropEvent.
+    const disposeControl = installNativeFileDrop({
+      getActiveSongId: () => null,
+      onHoverChange: vi.fn(),
+      onDrop: vi.fn(),
+    });
+    await vi.waitFor(() => {
+      expect(webviewMock.onDragDropEvent).toHaveBeenCalledTimes(1);
+    });
+    disposeControl();
+    webviewMock.onDragDropEvent.mockClear();
+
+    const disposeImmediate = installNativeFileDrop({
+      getActiveSongId: () => null,
+      onHoverChange: vi.fn(),
+      onDrop: vi.fn(),
+    });
+    disposeImmediate();
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(webviewMock.onDragDropEvent).not.toHaveBeenCalled();
+  });
+
   it('when cleanup runs more than once after registration completes, removes the listener only once', async () => {
     const unlisten = vi.fn();
     webviewMock.onDragDropEvent.mockResolvedValue(unlisten);
@@ -294,8 +345,42 @@ describe('installNativeFileDrop', () => {
     expect(unlisten).toHaveBeenCalledTimes(1);
   });
 
-  it('when drag-and-drop registration fails outside Tauri, ignores the rejection without calling hover or drop handlers', async () => {
-    webviewMock.onDragDropEvent.mockRejectedValue(
+  it('ignores errors silently when drag-and-drop listener setup rejects', async () => {
+    const stage = document.createElement('main');
+    document.body.appendChild(stage);
+    Object.defineProperty(document, 'elementsFromPoint', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => [stage]),
+    });
+
+    // Positive control: a succeeding install delivers drop events.
+    let liveHandler: EventCallback<DragDropEvent> | null = null;
+    const liveOnDrop = vi.fn();
+    webviewMock.onDragDropEvent.mockImplementationOnce(async (cb) => {
+      liveHandler = cb;
+      return () => {};
+    });
+    const disposeLive = installNativeFileDrop({
+      getActiveSongId: () => null,
+      onHoverChange: vi.fn(),
+      onDrop: liveOnDrop,
+    });
+    await vi.waitFor(() => {
+      expect(liveHandler).not.toBeNull();
+    });
+    liveHandler!(
+      makeDropEvent({
+        type: 'drop',
+        paths: ['/music/control.flac'],
+        position: new PhysicalPosition(10, 10),
+      }),
+    );
+    expect(liveOnDrop).toHaveBeenCalledTimes(1);
+    disposeLive();
+    webviewMock.onDragDropEvent.mockClear();
+
+    webviewMock.onDragDropEvent.mockRejectedValueOnce(
       new Error('Tauri webview unavailable'),
     );
 
