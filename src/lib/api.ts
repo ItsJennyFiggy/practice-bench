@@ -555,7 +555,7 @@ export function selectAudioOutputDevice(
   });
 }
 
-// MIDI commands (10) & live event stream
+// MIDI commands (9) & live event stream
 
 export function listMidiPorts(): Promise<string[]> {
   return invoke('list_midi_ports');

@@ -98,8 +98,7 @@ cargo check --manifest-path src-tauri/Cargo.toml --locked --features custom-prot
 
 - [docs/HARDWARE_CHECKLIST.md](docs/HARDWARE_CHECKLIST.md) — pre-release automated pre-flight and manual hardware checklist for macOS, USB Audio, and USB MIDI hardware
 - [ARCHITECTURE.md](ARCHITECTURE.md) — module boundaries, IPC surface, and invariants
-- [DESIGN.md](DESIGN.md) — canonical design tokens and visual contracts
-- [design/DESIGN_DELTAS.md](design/DESIGN_DELTAS.md) — implementation overrides and accessibility guardrails
+- [DESIGN.md](DESIGN.md) — canonical design tokens, component contracts, and accessibility guardrails
 - [CONTRIBUTING.md](CONTRIBUTING.md) — PR sizing, formatting, Conventional Commits, and test policy
 - [SECURITY.md](SECURITY.md) — vulnerability reporting
 

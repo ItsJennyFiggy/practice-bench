@@ -60,7 +60,7 @@
 ## Design System & UI Quality
 
 - Style strictly from `DESIGN.md` and `src/styles/tokens.css`.
-- Port layout geometry, hierarchy, spacing, and visual styling directly from `design/exports/*/code.html` and `screen.png`, translating only raw palette/radius values to `src/styles/tokens.css` and explicit `design/DESIGN_DELTAS.md` overrides (never build rough approximations).
+- Port layout geometry, hierarchy, spacing, and visual styling directly from `design/exports/*/code.html` and `screen.png`, translating raw palette/radius values and overrides to `src/styles/tokens.css` and `DESIGN.md` (never build rough approximations).
 - Verify completed UI screens against `design/exports/*/screen.png` using real `1280×800` browser screenshots before final review.
 - Use Pointer Events (`pointerdown` / `pointermove` / `elementsFromPoint` / `pointerup`) for internal UI dragging; never use HTML5 `draggable` inside Tauri, where macOS WKWebView OS file-drop handling intercepts HTML5 drag events.
 - Never use `backdrop-filter`, pure `#000000` button ink, or `focus:ring-0`.
