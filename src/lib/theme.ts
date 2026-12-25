@@ -2,8 +2,11 @@ export const THEME_STORAGE_KEY = 'pb-theme';
 
 export type ThemeMode = 'dark' | 'light';
 
+/** Default theme mode — keep synchronized with `shared/factory-defaults.json`. */
+export const DEFAULT_THEME: ThemeMode = 'dark';
+
 export function resolveTheme(stored: string | null | undefined): ThemeMode {
-  return stored === 'light' ? 'light' : 'dark';
+  return stored === 'light' || stored === 'dark' ? stored : DEFAULT_THEME;
 }
 
 export function readStoredTheme(
@@ -13,7 +16,7 @@ export function readStoredTheme(
     const store = storage === undefined ? globalThis.localStorage : storage;
     return resolveTheme(store?.getItem(THEME_STORAGE_KEY));
   } catch {
-    return 'dark';
+    return DEFAULT_THEME;
   }
 }
 

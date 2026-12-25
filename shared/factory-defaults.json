@@ -1,0 +1,10 @@
+{
+  "trackVolume": 1,
+  "cueVolume": 0.8,
+  "trackMuted": false,
+  "cueMuted": false,
+  "clickSound": "Woodblock",
+  "chordWindowMs": 80,
+  "ccThreshold": 64,
+  "theme": "dark"
+}

@@ -42,7 +42,7 @@ pub struct PlaybackRenderer {
 impl PlaybackRenderer {
     pub fn new(output_sample_rate: u32, output_channels: u16) -> Result<Self, AudioError> {
         validate_output_format(output_sample_rate, output_channels)?;
-        let click_sound = ClickSound::Woodblock;
+        let click_sound = ClickSound::default();
         Ok(Self {
             track: None,
             output_sample_rate,

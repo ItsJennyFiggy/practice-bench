@@ -1,12 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import chordWindowContract from '../../shared/chord-window-contract.json';
+import factoryDefaults from '../../shared/factory-defaults.json';
+import { CAPTURE_CC_THRESHOLD } from './midi-capture';
 import {
   DEFAULT_CHORD_WINDOW_MS,
+  DEFAULT_CLICK_SOUND,
+  DEFAULT_CUE_VOLUME,
+  DEFAULT_TRACK_VOLUME,
   MAX_CHORD_WINDOW_MS,
   MIN_CHORD_WINDOW_MS,
   parseChordWindowMs,
   parseVolume01,
 } from './settings-contract';
+import {
+  AudioSettingsStore,
+  DEFAULT_MIXER_SETTINGS,
+  type AudioSettingsApi,
+} from './stores/audio-settings.svelte';
+import { SettingsStore, type SettingsStoreApi } from './stores/settings.svelte';
+import { DEFAULT_THEME, readStoredTheme, resolveTheme } from './theme';
 
 describe('chord-window contract', () => {
   it('matches the shared chord-window contract the Rust matcher tests enforce', () => {
@@ -15,6 +27,72 @@ describe('chord-window contract', () => {
     expect(DEFAULT_CHORD_WINDOW_MS).toBe(
       chordWindowContract.defaultChordWindowMs,
     );
+  });
+});
+
+describe('factory-defaults contract', () => {
+  it('matches the shared factory-defaults contract enforced by Rust and TypeScript', () => {
+    expect(Object.keys(factoryDefaults).sort()).toEqual([
+      'ccThreshold',
+      'chordWindowMs',
+      'clickSound',
+      'cueMuted',
+      'cueVolume',
+      'theme',
+      'trackMuted',
+      'trackVolume',
+    ]);
+
+    expect(DEFAULT_TRACK_VOLUME).toBe(factoryDefaults.trackVolume);
+    expect(DEFAULT_CUE_VOLUME).toBe(factoryDefaults.cueVolume);
+    expect(DEFAULT_CLICK_SOUND).toBe(factoryDefaults.clickSound);
+    expect(DEFAULT_CHORD_WINDOW_MS).toBe(factoryDefaults.chordWindowMs);
+    expect(CAPTURE_CC_THRESHOLD).toBe(factoryDefaults.ccThreshold);
+    expect(DEFAULT_THEME).toBe(factoryDefaults.theme);
+
+    expect(factoryDefaults.chordWindowMs).toBe(
+      chordWindowContract.defaultChordWindowMs,
+    );
+
+    expect(DEFAULT_MIXER_SETTINGS).toEqual({
+      track_volume: factoryDefaults.trackVolume,
+      cue_volume: factoryDefaults.cueVolume,
+      track_muted: factoryDefaults.trackMuted,
+      cue_muted: factoryDefaults.cueMuted,
+    });
+
+    const unexpected = (name: string) => async () => {
+      throw new Error(`Unexpected ${name} call`);
+    };
+    const audioApi = {
+      setMixer: unexpected('setMixer'),
+      setClickSound: unexpected('setClickSound'),
+      listAudioOutputDevices: unexpected('listAudioOutputDevices'),
+      selectAudioOutputDevice: unexpected('selectAudioOutputDevice'),
+    } satisfies AudioSettingsApi;
+    const settingsApi = {
+      listSettings: unexpected('listSettings'),
+      setSetting: unexpected('setSetting'),
+      deleteSetting: unexpected('deleteSetting'),
+    } satisfies SettingsStoreApi;
+
+    const audioSettings = new AudioSettingsStore(audioApi);
+    expect(audioSettings.mixer).toEqual({
+      track_volume: factoryDefaults.trackVolume,
+      cue_volume: factoryDefaults.cueVolume,
+      track_muted: factoryDefaults.trackMuted,
+      cue_muted: factoryDefaults.cueMuted,
+    });
+    expect(audioSettings.clickSound).toBe(factoryDefaults.clickSound);
+
+    const settings = new SettingsStore(settingsApi);
+    expect(settings.chordWindowMs).toBe(factoryDefaults.chordWindowMs);
+    expect(settings.defaultTrackVolume).toBe(factoryDefaults.trackVolume);
+    expect(settings.defaultCueVolume).toBe(factoryDefaults.cueVolume);
+
+    expect(resolveTheme(undefined)).toBe(factoryDefaults.theme);
+    expect(resolveTheme(null)).toBe(factoryDefaults.theme);
+    expect(readStoredTheme(null)).toBe(factoryDefaults.theme);
   });
 });
 
