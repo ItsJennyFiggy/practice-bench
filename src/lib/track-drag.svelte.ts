@@ -56,7 +56,7 @@ export class TrackDragController {
     }
   }
 
-  reset(): void {
+  #reset(): void {
     this.#stopListeners?.();
     this.#stopListeners = null;
     this.state = null;
@@ -75,7 +75,7 @@ export class TrackDragController {
     if (event.button !== 0) {
       return;
     }
-    this.reset();
+    this.#reset();
     const pointerId = event.pointerId;
     this.state = {
       track,
@@ -115,7 +115,7 @@ export class TrackDragController {
         return;
       }
       const finished = this.state;
-      this.reset();
+      this.#reset();
       if (finished.active) {
         this.#clearSuppressClickTimer();
         this.#suppressNextClick = true;
@@ -134,19 +134,19 @@ export class TrackDragController {
 
     const handleCancel = (cancelEvent: PointerEvent) => {
       if (cancelEvent.pointerId === pointerId) {
-        this.reset();
+        this.#reset();
       }
     };
 
     const handleKeydown = (keyEvent: KeyboardEvent) => {
       if (keyEvent.key === 'Escape') {
         keyEvent.preventDefault();
-        this.reset();
+        this.#reset();
       }
     };
 
     const handleBlur = () => {
-      this.reset();
+      this.#reset();
     };
 
     window.addEventListener('pointermove', handleMove);
@@ -167,7 +167,7 @@ export class TrackDragController {
   dispose(): void {
     this.#clearSuppressClickTimer();
     this.#suppressNextClick = false;
-    this.reset();
+    this.#reset();
   }
 }
 

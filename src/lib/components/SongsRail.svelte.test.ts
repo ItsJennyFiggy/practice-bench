@@ -549,7 +549,9 @@ describe('SongsRail', () => {
     );
     expect(document.activeElement?.textContent?.trim()).toBe('Move to song…');
     (document.activeElement as HTMLButtonElement).click();
-    await tick();
+    await vi.waitFor(() => {
+      expect(document.activeElement?.textContent?.trim()).toBe('‹ Back');
+    });
 
     const targetItem = Array.from(
       target.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]'),

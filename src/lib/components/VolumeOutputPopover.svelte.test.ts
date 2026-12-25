@@ -167,7 +167,41 @@ describe('VolumeOutputPopover', () => {
     expect(select.options).toHaveLength(3);
   });
 
-  it('stops listening for Escape, outside clicks, and window resizes after closing', async () => {
+  it('when Escape is pressed, requests closing and restores focus to the trigger even if closing clears the trigger ref', () => {
+    const props = $state({
+      triggerEl: triggerBtn as HTMLButtonElement | null,
+      mixer: {
+        track_volume: 0.8,
+        cue_volume: 0.5,
+        track_muted: false,
+        cue_muted: false,
+      },
+      clickSound: 'Woodblock' as const,
+      outputDevices: [
+        { name: 'MacBook Pro Speakers', is_default: true },
+        { name: 'Roland FP-60X (USB)', is_default: false },
+      ],
+      preferredDevice: null,
+      activeOutput: null,
+      onUpdateMixer: vi.fn(),
+      onSelectClickSound: vi.fn(),
+      onSelectOutputDevice: vi.fn(),
+      onClose: vi.fn(() => {
+        props.triggerEl = null;
+      }),
+    });
+    mounted = mount(VolumeOutputPopover, { target, props });
+    flushSync();
+
+    outsideEl.focus();
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(triggerBtn);
+  });
+
+  it('when unmounted, ignores Escape, outside clicks, and window resizes', async () => {
     const { onClose } = mountPopover();
 
     // Positive control: before unmount, pressing outside requests closing.
@@ -176,6 +210,7 @@ describe('VolumeOutputPopover', () => {
         bubbles: true,
         pointerId: 1,
         buttons: 1,
+        detail: 1,
       }),
     );
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -205,6 +240,7 @@ describe('VolumeOutputPopover', () => {
         bubbles: true,
         pointerId: 2,
         buttons: 1,
+        detail: 1,
       }),
     );
     window.dispatchEvent(
@@ -227,6 +263,7 @@ describe('VolumeOutputPopover', () => {
         bubbles: true,
         pointerId: 1,
         buttons: 1,
+        detail: 1,
       }),
     );
     await vi.waitFor(() => {
@@ -239,6 +276,7 @@ describe('VolumeOutputPopover', () => {
         bubbles: true,
         pointerId: 2,
         buttons: 1,
+        detail: 1,
       }),
     );
     expect(onClose).toHaveBeenCalledTimes(1);

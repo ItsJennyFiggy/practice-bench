@@ -100,17 +100,23 @@ describe('TrackDragController', () => {
     expect(drag.consumeSuppressedClick()).toBe(false);
   });
 
-  it('ignores non-primary button presses and pointer events from another pointer', () => {
+  it('does not start dragging on a non-primary button press', () => {
     const onMoveTrack = vi.fn();
     const drag = createTrackDragController({ onMoveTrack });
     const track = makeTrack('t1', 's1', 'Take 1');
-    document.elementsFromPoint = vi.fn(() => [targetSongEl]);
 
     drag.start(
       makePointerEvent('pointerdown', { button: 2, clientX: 10, clientY: 10 }),
       track,
     );
     expect(drag.state).toBeNull();
+  });
+
+  it('ignores pointer movement and release from another pointer while a drag is active', () => {
+    const onMoveTrack = vi.fn();
+    const drag = createTrackDragController({ onMoveTrack });
+    const track = makeTrack('t1', 's1', 'Take 1');
+    document.elementsFromPoint = vi.fn(() => [targetSongEl]);
 
     drag.start(
       makePointerEvent('pointerdown', {
@@ -149,7 +155,7 @@ describe('TrackDragController', () => {
     drag.dispose();
   });
 
-  it('removes window listeners and cancels dragging when disposed or when the window loses focus', async () => {
+  it('when the window loses focus or dragging ends early, cancels the active drag and leaves later drags responding once per move', async () => {
     const onMoveTrack = vi.fn();
     const drag = createTrackDragController({ onMoveTrack });
     const track = makeTrack('t1', 's1', 'Take 1');
@@ -204,7 +210,7 @@ describe('TrackDragController', () => {
     });
   });
 
-  it('clears a pending click suppression when disposed after a completed drag', () => {
+  it('allows the next click through when torn down after a completed drag', () => {
     const onMoveTrack = vi.fn();
     const drag = createTrackDragController({ onMoveTrack });
     const track = makeTrack('t1', 's1', 'Take 1');

@@ -116,9 +116,13 @@ describe('ActionMenu', () => {
     outsideEl.remove();
     if (originalInnerWidth) {
       Object.defineProperty(window, 'innerWidth', originalInnerWidth);
+    } else {
+      delete (window as { innerWidth?: number }).innerWidth;
     }
     if (originalInnerHeight) {
       Object.defineProperty(window, 'innerHeight', originalInnerHeight);
+    } else {
+      delete (window as { innerHeight?: number }).innerHeight;
     }
     vi.restoreAllMocks();
   });
@@ -242,7 +246,7 @@ describe('ActionMenu', () => {
     expect(document.activeElement).toBe(first);
   });
 
-  it('stops listening for outside clicks and window resize after unmounting', async () => {
+  it('when unmounted, ignores outside clicks and window resizes', async () => {
     const { onClose } = mountMenu();
 
     // Positive control: before unmount, clicking outside and resizing close the menu.
@@ -251,6 +255,7 @@ describe('ActionMenu', () => {
         bubbles: true,
         pointerId: 1,
         buttons: 1,
+        detail: 1,
       }),
     );
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -267,6 +272,7 @@ describe('ActionMenu', () => {
         bubbles: true,
         pointerId: 2,
         buttons: 1,
+        detail: 1,
       }),
     );
     window.dispatchEvent(new Event('resize'));

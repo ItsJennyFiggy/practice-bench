@@ -418,6 +418,7 @@
           type="button"
           role="menuitem"
           class="action-menu-item is-overflow-option"
+          title={track.label}
           onclick={() => {
             openMenu = null;
             onSelectTrack(track.id);
