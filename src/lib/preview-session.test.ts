@@ -11,7 +11,7 @@ describe('PreviewSession', () => {
     vi.restoreAllMocks();
   });
 
-  it('updates the renamed track label across the song list, active tracks, and selected track', () => {
+  it('updates the track label in the song list, active tracks, and selected track when a track is renamed', () => {
     const session = createPreviewSession('workstation');
     const originalId = session.activeTrack!.id;
     const activeSongId = session.activeSong!.id;
@@ -114,18 +114,18 @@ describe('PreviewSession', () => {
     expect(openSettings).toHaveBeenCalledTimes(1);
   });
 
-  it('when mounted in a preview, ignores dispatch keys typed in an input, routes key 1 to Play/Pause on the window, and stops dispatching and disposes feedback on unmount', () => {
+  it('ignores dispatch keys typed in an editable input even though key 1 on the window routes to Play/Pause', () => {
     const session = createPreviewSession('workstation');
     const dispatchMidiActions = vi.fn();
-    const dispose = vi.fn();
 
-    const cleanup = session.mount({
-      openSettings: vi.fn(),
-      handleMapModeKeys: () => false,
-      dispatchFeedback: { dispose },
-      dispatchMidiActions,
-    });
-    cleanups.push(cleanup);
+    cleanups.push(
+      session.mount({
+        openSettings: vi.fn(),
+        handleMapModeKeys: () => false,
+        dispatchFeedback: { dispose: vi.fn() },
+        dispatchMidiActions,
+      }),
+    );
 
     const input = document.createElement('input');
     document.body.appendChild(input);
@@ -147,22 +147,68 @@ describe('PreviewSession', () => {
         }),
       );
       expect(dispatchMidiActions).toHaveBeenCalledWith(['PlayPause']);
-
-      cleanup();
-      cleanups.pop();
-      expect(dispose).toHaveBeenCalledTimes(1);
-
-      dispatchMidiActions.mockClear();
-      window.dispatchEvent(
-        new KeyboardEvent('keydown', {
-          key: '1',
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
-      expect(dispatchMidiActions).not.toHaveBeenCalled();
     } finally {
       input.remove();
     }
+  });
+
+  it('routes key 1 on the window to Play/Pause when mounted in a preview', () => {
+    const session = createPreviewSession('workstation');
+    const dispatchMidiActions = vi.fn();
+
+    cleanups.push(
+      session.mount({
+        openSettings: vi.fn(),
+        handleMapModeKeys: () => false,
+        dispatchFeedback: { dispose: vi.fn() },
+        dispatchMidiActions,
+      }),
+    );
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: '1',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(dispatchMidiActions).toHaveBeenCalledWith(['PlayPause']);
+  });
+
+  it('stops dispatching window key 1 and disposes feedback when unmounted', () => {
+    const session = createPreviewSession('workstation');
+    const dispatchMidiActions = vi.fn();
+    const dispose = vi.fn();
+
+    const cleanup = session.mount({
+      openSettings: vi.fn(),
+      handleMapModeKeys: () => false,
+      dispatchFeedback: { dispose },
+      dispatchMidiActions,
+    });
+    cleanups.push(cleanup);
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: '1',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(dispatchMidiActions).toHaveBeenCalledWith(['PlayPause']);
+
+    cleanup();
+    cleanups.pop();
+    expect(dispose).toHaveBeenCalledTimes(1);
+
+    dispatchMidiActions.mockClear();
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: '1',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(dispatchMidiActions).not.toHaveBeenCalled();
   });
 });
