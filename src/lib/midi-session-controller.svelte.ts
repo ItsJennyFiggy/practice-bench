@@ -321,10 +321,14 @@ export class MidiSessionController {
         return;
       }
       if (applied !== null) {
+        const {
+          chordWindowMs,
+          defaultTrackVolume,
+          defaultCueVolume,
+          preferredPort,
+        } = this.#settings;
         if (applied.chordWindowMs) {
-          await this.#midi.applyHydratedChordWindow(
-            this.#settings.chordWindowMs,
-          );
+          await this.#midi.applyHydratedChordWindow(chordWindowMs);
           if (this.#disposed) {
             return;
           }
@@ -333,8 +337,8 @@ export class MidiSessionController {
           // Persisted practice defaults apply over the factory mixer at
           // startup, best-effort like the chord window above.
           await this.#audioSettings.applyHydratedDefaultVolumes(
-            this.#settings.defaultTrackVolume,
-            this.#settings.defaultCueVolume,
+            defaultTrackVolume,
+            defaultCueVolume,
             {
               applyTrack: applied.defaultTrackVolume,
               applyCue: applied.defaultCueVolume,
@@ -344,13 +348,11 @@ export class MidiSessionController {
             return;
           }
         }
-        if (applied.preferredPort && this.#settings.preferredPort !== null) {
+        if (applied.preferredPort && preferredPort !== null) {
           // Pushing the saved preference through port selection sets the
           // runtime preference and immediately reconciles (connecting when the
           // port is present); a failure here must not abort startup.
-          await this.#midi.applyHydratedPreferredPort(
-            this.#settings.preferredPort,
-          );
+          await this.#midi.applyHydratedPreferredPort(preferredPort);
         }
       }
       if (this.#disposed) {

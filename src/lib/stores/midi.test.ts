@@ -502,4 +502,34 @@ describe('MidiStore', () => {
     expect(selectPort).not.toHaveBeenCalled();
     expect(store.connectedPort).toBeNull();
   });
+
+  it('keeps an early MIDI port selection made while a startup preferred-port apply is waiting behind an in-flight reconcile', async () => {
+    const reconcileGate = deferred<'Disconnected'>();
+    const selectedPorts: Array<string | null | undefined> = [];
+    const store = createMidiStore(
+      createFakeApi({
+        reconcileMidiPorts: () => reconcileGate.promise,
+        selectMidiPort: async (port) => {
+          selectedPorts.push(port);
+          return port ? { Connected: { port_name: port } } : 'Disconnected';
+        },
+      }),
+    );
+
+    const reconciling = store.reconcilePorts();
+    const startupApply = store.applyHydratedPreferredPort('Nord Stage');
+    const userSelection = store.selectPort('KeyLab 61');
+
+    reconcileGate.resolve('Disconnected');
+    const [applied] = await Promise.all([
+      startupApply,
+      reconciling,
+      userSelection,
+    ]);
+
+    expect(applied).toBe(false);
+    expect(selectedPorts).toEqual(['KeyLab 61']);
+    expect(store.preferredPort).toBe('KeyLab 61');
+    expect(store.connectedPort).toBe('KeyLab 61');
+  });
 });

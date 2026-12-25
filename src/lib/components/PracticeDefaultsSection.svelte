@@ -131,7 +131,7 @@
     width: 280px;
     max-width: 100%;
     margin-left: auto;
-    flex: 1;
+    flex: none;
   }
 
   .pct {

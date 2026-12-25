@@ -183,7 +183,7 @@ describe('App settings and reveal in Finder', () => {
           '0.35',
         );
       });
-      await tick();
+      await new Promise((resolve) => setTimeout(resolve, 0));
       expect(apiMocks.setMixer).not.toHaveBeenCalled();
 
       // Positive control: moving the live Track slider in the Transport Dock still updates the live mixer.
@@ -265,7 +265,7 @@ describe('App settings and reveal in Finder', () => {
           expect.objectContaining({ track_muted: true }),
         );
       });
-      await tick();
+      await new Promise((resolve) => setTimeout(resolve, 0));
       expect(apiMocks.setSetting).not.toHaveBeenCalled();
 
       // Positive control: updating default track volume in Settings still persists via setSetting.

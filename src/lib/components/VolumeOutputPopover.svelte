@@ -385,6 +385,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: var(--space-xs);
     border-bottom: 1px solid var(--color-border-subtle);
     padding-bottom: var(--space-xs);
   }
@@ -396,6 +397,7 @@
     font-weight: 600;
     letter-spacing: 0.06em;
     text-transform: uppercase;
+    white-space: nowrap;
     color: var(--color-ink-subtle);
   }
 
@@ -403,7 +405,7 @@
     height: 20px;
     padding: 0 var(--space-xs);
     border: 1px solid var(--color-border-subtle);
-    border-radius: var(--radius-xs);
+    border-radius: var(--radius-sm);
     background: var(--color-surface-panel);
     color: var(--color-ink-muted);
     font-family: var(--font-sans);
