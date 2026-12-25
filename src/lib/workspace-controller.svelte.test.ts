@@ -1,0 +1,390 @@
+import { flushSync } from 'svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as api from './api';
+import type {
+  Checkpoint,
+  SiblingRelinkCandidate,
+  Song,
+  Track,
+  TransportSnapshot,
+} from './api';
+import { createPreviewSession } from './preview-session.svelte';
+import { createLibraryStore, type LibraryApi } from './stores/library.svelte';
+import {
+  createTransportStore,
+  type TransportApi,
+} from './stores/transport.svelte';
+import {
+  createWorkspaceController,
+  type WorkspaceApi,
+  type WorkspaceController,
+} from './workspace-controller.svelte';
+
+function makeSong(id: string, title: string, activeTrackId: string): Song {
+  return {
+    id,
+    title,
+    active_track_id: activeTrackId,
+    created_at: 100,
+    updated_at: 100,
+  };
+}
+
+function makeTrack(id: string, songId: string, label = `Track ${id}`): Track {
+  return {
+    id,
+    song_id: songId,
+    label,
+    file_path: `/music/${id}.flac`,
+    file_size: 2048,
+    fingerprint: `fp-${id}-0123456789abcdef`,
+    default_bpm: 112,
+    sort_order: 0,
+    created_at: 100,
+    updated_at: 100,
+  };
+}
+
+function makeSnapshot(): TransportSnapshot {
+  return {
+    track_id: 't1',
+    is_playing: false,
+    position_ms: 0,
+    duration_ms: 120_000,
+    active_count_in: [],
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function createMocks() {
+  const libraryApi = {
+    listSongs: vi.fn<LibraryApi['listSongs']>(),
+    listTracks: vi.fn<LibraryApi['listTracks']>(),
+    listCheckpoints: vi.fn<LibraryApi['listCheckpoints']>(),
+    listOfflineTracks: vi.fn<LibraryApi['listOfflineTracks']>(),
+    importTrackAsSong: vi.fn<LibraryApi['importTrackAsSong']>(),
+    addVersion: vi.fn<LibraryApi['addVersion']>(),
+    renameSong: vi.fn<LibraryApi['renameSong']>(),
+    renameTrack: vi.fn<LibraryApi['renameTrack']>(),
+    setTrackDefaultBpm: vi.fn<LibraryApi['setTrackDefaultBpm']>(),
+    setActiveTrack: vi.fn<LibraryApi['setActiveTrack']>(),
+    moveTrack: vi.fn<LibraryApi['moveTrack']>(),
+    deleteTrack: vi.fn<LibraryApi['deleteTrack']>(),
+    deleteSong: vi.fn<LibraryApi['deleteSong']>(),
+    addCheckpoint: vi.fn<LibraryApi['addCheckpoint']>(),
+    updateCheckpoint: vi.fn<LibraryApi['updateCheckpoint']>(),
+    deleteCheckpoint: vi.fn<LibraryApi['deleteCheckpoint']>(),
+    relinkTrack: vi.fn<LibraryApi['relinkTrack']>(),
+    discoverSiblingRelinks: vi.fn<LibraryApi['discoverSiblingRelinks']>(),
+    exportLibraryToFile: vi.fn<LibraryApi['exportLibraryToFile']>(),
+    importLibraryFromFile: vi.fn<LibraryApi['importLibraryFromFile']>(),
+  } satisfies Record<keyof LibraryApi, ReturnType<typeof vi.fn>>;
+
+  const transportApi = {
+    loadTrackAudio: vi.fn<TransportApi['loadTrackAudio']>(),
+    unloadTrackAudio: vi.fn<TransportApi['unloadTrackAudio']>(),
+    syncActiveTrackMarkers: vi.fn<TransportApi['syncActiveTrackMarkers']>(),
+    setPlaying: vi.fn<TransportApi['setPlaying']>(),
+    seekMs: vi.fn<TransportApi['seekMs']>(),
+    jumpToCheckpoint: vi.fn<TransportApi['jumpToCheckpoint']>(),
+    restartCheckpoint: vi.fn<TransportApi['restartCheckpoint']>(),
+    previousCheckpoint: vi.fn<TransportApi['previousCheckpoint']>(),
+    nextCheckpoint: vi.fn<TransportApi['nextCheckpoint']>(),
+    getTransportSnapshot: vi.fn<TransportApi['getTransportSnapshot']>(),
+  } satisfies Record<keyof TransportApi, ReturnType<typeof vi.fn>>;
+
+  const dialogApi = {
+    pickAudioFiles: vi.fn<WorkspaceApi['pickAudioFiles']>(),
+    pickJsonSavePath: vi.fn<WorkspaceApi['pickJsonSavePath']>(),
+    pickJsonOpenPath: vi.fn<WorkspaceApi['pickJsonOpenPath']>(),
+  };
+
+  const workspaceApi: WorkspaceApi = {
+    listTracks: libraryApi.listTracks,
+    setActiveTrack: libraryApi.setActiveTrack,
+    pickAudioFiles: dialogApi.pickAudioFiles,
+    pickJsonSavePath: dialogApi.pickJsonSavePath,
+    pickJsonOpenPath: dialogApi.pickJsonOpenPath,
+    discoverSiblingRelinks: libraryApi.discoverSiblingRelinks,
+    toAppError: api.toAppError,
+  };
+
+  libraryApi.listSongs.mockResolvedValue([]);
+  libraryApi.listTracks.mockResolvedValue([]);
+  libraryApi.listCheckpoints.mockResolvedValue([] as Checkpoint[]);
+  libraryApi.listOfflineTracks.mockResolvedValue([]);
+  libraryApi.discoverSiblingRelinks.mockResolvedValue([]);
+  libraryApi.exportLibraryToFile.mockResolvedValue(undefined);
+  libraryApi.importLibraryFromFile.mockResolvedValue({
+    songs_imported: 0,
+    songs_skipped: 0,
+  });
+  transportApi.syncActiveTrackMarkers.mockResolvedValue(makeSnapshot());
+  dialogApi.pickAudioFiles.mockResolvedValue([]);
+  dialogApi.pickJsonSavePath.mockResolvedValue(null);
+  dialogApi.pickJsonOpenPath.mockResolvedValue(null);
+
+  return { libraryApi, transportApi, dialogApi, workspaceApi };
+}
+
+describe('WorkspaceController', () => {
+  let controller: WorkspaceController | null = null;
+  let mocks: ReturnType<typeof createMocks>;
+
+  beforeEach(() => {
+    mocks = createMocks();
+  });
+
+  afterEach(() => {
+    controller?.dispose();
+    controller = null;
+    vi.restoreAllMocks();
+  });
+
+  function setupHarness(
+    options: { previewMode?: 'workstation' | null; positionMs?: number } = {},
+  ) {
+    const library = createLibraryStore(mocks.libraryApi);
+    const transport = createTransportStore(mocks.transportApi);
+    const preview = options.previewMode
+      ? createPreviewSession(options.previewMode)
+      : null;
+    const onBeforeSongChange = vi.fn();
+    const clearAllErrors = vi.fn();
+    const recordUnexpectedError = vi.fn();
+    const setSelectedCheckpointId = vi.fn();
+
+    controller = createWorkspaceController({
+      api: mocks.workspaceApi,
+      library,
+      transport,
+      preview,
+      getDisplayPositionMs: () => options.positionMs ?? 0,
+      setSelectedCheckpointId,
+      onBeforeSongChange,
+      clearAllErrors,
+      recordUnexpectedError,
+    });
+    controller.start();
+    flushSync();
+
+    return {
+      library,
+      transport,
+      preview,
+      controller,
+      onBeforeSongChange,
+      clearAllErrors,
+      recordUnexpectedError,
+      setSelectedCheckpointId,
+    };
+  }
+
+  it('ignores an out-of-order track list refresh when multiple track syncs overlap', async () => {
+    const s1 = makeSong('s1', 'Alicia', 't1');
+    const s2 = makeSong('s2', 'Clair de Lune', 't2-old');
+    const t1 = makeTrack('t1', 's1', 'Master');
+    const staleT2 = makeTrack('t2-old', 's2', 'Stale Label');
+    const freshT2 = makeTrack('t2-new', 's2', 'Fresh Label');
+
+    const firstS2 = deferred<Track[]>();
+    const secondS2 = deferred<Track[]>();
+    let s2Calls = 0;
+
+    mocks.libraryApi.listSongs.mockResolvedValue([s1, s2]);
+    mocks.libraryApi.listTracks.mockImplementation((songId) => {
+      if (songId === 's1') {
+        return Promise.resolve([t1]);
+      }
+      s2Calls += 1;
+      if (s2Calls === 1) {
+        return Promise.resolve([staleT2]);
+      }
+      return s2Calls === 2 ? firstS2.promise : secondS2.promise;
+    });
+
+    const { controller: ctrl } = setupHarness();
+    await ctrl.refreshWorkspace('s1');
+    flushSync();
+
+    const firstSync = ctrl.syncAllSongTracks();
+    const secondSync = ctrl.syncAllSongTracks();
+
+    secondS2.resolve([freshT2]);
+    await secondSync;
+    expect(ctrl.tracksBySongId['s2']?.map((t) => t.id)).toEqual(['t2-new']);
+
+    firstS2.resolve([staleT2]);
+    await firstSync;
+
+    expect(ctrl.tracksBySongId['s2']?.map((t) => t.id)).toEqual(['t2-new']);
+  });
+
+  it('ignores an earlier cross-song track selection when a newer song is selected before it finishes', async () => {
+    const s1 = makeSong('s1', 'Alicia', 't1');
+    const s2 = makeSong('s2', 'Clair de Lune', 't2');
+    const s3 = makeSong('s3', 'Arabesque', 't3');
+    const t1 = makeTrack('t1', 's1');
+    const t2 = makeTrack('t2', 's2');
+    const t3 = makeTrack('t3', 's3');
+
+    const slowSetActive = deferred<Song>();
+    mocks.libraryApi.listSongs.mockResolvedValue([s1, s2, s3]);
+    mocks.libraryApi.listTracks.mockImplementation(async (songId) => {
+      if (songId === 's1') return [t1];
+      if (songId === 's2') return [t2];
+      return [t3];
+    });
+    mocks.libraryApi.setActiveTrack.mockReturnValue(slowSetActive.promise);
+
+    const { controller: ctrl, onBeforeSongChange } = setupHarness();
+    await ctrl.refreshWorkspace('s1');
+    flushSync();
+
+    const selectingT2 = ctrl.handleSelectTrack('t2');
+    expect(onBeforeSongChange).toHaveBeenCalledTimes(1);
+
+    await ctrl.handleSelectSong('s3');
+    expect(ctrl.activeSong?.id).toBe('s3');
+
+    slowSetActive.resolve(makeSong('s2', 'Clair de Lune', 't2'));
+    await selectingT2;
+
+    expect(ctrl.activeSong?.id).toBe('s3');
+    expect(ctrl.activeTrack?.id).toBe('t3');
+  });
+
+  it('refreshes offline status through the library store when retrying an offline track', async () => {
+    const s1 = makeSong('s1', 'Alicia', 't1');
+    const t1 = makeTrack('t1', 's1');
+    let offline: Track[] = [t1];
+
+    mocks.libraryApi.listSongs.mockResolvedValue([s1]);
+    mocks.libraryApi.listTracks.mockResolvedValue([t1]);
+    mocks.libraryApi.listOfflineTracks.mockImplementation(async () => offline);
+
+    const { library, controller: ctrl } = setupHarness();
+    await ctrl.refreshWorkspace('s1');
+    flushSync();
+    expect(ctrl.offlineTrackIds.has('t1')).toBe(true);
+    expect(library.isActiveTrackOffline).toBe(true);
+
+    mocks.libraryApi.listSongs.mockClear();
+    offline = [];
+    await ctrl.handleRetryOffline();
+
+    expect(ctrl.offlineTrackIds.has('t1')).toBe(false);
+    expect(library.isActiveTrackOffline).toBe(false);
+    expect(mocks.libraryApi.listSongs).not.toHaveBeenCalled();
+  });
+
+  it('when relocating to a mismatched file, opens confirmation without keeping a library error and retains failed siblings during batch relink', async () => {
+    const s1 = makeSong('s1', 'Alicia', 't1');
+    const t1 = makeTrack('t1', 's1', 'Master');
+    const okSibling: SiblingRelinkCandidate = {
+      track_id: 't2',
+      song_id: 's2',
+      label: 'Take 2',
+      old_path: '/old/t2.flac',
+      matched_path: '/moved/t2.flac',
+    };
+    const failingSibling: SiblingRelinkCandidate = {
+      track_id: 't3',
+      song_id: 's3',
+      label: 'Take 3',
+      old_path: '/old/t3.flac',
+      matched_path: '/moved/t3.flac',
+    };
+
+    mocks.libraryApi.listSongs.mockResolvedValue([s1]);
+    mocks.libraryApi.listTracks.mockResolvedValue([t1]);
+    mocks.libraryApi.listOfflineTracks.mockResolvedValue([t1]);
+    mocks.dialogApi.pickAudioFiles.mockResolvedValue(['/moved/t1.flac']);
+    mocks.libraryApi.relinkTrack
+      .mockRejectedValueOnce({
+        code: 'fingerprint_mismatch',
+        message: 'different hash',
+      })
+      .mockResolvedValueOnce({ ...t1, file_path: '/moved/t1.flac' })
+      .mockResolvedValueOnce({
+        ...makeTrack('t2', 's2'),
+        file_path: '/moved/t2.flac',
+      })
+      .mockRejectedValueOnce({ code: 'io', message: 'permission denied' });
+    mocks.libraryApi.discoverSiblingRelinks.mockResolvedValue([
+      okSibling,
+      failingSibling,
+    ]);
+
+    const { library, controller: ctrl, recordUnexpectedError } = setupHarness();
+    await ctrl.refreshWorkspace('s1');
+    flushSync();
+
+    await ctrl.handleRelocateActiveTrack();
+    expect(library.error).toBeNull();
+    expect(ctrl.confirmation).toMatchObject({
+      kind: 'relink-mismatch',
+      newFilePath: '/moved/t1.flac',
+    });
+
+    await ctrl.handleConfirmDialogSubmit();
+    expect(ctrl.confirmation).toBeNull();
+    expect(ctrl.siblingRelinks).toEqual({
+      folder: '/moved',
+      matches: [okSibling, failingSibling],
+    });
+
+    await ctrl.handleRelinkAllSiblings();
+    expect(ctrl.siblingRelinks).toEqual({
+      folder: '/moved',
+      matches: [failingSibling],
+    });
+    expect(recordUnexpectedError).toHaveBeenCalledTimes(1);
+  });
+
+  it('notifies the song-change callback before deleting the active song but not when deleting another song', async () => {
+    const s1 = makeSong('s1', 'Alicia', 't1');
+    const s2 = makeSong('s2', 'Clair de Lune', 't2');
+    mocks.libraryApi.listSongs.mockResolvedValue([s1, s2]);
+    mocks.libraryApi.listTracks.mockImplementation(async (songId) => [
+      makeTrack(songId === 's1' ? 't1' : 't2', songId),
+    ]);
+    mocks.libraryApi.deleteSong.mockResolvedValue(undefined);
+
+    const { controller: ctrl, onBeforeSongChange } = setupHarness();
+    await ctrl.refreshWorkspace('s1');
+    flushSync();
+
+    await ctrl.handleDeleteSong('s2');
+    expect(onBeforeSongChange).not.toHaveBeenCalled();
+
+    await ctrl.handleDeleteSong('s1');
+    expect(onBeforeSongChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns preview fixture results for library export and import without calling dialog or library IPC', async () => {
+    const { controller: ctrl } = setupHarness({ previewMode: 'workstation' });
+
+    expect(await ctrl.handleExportLibrary()).toBe(
+      'practice-bench-library.json',
+    );
+    expect(await ctrl.handleImportLibrary()).toEqual({
+      songs_imported: 2,
+      songs_skipped: 1,
+    });
+
+    expect(mocks.dialogApi.pickJsonSavePath).not.toHaveBeenCalled();
+    expect(mocks.dialogApi.pickJsonOpenPath).not.toHaveBeenCalled();
+    expect(mocks.libraryApi.exportLibraryToFile).not.toHaveBeenCalled();
+    expect(mocks.libraryApi.importLibraryFromFile).not.toHaveBeenCalled();
+  });
+});
