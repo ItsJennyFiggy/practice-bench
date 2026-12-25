@@ -2,17 +2,17 @@ name: Rust
 
 on:
   workflow_call:
+    inputs:
+      os:
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   rust:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ inputs.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Tauri Linux dependencies

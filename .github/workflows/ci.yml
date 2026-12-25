@@ -98,14 +98,23 @@ jobs:
     if: needs.changes.outputs.frontend == 'true' || needs.changes.outputs.rust == 'true'
     uses: ./.github/workflows/_e2e.yml
 
-  rust:
+  rust-linux:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     uses: ./.github/workflows/_rust.yml
+    with:
+      os: ubuntu-latest
+
+  rust-macos:
+    needs: changes
+    if: github.event_name != 'pull_request' && needs.changes.outputs.rust == 'true'
+    uses: ./.github/workflows/_rust.yml
+    with:
+      os: macos-latest
 
   ci-gate:
     name: ci-gate
-    needs: [changes, format, frontend, e2e, rust]
+    needs: [changes, format, frontend, e2e, rust-linux]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -115,7 +124,7 @@ jobs:
           RESULT_FORMAT: ${{ needs.format.result }}
           RESULT_FRONTEND: ${{ needs.frontend.result }}
           RESULT_E2E: ${{ needs.e2e.result }}
-          RESULT_RUST: ${{ needs.rust.result }}
+          RESULT_RUST: ${{ needs.rust-linux.result }}
           OUT_FRONTEND: ${{ needs.changes.outputs.frontend }}
           OUT_RUST: ${{ needs.changes.outputs.rust }}
         run: |
@@ -155,7 +164,7 @@ jobs:
           fi
           check_optional "frontend" "$RESULT_FRONTEND"
           check_optional "e2e" "$RESULT_E2E"
-          check_optional "rust" "$RESULT_RUST"
+          check_optional "rust-linux" "$RESULT_RUST"
 
           if [ "$FAILED" -ne 0 ]; then
             exit 1
