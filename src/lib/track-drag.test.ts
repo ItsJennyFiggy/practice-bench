@@ -26,10 +26,13 @@ function makePointerEvent(
     button?: number;
   } = {},
 ): PointerEvent {
+  const button = options.button ?? 0;
   return new PointerEvent(type, {
     bubbles: true,
     cancelable: true,
-    button: options.button ?? 0,
+    button,
+    buttons: type === 'pointerup' ? 0 : button === 2 ? 2 : 1,
+    detail: type === 'pointerdown' || type === 'pointerup' ? 1 : 0,
     pointerId: options.pointerId ?? 1,
     clientX: options.clientX ?? 0,
     clientY: options.clientY ?? 0,
@@ -64,7 +67,7 @@ describe('TrackDragController', () => {
     vi.restoreAllMocks();
   });
 
-  it('activates only after moving past the drag threshold, moves on drop, and suppresses the trailing click once', () => {
+  it('activates only after moving at the drag threshold, moves on drop, and suppresses the trailing click once', () => {
     const onMoveTrack = vi.fn();
     const drag = createTrackDragController({ onMoveTrack });
     const track = makeTrack('t1', 's1', 'Take 1');
@@ -97,7 +100,7 @@ describe('TrackDragController', () => {
     expect(drag.consumeSuppressedClick()).toBe(false);
   });
 
-  it('ignores non-primary button presses and pointer events from another pointer', async () => {
+  it('ignores non-primary button presses and pointer events from another pointer', () => {
     const onMoveTrack = vi.fn();
     const drag = createTrackDragController({ onMoveTrack });
     const track = makeTrack('t1', 's1', 'Take 1');

@@ -12,11 +12,27 @@ import ActionMenu from './ActionMenu.svelte';
 function makeMenuItemsSnippet() {
   return createRawSnippet(() => ({
     render: () =>
-      `<div>
-        <button type="button" role="menuitem" class="action-menu-item">First</button>
-        <button type="button" role="menuitem" class="action-menu-item" disabled>Disabled</button>
-        <button type="button" role="menuitem" class="action-menu-item">Last</button>
-      </div>`,
+      '<button type="button" role="menuitem" class="action-menu-item">First</button>',
+    setup: (firstBtn) => {
+      const disabledBtn = document.createElement('button');
+      disabledBtn.type = 'button';
+      disabledBtn.setAttribute('role', 'menuitem');
+      disabledBtn.className = 'action-menu-item';
+      disabledBtn.disabled = true;
+      disabledBtn.textContent = 'Disabled';
+
+      const lastBtn = document.createElement('button');
+      lastBtn.type = 'button';
+      lastBtn.setAttribute('role', 'menuitem');
+      lastBtn.className = 'action-menu-item';
+      lastBtn.textContent = 'Last';
+
+      firstBtn.after(disabledBtn, lastBtn);
+      return () => {
+        disabledBtn.remove();
+        lastBtn.remove();
+      };
+    },
   }));
 }
 
@@ -107,7 +123,7 @@ describe('ActionMenu', () => {
     vi.restoreAllMocks();
   });
 
-  it('flips right-aligned menus upward when near the bottom of the viewport and clamps left-aligned menus inside the right edge', () => {
+  it('flips right-aligned menus upward when near the bottom of the viewport', () => {
     setViewport(400, 300);
     mockTriggerRect({
       left: 300,
@@ -119,15 +135,15 @@ describe('ActionMenu', () => {
     });
     mountMenu({ align: 'right' });
 
-    let menu = target.querySelector<HTMLElement>('[role="menu"]')!;
+    const menu = target.querySelector<HTMLElement>('[role="menu"]')!;
     // Bottom space (300 - 274 = 26) < 168 estimated height, top (250) > 168 => opens upward.
     expect(menu.style.bottom).toBe('54px');
     expect(menu.style.top).toBe('');
     expect(menu.style.right).toBe('76px');
+  });
 
-    unmount(mounted!);
-    mounted = null;
-
+  it('clamps left-aligned menus inside the right edge of the viewport', () => {
+    setViewport(400, 300);
     mockTriggerRect({
       left: 350,
       top: 40,
@@ -138,7 +154,7 @@ describe('ActionMenu', () => {
     });
     mountMenu({ align: 'left' });
 
-    menu = target.querySelector<HTMLElement>('[role="menu"]')!;
+    const menu = target.querySelector<HTMLElement>('[role="menu"]')!;
     // Left clamped to viewportWidth (400) - menuWidth (176) - 8 = 216px.
     expect(menu.style.left).toBe('216px');
     expect(menu.style.top).toBe('68px');
@@ -182,7 +198,34 @@ describe('ActionMenu', () => {
     expect(document.activeElement).toBe(last);
   });
 
-  it('when Escape is pressed, closes the menu and restores focus to the trigger, while Tab closes without refocusing', async () => {
+  it('when Escape is pressed, requests closing and restores focus to the trigger even if closing clears the trigger ref', async () => {
+    const props = $state({
+      label: 'Test menu',
+      triggerEl: triggerBtn as HTMLElement | null,
+      focusFirstItem: true,
+      children: makeMenuItemsSnippet(),
+      onClose: vi.fn(() => {
+        props.triggerEl = null;
+      }),
+    });
+    mounted = mount(ActionMenu, { target, props });
+    flushSync();
+    await tick();
+
+    const menu = target.querySelector<HTMLElement>('[role="menu"]')!;
+    const first = menu.querySelector<HTMLButtonElement>(
+      'button[role="menuitem"]',
+    )!;
+    expect(document.activeElement).toBe(first);
+
+    menu.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(triggerBtn);
+  });
+
+  it('when Tab is pressed, requests closing without refocusing the trigger', async () => {
     const { onClose } = mountMenu({ focusFirstItem: true });
     await tick();
 
@@ -197,13 +240,6 @@ describe('ActionMenu', () => {
     );
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(document.activeElement).toBe(first);
-
-    onClose.mockClear();
-    menu.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
-    );
-    expect(onClose).toHaveBeenCalledTimes(1);
-    expect(document.activeElement).toBe(triggerBtn);
   });
 
   it('stops listening for outside clicks and window resize after unmounting', async () => {

@@ -189,9 +189,13 @@ describe('VolumeOutputPopover', () => {
     expect(document.activeElement).toBe(triggerBtn);
 
     onClose.mockClear();
-    outsideEl.focus();
     const rectSpy = vi.spyOn(triggerBtn, 'getBoundingClientRect');
     rectSpy.mockClear();
+    window.dispatchEvent(new Event('resize'));
+    expect(rectSpy).toHaveBeenCalledTimes(1);
+
+    rectSpy.mockClear();
+    outsideEl.focus();
 
     unmount(mounted!);
     mounted = null;
