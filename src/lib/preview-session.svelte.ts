@@ -9,6 +9,7 @@ import type {
   Track,
   WaveformOverview,
 } from './api';
+import { isEditableTarget } from './keyboard-shortcuts';
 import type { MidiLearnTarget, MidiMapScope } from './midi-learn';
 import {
   createEmptyPreviewMidiMapState,
@@ -445,15 +446,7 @@ export class PreviewSession {
       if (event.defaultPrevented || isBlocked?.()) {
         return;
       }
-      const el = event.target instanceof Element ? event.target : null;
-      const tag = el?.tagName.toLowerCase();
-      if (
-        tag === 'input' ||
-        tag === 'textarea' ||
-        tag === 'select' ||
-        (el instanceof HTMLElement && el.isContentEditable) ||
-        Boolean(el?.closest('dialog, [role="menu"]'))
-      ) {
+      if (isEditableTarget(event.target)) {
         return;
       }
       if (handleMapModeKeys(event)) {
