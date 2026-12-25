@@ -482,4 +482,115 @@ describe('AudioSettingsStore', () => {
     });
     expect(store.error?.code).toBe('audio_output');
   });
+
+  it('keeps an early live track volume adjustment while still applying the saved cue volume at startup', async () => {
+    const payloads: MixerSettings[] = [];
+    const store = createAudioSettingsStore(
+      createFakeApi({
+        setMixer: async (mixer) => {
+          payloads.push(mixer);
+        },
+      }),
+    );
+
+    await store.updateMixer({ track_volume: 0.3 });
+    const applied = await store.applyHydratedDefaultVolumes(0.9, 0.45);
+
+    expect(applied).toBe(true);
+    expect(payloads[1]).toEqual<MixerSettings>({
+      track_volume: 0.3,
+      cue_volume: 0.45,
+      track_muted: false,
+      cue_muted: false,
+    });
+    expect(store.mixer).toEqual(payloads[1]);
+  });
+
+  it('keeps a live track volume adjustment made while a startup volume apply is waiting behind an earlier mixer update', async () => {
+    const firstGate = deferred<void>();
+    const payloads: MixerSettings[] = [];
+    const store = createAudioSettingsStore(
+      createFakeApi({
+        setMixer: async (mixer) => {
+          payloads.push(mixer);
+          if (payloads.length === 1) {
+            await firstGate.promise;
+          }
+        },
+      }),
+    );
+
+    // Mute starts an in-flight mixer update without touching volume epochs;
+    // startup defaults enqueue behind it, then the user drags live track volume.
+    const muteOp = store.updateMixer({ track_muted: true });
+    const startupApply = store.applyHydratedDefaultVolumes(0.9, 0.45);
+    const liveTrackEdit = store.updateMixer({ track_volume: 0.25 });
+
+    firstGate.resolve();
+    const [applied] = await Promise.all([startupApply, muteOp, liveTrackEdit]);
+
+    expect(applied).toBe(true);
+    // The queued startup task must only apply the untouched cue volume, never 0.9.
+    expect(payloads[1]).toEqual<MixerSettings>({
+      track_volume: 1,
+      cue_volume: 0.45,
+      track_muted: true,
+      cue_muted: false,
+    });
+    expect(store.mixer).toEqual<MixerSettings>({
+      track_volume: 0.25,
+      cue_volume: 0.45,
+      track_muted: true,
+      cue_muted: false,
+    });
+  });
+
+  it('skips applying startup default volumes when both live volumes were already adjusted', async () => {
+    const setMixer = vi
+      .fn<AudioSettingsApi['setMixer']>()
+      .mockResolvedValue(undefined);
+    const store = createAudioSettingsStore(createFakeApi({ setMixer }));
+
+    await store.updateMixer({ track_volume: 0.3, cue_volume: 0.4 });
+    setMixer.mockClear();
+
+    const applied = await store.applyHydratedDefaultVolumes(0.9, 0.2);
+
+    expect(applied).toBe(false);
+    expect(setMixer).not.toHaveBeenCalled();
+    expect(store.mixer.track_volume).toBe(0.3);
+    expect(store.mixer.cue_volume).toBe(0.4);
+
+    // Positive control: a fresh store applies startup defaults through setMixer.
+    const freshSetMixer = vi
+      .fn<AudioSettingsApi['setMixer']>()
+      .mockResolvedValue(undefined);
+    const freshStore = createAudioSettingsStore(
+      createFakeApi({ setMixer: freshSetMixer }),
+    );
+    expect(await freshStore.applyHydratedDefaultVolumes(0.9, 0.2)).toBe(true);
+    expect(freshSetMixer).toHaveBeenCalledWith(
+      expect.objectContaining({ track_volume: 0.9, cue_volume: 0.2 }),
+    );
+  });
+
+  it('applies only the untouched volume channels requested by startup options', async () => {
+    const setMixer = vi
+      .fn<AudioSettingsApi['setMixer']>()
+      .mockResolvedValue(undefined);
+    const store = createAudioSettingsStore(createFakeApi({ setMixer }));
+
+    const applied = await store.applyHydratedDefaultVolumes(0.5, 0.35, {
+      applyTrack: false,
+      applyCue: true,
+    });
+
+    expect(applied).toBe(true);
+    expect(setMixer).toHaveBeenCalledWith({
+      track_volume: DEFAULT_MIXER_SETTINGS.track_volume,
+      cue_volume: 0.35,
+      track_muted: false,
+      cue_muted: false,
+    });
+  });
 });

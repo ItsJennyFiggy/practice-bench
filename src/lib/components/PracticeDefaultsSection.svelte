@@ -5,13 +5,20 @@
   interface Props {
     defaultTrackVolume: number;
     defaultCueVolume: number;
+    loadingTrackVolume?: boolean;
+    loadingCueVolume?: boolean;
     onDefaultVolumeChange: (
       patch: Partial<Pick<MixerSettings, 'track_volume' | 'cue_volume'>>,
     ) => Promise<void> | void;
   }
 
-  let { defaultTrackVolume, defaultCueVolume, onDefaultVolumeChange }: Props =
-    $props();
+  let {
+    defaultTrackVolume,
+    defaultCueVolume,
+    loadingTrackVolume = false,
+    loadingCueVolume = false,
+    onDefaultVolumeChange,
+  }: Props = $props();
 
   let draftTrackVolume = $state<number | null>(null);
   let draftCueVolume = $state<number | null>(null);
@@ -64,9 +71,10 @@
   id: string,
   label: string,
   effective: number,
+  loading: boolean,
   onCommit: (next: number) => void,
 )}
-  <div class="row-line">
+  <div class="row-line" aria-busy={loading || undefined}>
     <label class="row-label" for={id}>{label}</label>
     <div class="volume-controls">
       <StudioSlider
@@ -97,12 +105,14 @@
       'settings-track-volume',
       'Default track volume',
       effectiveTrackVolume,
+      loadingTrackVolume,
       (next) => void commitTrackVolume(next),
     )}
     {@render volumeRow(
       'settings-cue-volume',
       'Default metronome & cues',
       effectiveCueVolume,
+      loadingCueVolume,
       (next) => void commitCueVolume(next),
     )}
   </div>

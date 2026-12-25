@@ -58,6 +58,8 @@ export class MidiStore {
   #monitorToken = 0;
   #pendingPortLoads = 0;
   #listenToken = 0;
+  #chordWindowEpoch = 0;
+  #portInteractionEpoch = 0;
   #unlisten: (() => void) | null = null;
   #lastPollErrorKey: string | null = null;
   #lastHotplugErrorKey: string | null = null;
@@ -180,6 +182,7 @@ export class MidiStore {
 
   selectPort(portName?: string | null): Promise<MidiConnectionState> {
     const target = portName ?? null;
+    this.#portInteractionEpoch += 1;
     return this.#enqueue('connection', () =>
       this.#run(async () => {
         const nextStatus = await this.#api.selectMidiPort(target);
@@ -243,6 +246,7 @@ export class MidiStore {
   }
 
   disconnectPort(): Promise<MidiConnectionState> {
+    this.#portInteractionEpoch += 1;
     return this.#enqueue('connection', () =>
       this.#run(async () => {
         const nextStatus = await this.#api.disconnectMidiPort();
@@ -257,7 +261,35 @@ export class MidiStore {
     );
   }
 
+  /**
+   * Applies a preferred MIDI port read from persisted settings at startup.
+   * Best-effort and last-known-good: skips connection when the user has
+   * already interacted with MIDI port selection or disconnection, and
+   * resolves `false` quietly on failure so app start stays quiet.
+   */
+  applyHydratedPreferredPort(portName: string): Promise<boolean> {
+    if (this.#portInteractionEpoch > 0) {
+      return Promise.resolve(false);
+    }
+    return this.#enqueue('connection', () =>
+      this.#run(
+        async () => {
+          if (this.#portInteractionEpoch > 0) {
+            return false;
+          }
+          const nextStatus = await this.#api.selectMidiPort(portName);
+          this.#statusToken += 1;
+          this.status = nextStatus;
+          this.preferredPort = portName;
+          return true;
+        },
+        { clearExistingError: false, canReportError: () => false },
+      ),
+    ).catch(() => false);
+  }
+
   setChordWindow(windowMs: number): Promise<void> {
+    this.#chordWindowEpoch += 1;
     return this.#enqueue('settings', () =>
       this.#run(async () => {
         await this.#api.setMidiChordWindow(windowMs);
@@ -268,13 +300,20 @@ export class MidiStore {
 
   /**
    * Applies a chord window read from persisted settings at startup. Best-effort
-   * and last-known-good: a rejected update leaves the current value in place,
-   * resolves `false`, and stays out of the error strip so app start stays quiet.
+   * and last-known-good: skips the update if the user already changed the
+   * chord window interactively, and resolves `false` quietly on failure so app
+   * start stays quiet.
    */
   applyHydratedChordWindow(windowMs: number): Promise<boolean> {
+    if (this.#chordWindowEpoch > 0) {
+      return Promise.resolve(false);
+    }
     return this.#enqueue('settings', () =>
       this.#run(
         async () => {
+          if (this.#chordWindowEpoch > 0) {
+            return false;
+          }
           await this.#api.setMidiChordWindow(windowMs);
           this.chordWindowMs = windowMs;
           return true;

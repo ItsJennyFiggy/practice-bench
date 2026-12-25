@@ -408,4 +408,98 @@ describe('MidiStore', () => {
     });
     expect(store.error?.code).toBe('invalid_input');
   });
+
+  it('keeps an early chord window change even when startup later tries to apply a saved window', async () => {
+    const setWindow = vi
+      .fn<MidiStoreApi['setMidiChordWindow']>()
+      .mockResolvedValue(undefined);
+    const store = createMidiStore(
+      createFakeApi({ setMidiChordWindow: setWindow }),
+    );
+
+    await store.setChordWindow(140);
+    setWindow.mockClear();
+
+    const applied = await store.applyHydratedChordWindow(90);
+
+    expect(applied).toBe(false);
+    expect(setWindow).not.toHaveBeenCalled();
+    expect(store.chordWindowMs).toBe(140);
+  });
+
+  it('when a saved preferred port is applied at startup, requests connecting it and stays quiet on failure', async () => {
+    const selectPort = vi
+      .fn<MidiStoreApi['selectMidiPort']>()
+      .mockResolvedValueOnce({ Connected: { port_name: 'Nord Stage' } });
+    const store = createMidiStore(
+      createFakeApi({ selectMidiPort: selectPort }),
+    );
+
+    expect(await store.applyHydratedPreferredPort('Nord Stage')).toBe(true);
+    expect(selectPort).toHaveBeenCalledWith('Nord Stage');
+    expect(store.connectedPort).toBe('Nord Stage');
+    expect(store.preferredPort).toBe('Nord Stage');
+
+    const failingStore = createMidiStore(
+      createFakeApi({
+        selectMidiPort: vi.fn().mockRejectedValue({
+          code: 'midi_connect',
+          message: 'port unavailable',
+        }),
+      }),
+    );
+
+    expect(await failingStore.applyHydratedPreferredPort('Missing Port')).toBe(
+      false,
+    );
+    expect(failingStore.error).toBeNull();
+    expect(failingStore.preferredPort).toBeNull();
+
+    // Positive control: explicit port selection still surfaces connection failures.
+    await expect(failingStore.selectPort('Missing Port')).rejects.toMatchObject(
+      { code: 'midi_connect' },
+    );
+    expect(failingStore.error?.code).toBe('midi_connect');
+  });
+
+  it('keeps an early MIDI port selection even when startup tries to apply the saved preferred port', async () => {
+    const selectPort = vi
+      .fn<MidiStoreApi['selectMidiPort']>()
+      .mockResolvedValue({ Connected: { port_name: 'KeyLab 61' } });
+    const store = createMidiStore(
+      createFakeApi({ selectMidiPort: selectPort }),
+    );
+
+    await store.selectPort('KeyLab 61');
+    selectPort.mockClear();
+
+    const applied = await store.applyHydratedPreferredPort('Nord Stage');
+
+    expect(applied).toBe(false);
+    expect(selectPort).not.toHaveBeenCalled();
+    expect(store.preferredPort).toBe('KeyLab 61');
+  });
+
+  it('keeps an early MIDI disconnect even when startup tries to apply the saved preferred port', async () => {
+    const selectPort = vi
+      .fn<MidiStoreApi['selectMidiPort']>()
+      .mockResolvedValue({ Connected: { port_name: 'Nord Stage' } });
+    const disconnectPort = vi
+      .fn<MidiStoreApi['disconnectMidiPort']>()
+      .mockResolvedValue('Disconnected');
+    const store = createMidiStore(
+      createFakeApi({
+        selectMidiPort: selectPort,
+        disconnectMidiPort: disconnectPort,
+      }),
+    );
+
+    await store.disconnectPort();
+
+    const applied = await store.applyHydratedPreferredPort('Nord Stage');
+
+    expect(applied).toBe(false);
+    expect(selectPort).not.toHaveBeenCalled();
+    expect(store.connectedPort).toBeNull();
+  });
 });

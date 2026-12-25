@@ -530,4 +530,223 @@ describe('SettingsStore', () => {
 
     expect(store.defaultCueVolume).toBe(0.35);
   });
+
+  it('keeps an early edit to one setting while still applying saved values for untouched settings', async () => {
+    const read = deferred<Record<string, string>>();
+    const setSetting = vi
+      .fn<SettingsStoreApi['setSetting']>()
+      .mockResolvedValue(undefined);
+    const store = createSettingsStore(
+      createFakeApi({ listSettings: () => read.promise, setSetting }),
+    );
+
+    const startup = store.hydrate();
+    await store.setPreferredPort('KeyLab 61');
+
+    read.resolve({
+      'midi.preferredPort': 'Nord Stage',
+      'midi.chordWindowMs': '140',
+      'practice.defaultTrackVolume': '0.6',
+      'practice.defaultCueVolume': '0.35',
+    });
+    const applied = await startup;
+
+    expect(applied).toEqual({
+      preferredPort: false,
+      chordWindowMs: true,
+      defaultTrackVolume: true,
+      defaultCueVolume: true,
+    });
+    expect(store.preferredPort).toBe('KeyLab 61');
+    expect(store.chordWindowMs).toBe(140);
+    expect(store.defaultTrackVolume).toBe(0.6);
+    expect(store.defaultCueVolume).toBe(0.35);
+  });
+
+  it('clears loading for an edited setting immediately while keeping untouched settings loading until the initial read finishes', async () => {
+    const read = deferred<Record<string, string>>();
+    const save = deferred<void>();
+    const setSetting = vi
+      .fn<SettingsStoreApi['setSetting']>()
+      .mockReturnValue(save.promise);
+    const store = createSettingsStore(
+      createFakeApi({ listSettings: () => read.promise, setSetting }),
+    );
+
+    const startup = store.hydrate();
+    expect(store.loading).toEqual({
+      chordWindowMs: true,
+      preferredPort: true,
+      defaultTrackVolume: true,
+      defaultCueVolume: true,
+    });
+
+    const edit = store.setChordWindowMs(150);
+    // Loading clears synchronously for the edited field before persistence finishes.
+    expect(store.loading).toEqual({
+      chordWindowMs: false,
+      preferredPort: true,
+      defaultTrackVolume: true,
+      defaultCueVolume: true,
+    });
+
+    read.resolve({
+      'midi.chordWindowMs': '220',
+      'midi.preferredPort': 'Nord Stage',
+    });
+    await startup;
+
+    expect(store.loading).toEqual({
+      chordWindowMs: false,
+      preferredPort: false,
+      defaultTrackVolume: false,
+      defaultCueVolume: false,
+    });
+    expect(store.preferredPort).toBe('Nord Stage');
+    expect(store.chordWindowMs).toBe(80);
+
+    save.resolve();
+    await edit;
+    expect(store.chordWindowMs).toBe(150);
+  });
+
+  it('when overlapping initial reads finish in order, keeps settings loading until the latest read settles and ignores the older read', async () => {
+    const firstRead = deferred<Record<string, string>>();
+    const secondRead = deferred<Record<string, string>>();
+    let calls = 0;
+    const store = createSettingsStore(
+      createFakeApi({
+        listSettings: () => {
+          calls += 1;
+          return calls === 1 ? firstRead.promise : secondRead.promise;
+        },
+      }),
+    );
+
+    const first = store.hydrate();
+    const second = store.hydrate();
+
+    firstRead.resolve({
+      'midi.chordWindowMs': '120',
+      'midi.preferredPort': 'Old Port',
+    });
+    const firstApplied = await first;
+
+    expect(firstApplied).toEqual({
+      chordWindowMs: false,
+      preferredPort: false,
+      defaultTrackVolume: false,
+      defaultCueVolume: false,
+    });
+    expect(store.loading).toEqual({
+      chordWindowMs: true,
+      preferredPort: true,
+      defaultTrackVolume: true,
+      defaultCueVolume: true,
+    });
+    expect(store.chordWindowMs).toBe(80);
+    expect(store.preferredPort).toBeNull();
+
+    secondRead.resolve({
+      'midi.chordWindowMs': '190',
+      'midi.preferredPort': 'New Port',
+    });
+    const secondApplied = await second;
+
+    expect(secondApplied).toEqual({
+      chordWindowMs: true,
+      preferredPort: true,
+      defaultTrackVolume: true,
+      defaultCueVolume: true,
+    });
+    expect(store.loading).toEqual({
+      chordWindowMs: false,
+      preferredPort: false,
+      defaultTrackVolume: false,
+      defaultCueVolume: false,
+    });
+    expect(store.chordWindowMs).toBe(190);
+    expect(store.preferredPort).toBe('New Port');
+  });
+
+  it('when an older initial read resolves after a newer read, ignores the older values', async () => {
+    const firstRead = deferred<Record<string, string>>();
+    const secondRead = deferred<Record<string, string>>();
+    let calls = 0;
+    const store = createSettingsStore(
+      createFakeApi({
+        listSettings: () => {
+          calls += 1;
+          return calls === 1 ? firstRead.promise : secondRead.promise;
+        },
+      }),
+    );
+
+    const first = store.hydrate();
+    const second = store.hydrate();
+
+    secondRead.resolve({
+      'midi.chordWindowMs': '190',
+      'practice.defaultTrackVolume': '0.5',
+    });
+    await second;
+    expect(store.chordWindowMs).toBe(190);
+    expect(store.defaultTrackVolume).toBe(0.5);
+
+    firstRead.resolve({
+      'midi.chordWindowMs': '110',
+      'practice.defaultTrackVolume': '0.9',
+    });
+    const firstApplied = await first;
+
+    expect(firstApplied.chordWindowMs).toBe(false);
+    expect(firstApplied.defaultTrackVolume).toBe(false);
+    expect(store.chordWindowMs).toBe(190);
+    expect(store.defaultTrackVolume).toBe(0.5);
+  });
+
+  it('still applies saved values when an invalid edit is rejected while initial settings are loading', async () => {
+    const read = deferred<Record<string, string>>();
+    const setSetting = vi
+      .fn<SettingsStoreApi['setSetting']>()
+      .mockResolvedValue(undefined);
+    const store = createSettingsStore(
+      createFakeApi({ listSettings: () => read.promise, setSetting }),
+    );
+
+    const startup = store.hydrate();
+
+    await expect(store.setChordWindowMs(999)).rejects.toMatchObject({
+      code: 'invalid_input',
+    });
+    await expect(store.setDefaultTrackVolume(2)).rejects.toMatchObject({
+      code: 'invalid_input',
+    });
+    await expect(store.setDefaultCueVolume(-0.5)).rejects.toMatchObject({
+      code: 'invalid_input',
+    });
+
+    // Invalid inputs must not suppress loading for those fields.
+    expect(store.loading).toEqual({
+      chordWindowMs: true,
+      preferredPort: true,
+      defaultTrackVolume: true,
+      defaultCueVolume: true,
+    });
+
+    read.resolve({
+      'midi.chordWindowMs': '160',
+      'practice.defaultTrackVolume': '0.55',
+      'practice.defaultCueVolume': '0.4',
+    });
+    const applied = await startup;
+
+    expect(applied.chordWindowMs).toBe(true);
+    expect(applied.defaultTrackVolume).toBe(true);
+    expect(applied.defaultCueVolume).toBe(true);
+    expect(store.chordWindowMs).toBe(160);
+    expect(store.defaultTrackVolume).toBe(0.55);
+    expect(store.defaultCueVolume).toBe(0.4);
+    expect(setSetting).not.toHaveBeenCalled();
+  });
 });

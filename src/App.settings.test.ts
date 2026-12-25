@@ -359,6 +359,63 @@ describe('App settings and reveal in Finder', () => {
       });
     });
 
+    it('when Settings opens while initial settings are still loading, keeps controls interactive, marks only loading rows busy, and keeps an early edit after the read finishes', async () => {
+      const settingsRead = deferred<Record<string, string>>();
+      apiMocks.listSettings.mockReturnValue(settingsRead.promise);
+
+      mounted = mount(App, { target });
+      flushSync();
+      openSettingsModal();
+      selectSettingsCategory('Practice defaults');
+
+      const trackSlider = settingsDialog().querySelector<HTMLInputElement>(
+        '#settings-track-volume',
+      )!;
+      const cueSlider = settingsDialog().querySelector<HTMLInputElement>(
+        '#settings-cue-volume',
+      )!;
+      const trackRow = trackSlider.closest('.row-line')!;
+      const cueRow = cueSlider.closest('.row-line')!;
+
+      expect(settingsDialog().getAttribute('aria-busy')).toBeNull();
+      expect(trackRow.getAttribute('aria-busy')).toBe('true');
+      expect(cueRow.getAttribute('aria-busy')).toBe('true');
+      expect(trackSlider.disabled).toBe(false);
+      expect(cueSlider.disabled).toBe(false);
+
+      // Edit track volume before initial settings finish loading.
+      trackSlider.value = '0.5';
+      trackSlider.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+
+      // Track row clears busy immediately while cue row stays busy until the read settles.
+      expect(trackRow.getAttribute('aria-busy')).toBeNull();
+      expect(cueRow.getAttribute('aria-busy')).toBe('true');
+
+      await vi.waitFor(() => {
+        expect(apiMocks.setSetting).toHaveBeenCalledWith(
+          'practice.defaultTrackVolume',
+          '0.5',
+        );
+      });
+
+      // Now finish the slow startup read with a conflicting track default and a saved cue default.
+      settingsRead.resolve({
+        'practice.defaultTrackVolume': '0.9',
+        'practice.defaultCueVolume': '0.35',
+      });
+
+      await vi.waitFor(() => {
+        expect(cueRow.getAttribute('aria-busy')).toBeNull();
+        const pcts = [
+          ...settingsDialog().querySelectorAll<HTMLElement>(
+            '[data-section="practice"] .pct',
+          ),
+        ].map((el) => el.textContent?.trim());
+        expect(pcts).toEqual(['50%', '35%']);
+      });
+    });
+
     it('when an output device is chosen in the settings modal, requests that device selection', async () => {
       apiMocks.listAudioOutputDevices.mockResolvedValue([
         { name: 'Roland FP-60X (USB)', is_default: true },
