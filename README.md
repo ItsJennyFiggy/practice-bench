@@ -41,7 +41,7 @@ All global shortcuts are ignored while a confirmation dialog is open or focus is
 
 ## Roadmap & Non-Goals
 
-Active milestones (`v0.2.0` through `v2.0.0`, including pitch-preserved tempo/pitch shifting, A–B loops & Speed Ramp, LAN Companion Mode, and local PDF sheet music) are tracked in [GitHub Milestones](https://github.com/ItsJennyFiggy/practice-bench/milestones) and [GitHub Issues](https://github.com/ItsJennyFiggy/practice-bench/issues).
+Upcoming milestones (through `v2.0.0`, including pitch-preserved tempo/pitch shifting, A–B loops & Speed Ramp, LAN Companion Mode, and local PDF sheet music) are tracked in [GitHub Milestones](https://github.com/ItsJennyFiggy/practice-bench/milestones) and [GitHub Issues](https://github.com/ItsJennyFiggy/practice-bench/issues).
 
 ### Not Planned (Non-Goals)
 
