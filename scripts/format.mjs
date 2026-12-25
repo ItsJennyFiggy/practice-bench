@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { statSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 const mode = process.argv[2];
-if (mode !== '--check' && mode !== '--write') {
+if (process.argv.length !== 3 || (mode !== '--check' && mode !== '--write')) {
   console.error('Usage: node scripts/format.mjs <--check|--write>');
   process.exit(2);
 }
@@ -17,8 +17,9 @@ const prettierBin = require.resolve('prettier/bin/prettier.cjs');
  * formatting checks without leaking private filenames into public config.
  */
 function listCandidateFiles() {
+  let raw;
   try {
-    const raw = execFileSync(
+    raw = execFileSync(
       'git',
       ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
       {
@@ -27,16 +28,20 @@ function listCandidateFiles() {
         stdio: ['ignore', 'pipe', 'ignore'],
       },
     );
-    return raw
-      .split('\0')
-      .filter(
-        (file) =>
-          file.length > 0 &&
-          statSync(file, { throwIfNoEntry: false })?.isFile(),
-      );
   } catch {
     return ['.'];
   }
+  return [
+    ...new Set(
+      raw
+        .split('\0')
+        .filter(
+          (file) =>
+            file.length > 0 &&
+            lstatSync(file, { throwIfNoEntry: false })?.isFile(),
+        ),
+    ),
+  ];
 }
 
 const files = listCandidateFiles();

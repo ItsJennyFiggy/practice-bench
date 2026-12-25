@@ -11,3 +11,4 @@ src-tauri/gen/schemas/
 .idea/
 /playwright-report/
 /test-results/
+.local/

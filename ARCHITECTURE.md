@@ -4,7 +4,7 @@ PracticeBench separates deterministic Rust core engines from Tauri IPC handlers 
 
 ```text
 src-tauri/
-├── tauri.conf.json             # Explicit CSP, window bounds (960×640), macOS overlay titlebar
+├── tauri.conf.json             # Explicit CSP, window bounds (1280×800 default, 960×640 min), macOS overlay titlebar
 ├── capabilities/default.json   # Explicit Tauri v2 window & dialog capability allowlist
 ├── src/
 │   ├── audio/                  # Playback state machine, sample clock, procedural metronome, decoding

@@ -9,3 +9,4 @@ design/
 docs/archive/
 playwright-report/
 test-results/
+.local/
