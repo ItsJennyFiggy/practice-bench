@@ -6,5 +6,7 @@ src-tauri/gen/
 package-lock.json
 DESIGN.md
 design/
-docs/
-.agent-findings/
+docs/archive/
+playwright-report/
+test-results/
+.local/

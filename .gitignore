@@ -9,6 +9,6 @@ src-tauri/gen/schemas/
 .env.*
 .vscode/
 .idea/
-.agent-findings/
 /playwright-report/
 /test-results/
+.local/
