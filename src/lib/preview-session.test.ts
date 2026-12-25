@@ -1,0 +1,168 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createPreviewSession } from './preview-session.svelte';
+
+describe('PreviewSession', () => {
+  const cleanups: Array<() => void> = [];
+
+  afterEach(() => {
+    while (cleanups.length > 0) {
+      cleanups.pop()?.();
+    }
+    vi.restoreAllMocks();
+  });
+
+  it('updates the renamed track label across the song list, active tracks, and selected track', () => {
+    const session = createPreviewSession('workstation');
+    const originalId = session.activeTrack!.id;
+    const activeSongId = session.activeSong!.id;
+    const originalLabel = session.activeTrack!.label;
+    expect(originalLabel).not.toBe('Studio Take B');
+
+    session.renameTrack(originalId, 'Studio Take B');
+
+    expect(
+      session.tracksBySongId[activeSongId].find((t) => t.id === originalId)
+        ?.label,
+    ).toBe('Studio Take B');
+    expect(session.activeTracks.find((t) => t.id === originalId)?.label).toBe(
+      'Studio Take B',
+    );
+    expect(session.activeTrack?.label).toBe('Studio Take B');
+  });
+
+  it('restores prior bindings, scope, and connection state while clearing the armed target when Map Mode is exited and re-entered', () => {
+    const session = createPreviewSession('midi-map');
+    const initialBindings = session.midiMap!.bindings;
+    const initialScope = session.midiMap!.scope;
+    const initialConnection = session.midiMap!.connectionState;
+    expect(session.midiArmedTarget).not.toBeNull();
+
+    session.exitMidiMapMode();
+    expect(session.midiMapOpen).toBe(false);
+    expect(session.midiArmedTarget).toBeNull();
+
+    session.toggleMidiMapMode();
+    expect(session.midiMapOpen).toBe(true);
+    expect(session.midiMap!.bindings).toEqual(initialBindings);
+    expect(session.midiMap!.scope).toBe(initialScope);
+    expect(session.midiMap!.connectionState).toEqual(initialConnection);
+    expect(session.midiArmedTarget).toBeNull();
+  });
+
+  it('keeps the MIDI Map toggle available after exiting Map Mode when launched in the MIDI Map preview', () => {
+    const session = createPreviewSession('midi-map');
+    expect(session.showMidiMap).toBe(true);
+
+    session.exitMidiMapMode();
+
+    expect(session.midiMapOpen).toBe(false);
+    expect(session.showMidiMap).toBe(true);
+  });
+
+  it('clears the armed MIDI target only when switching to a different song', () => {
+    const session = createPreviewSession('midi-map');
+    const currentSongId = session.activeSong!.id;
+    const otherSongId = session.songs.find((s) => s.id !== currentSongId)!.id;
+    expect(session.midiArmedTarget).not.toBeNull();
+
+    session.selectSong(currentSongId);
+    expect(session.midiArmedTarget).not.toBeNull();
+
+    session.selectSong(otherSongId);
+    expect(session.activeSong?.id).toBe(otherSongId);
+    expect(session.midiArmedTarget).toBeNull();
+  });
+
+  it('when a global binding is disabled for a song and then reset, restores the inherited global binding', () => {
+    const session = createPreviewSession('midi-map');
+    const before = session.midiMap!.bindings.find(
+      (b) => b.action === 'PlayPause',
+    )!;
+    expect(before.origin).toBe('global');
+
+    session.disableForSong('PlayPause');
+    const disabled = session.midiMap!.bindings.find(
+      (b) => b.action === 'PlayPause',
+    )!;
+    expect(disabled.origin).toBe('disabled');
+    expect(disabled.trigger).toBeNull();
+    expect(disabled.songOverride?.disabled).toBe(true);
+
+    session.resetSongOverride('PlayPause');
+    const restored = session.midiMap!.bindings.find(
+      (b) => b.action === 'PlayPause',
+    )!;
+    expect(restored.origin).toBe('global');
+    expect(restored.trigger).toEqual(before.trigger);
+    expect(restored.label).toBe(before.label);
+    expect(restored.songOverride).toBeNull();
+  });
+
+  it('opens settings once when mounted in the settings preview', () => {
+    const session = createPreviewSession('settings');
+    const openSettings = vi.fn();
+
+    cleanups.push(
+      session.mount({
+        openSettings,
+        handleMapModeKeys: () => false,
+        dispatchFeedback: { dispose: vi.fn() },
+        dispatchMidiActions: vi.fn(),
+      }),
+    );
+
+    expect(openSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it('when mounted in a preview, ignores dispatch keys typed in an input, routes key 1 to Play/Pause on the window, and stops dispatching and disposes feedback on unmount', () => {
+    const session = createPreviewSession('workstation');
+    const dispatchMidiActions = vi.fn();
+    const dispose = vi.fn();
+
+    const cleanup = session.mount({
+      openSettings: vi.fn(),
+      handleMapModeKeys: () => false,
+      dispatchFeedback: { dispose },
+      dispatchMidiActions,
+    });
+    cleanups.push(cleanup);
+
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    try {
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: '1',
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      expect(dispatchMidiActions).not.toHaveBeenCalled();
+
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: '1',
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      expect(dispatchMidiActions).toHaveBeenCalledWith(['PlayPause']);
+
+      cleanup();
+      cleanups.pop();
+      expect(dispose).toHaveBeenCalledTimes(1);
+
+      dispatchMidiActions.mockClear();
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: '1',
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      expect(dispatchMidiActions).not.toHaveBeenCalled();
+    } finally {
+      input.remove();
+    }
+  });
+});
