@@ -35,20 +35,16 @@
   let closingProgrammatically = false;
 
   function closeDialogAndRestoreFocus(): void {
-    closingProgrammatically = true;
-    try {
-      if (dialogEl) {
-        dialogEl.returnValue = '';
-        if (dialogEl.open) {
-          if (typeof dialogEl.close === 'function') {
-            dialogEl.close();
-          } else {
-            dialogEl.removeAttribute('open');
-          }
+    if (dialogEl) {
+      dialogEl.returnValue = '';
+      if (dialogEl.open) {
+        if (typeof dialogEl.close === 'function') {
+          closingProgrammatically = true;
+          dialogEl.close();
+        } else {
+          dialogEl.removeAttribute('open');
         }
       }
-    } finally {
-      closingProgrammatically = false;
     }
 
     if (returnTarget?.isConnected) {
@@ -81,6 +77,7 @@
     }
     if (confirmation) {
       if (!dialogEl.open) {
+        closingProgrammatically = false;
         returnTarget =
           document.activeElement instanceof HTMLElement
             ? document.activeElement
@@ -102,7 +99,11 @@
   class="confirm-dialog"
   aria-labelledby="confirm-dialog-title"
   onclose={() => {
-    if (!closingProgrammatically && confirmation !== null) {
+    if (closingProgrammatically) {
+      closingProgrammatically = false;
+      return;
+    }
+    if (confirmation !== null) {
       handleCancel();
     }
   }}

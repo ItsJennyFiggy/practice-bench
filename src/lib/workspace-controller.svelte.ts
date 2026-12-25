@@ -211,6 +211,9 @@ export class WorkspaceController {
     } catch (error) {
       this.#recordUnexpectedError(error);
     } finally {
+      if (this.#preview) {
+        return;
+      }
       await this.syncAllSongTracks();
       await this.#library.refreshOfflineTracks();
     }

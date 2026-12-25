@@ -969,32 +969,38 @@ describe('LibraryStore', () => {
 
   it('keeps an explicit offline or online track update even when an earlier offline scan resolves afterward', async () => {
     const t1 = makeTrack('t1', 's1');
-    const pendingScan = deferred<Track[]>();
-    let initialDone = false;
+    const firstScan = deferred<Track[]>();
+    const secondScan = deferred<Track[]>();
+    let scanCalls = 0;
 
     const store = createLibraryStore(
       createSingleSongApi({
         listOfflineTracks: () => {
-          if (!initialDone) {
-            initialDone = true;
+          scanCalls += 1;
+          if (scanCalls === 1) {
             return Promise.resolve([]);
           }
-          return pendingScan.promise;
+          return scanCalls === 2 ? firstScan.promise : secondScan.promise;
         },
       }),
     );
 
     await store.refresh();
 
-    const scanPromise = store.refreshOfflineTracks();
+    const firstScanPromise = store.refreshOfflineTracks();
     store.markTrackOffline(t1);
     expect(store.isActiveTrackOffline).toBe(true);
 
-    pendingScan.resolve([]);
-    await scanPromise;
+    firstScan.resolve([]);
+    await firstScanPromise;
     expect(store.isActiveTrackOffline).toBe(true);
 
+    const secondScanPromise = store.refreshOfflineTracks();
     store.markTrackOnline('t1');
+    expect(store.isActiveTrackOffline).toBe(false);
+
+    secondScan.resolve([t1]);
+    await secondScanPromise;
     expect(store.isActiveTrackOffline).toBe(false);
   });
 

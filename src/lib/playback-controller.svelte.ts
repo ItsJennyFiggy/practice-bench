@@ -193,16 +193,10 @@ export class PlaybackController {
           );
           if (now - this.#lastPollAt >= 200) {
             this.#lastPollAt = now;
-            const pollSeq = this.#transportActionSeq;
             void this.#transport
               .syncSnapshot()
               .then((snapshot) => {
-                if (
-                  !cancelled &&
-                  !this.#disposed &&
-                  snapshot &&
-                  pollSeq === this.#transportActionSeq
-                ) {
+                if (!cancelled && !this.#disposed && snapshot) {
                   this.displayPositionMs = snapshot.position_ms;
                 }
               })

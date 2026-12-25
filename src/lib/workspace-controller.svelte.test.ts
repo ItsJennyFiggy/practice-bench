@@ -263,7 +263,7 @@ describe('WorkspaceController', () => {
     expect(ctrl.activeTrack?.id).toBe('t3');
   });
 
-  it('refreshes offline status through the library store when retrying an offline track', async () => {
+  it('refreshes offline status when retrying an offline track', async () => {
     const s1 = makeSong('s1', 'Alicia', 't1');
     const t1 = makeTrack('t1', 's1');
     let offline: Track[] = [t1];

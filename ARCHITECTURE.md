@@ -19,14 +19,15 @@ shared/
 └── factory-defaults.json       # Audio, MIDI, and theme factory defaults shared by Rust and TypeScript
 
 src/
-├── App.svelte                  # Top-level studio shell and modal state
+├── App.svelte                  # Top-level studio shell composing domain controllers, modals, and layout chrome
 ├── styles/                     # Canonical DESIGN.md tokens (tokens.css) and shared row utilities (rows.css)
-├── test/                       # Shared App shell test harness
+├── test/                       # Shared App shell test harness (used across App*.test.ts)
 └── lib/
     ├── api.ts                  # Typed IPC bridge (56 commands, 3 dialog helpers, midi://input event stream)
+    ├── *-controller.svelte.ts  # Svelte 5 domain controllers (playback, workspace, midi-session)
     ├── stores/                 # Svelte 5 rune stores (library, transport, audio-settings, midi, midi-bindings, settings)
-    ├── components/             # Studio UI components styled strictly from DESIGN.md tokens
-    └── *.ts                    # Pure frontend utilities (waveform math, MIDI capture/learn/trigger, contracts)
+    ├── components/             # Studio UI components (including ConfirmDialog) styled strictly from DESIGN.md tokens
+    └── *.ts / *.svelte.ts      # Frontend utilities & reactive helpers (keyboard shortcuts, native file drop, waveform math, MIDI capture/learn/trigger, dispatch feedback, preview session, contracts)
 
 e2e/                            # Playwright smoke tests and mocked IPC harness
 scripts/                        # Local developer tooling (git-aware Prettier runner)
