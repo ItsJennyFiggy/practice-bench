@@ -875,7 +875,7 @@
    * drawn with box-shadow (never border/outline) so state changes cause zero
    * layout shift and never collide with the :focus-visible outline.
    * Play/Pause keeps its solid amber fill (no tint, no bound dot per
-   * DESIGN_DELTAS.md); the checkpoint nav buttons take a 15% violet tint.
+   * DESIGN.md); the checkpoint nav buttons take a 15% violet tint.
    */
   .play-pause-btn.is-midi-mappable {
     box-shadow:

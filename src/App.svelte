@@ -541,9 +541,8 @@
    * Library backup handlers for the settings modal's Library section. The
    * pickers live here (not in the section) so preview mode never touches
    * Tauri dialogs: in preview the handlers return fixture results, which
-   * simulates the section's confirmation/summary states with zero IPC
-   * (see DESIGN_DELTAS.md). A dismissed picker resolves null — a clean
-   * no-op with no error surface. Post-import refreshes mirror the store's
+   * simulates the section's confirmation/summary states with zero IPC. A
+   * dismissed picker resolves null — a clean no-op with no error surface. Post-import refreshes mirror the store's
    * own sync plus the app-level track-map/offline refreshes every other
    * library mutation performs.
    */
