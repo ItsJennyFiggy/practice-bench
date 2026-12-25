@@ -28,6 +28,9 @@ export function installNativeFileDrop(
   void (async () => {
     try {
       const { getCurrentWebview } = await import('@tauri-apps/api/webview');
+      if (disposed) {
+        return;
+      }
       const unlisten = await getCurrentWebview().onDragDropEvent((event) => {
         if (disposed) {
           return;
@@ -62,6 +65,8 @@ export function installNativeFileDrop(
 
   return () => {
     disposed = true;
-    unlistenDrop?.();
+    const unlisten = unlistenDrop;
+    unlistenDrop = null;
+    unlisten?.();
   };
 }

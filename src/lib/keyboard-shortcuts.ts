@@ -77,8 +77,6 @@ const KEYBOARD_NAV_KEYS = new Set([
   'ArrowRight',
   'Home',
   'End',
-  'PageUp',
-  'PageDown',
 ]);
 
 /**
