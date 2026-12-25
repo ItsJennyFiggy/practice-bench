@@ -1,4 +1,4 @@
-import { flushSync } from 'svelte';
+import { flushSync, tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   Checkpoint,
@@ -438,8 +438,8 @@ describe('PlaybackController', () => {
     expect(ctrl.displayPositionMs).toBe(60_000);
 
     pollSnapshot.resolve(makeSnapshot({ is_playing: true, position_ms: 250 }));
-    await Promise.resolve();
-    await Promise.resolve();
+    await pollSnapshot.promise;
+    await tick();
 
     expect(ctrl.displayPositionMs).toBe(60_000);
   });
@@ -489,8 +489,8 @@ describe('PlaybackController', () => {
     pollSnapshot.resolve(
       makeSnapshot({ is_playing: true, position_ms: 99_999 }),
     );
-    await Promise.resolve();
-    await Promise.resolve();
+    await pollSnapshot.promise;
+    await tick();
 
     expect(ctrl.displayPositionMs).toBe(positionBeforeDispose);
   });

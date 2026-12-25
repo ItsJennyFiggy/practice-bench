@@ -415,7 +415,6 @@
     });
 
     return () => {
-      midiSession.dispose();
       uninstallFileDrop();
       uninstallShortcuts();
     };
