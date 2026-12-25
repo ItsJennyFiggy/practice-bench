@@ -6,6 +6,23 @@ on:
     tags:
       - 'v*.*.*'
       - 'practice-bench-v*.*.*'
+    # Keep in sync with the `case "$file"` block in the `changes` job when
+    # adding new top-level config or script paths.
+    paths:
+      - 'src/**'
+      - 'e2e/**'
+      - 'public/**'
+      - 'shared/**'
+      - 'src-tauri/**'
+      - 'index.html'
+      - 'vite.config.*'
+      - 'vitest.config.*'
+      - 'playwright.config.*'
+      - 'svelte.config.*'
+      - 'tsconfig*.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/**'
   pull_request:
   workflow_dispatch:
 
@@ -22,7 +39,6 @@ jobs:
     outputs:
       frontend: ${{ steps.filter.outputs.frontend }}
       rust: ${{ steps.filter.outputs.rust }}
-      rust_os_matrix: ${{ steps.filter.outputs.rust_os_matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request'
@@ -30,11 +46,12 @@ jobs:
         with:
           fetch-depth: 2
       - id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
+          if [ "$EVENT_NAME" != "pull_request" ]; then
             echo "frontend=true" >> "$GITHUB_OUTPUT"
             echo "rust=true" >> "$GITHUB_OUTPUT"
-            echo 'rust_os_matrix=["ubuntu-latest","macos-latest"]' >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -42,7 +59,6 @@ jobs:
           if [ -z "$CHANGED_FILES" ]; then
             echo "frontend=true" >> "$GITHUB_OUTPUT"
             echo "rust=true" >> "$GITHUB_OUTPUT"
-            echo 'rust_os_matrix=["ubuntu-latest","macos-latest"]' >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -52,14 +68,14 @@ jobs:
           while IFS= read -r file; do
             [ -z "$file" ] && continue
 
+            # Keep in sync with `on.push.paths` above when adding new top-level
+            # config or script paths.
             case "$file" in
               src-tauri/*|shared/*|package.json|package-lock.json|.github/workflows/*)
                 RUST=true
                 FRONTEND=true
                 ;;
-              *.md|docs/*|design/*|.github/ISSUE_TEMPLATE/*|.github/PULL_REQUEST_TEMPLATE.md|LICENSE)
-                ;;
-              *)
+              src/*|e2e/*|public/*|index.html|vite.config.*|vitest.config.*|playwright.config.*|svelte.config.*|tsconfig*.json)
                 FRONTEND=true
                 ;;
             esac
@@ -67,83 +83,80 @@ jobs:
 
           echo "frontend=$FRONTEND" >> "$GITHUB_OUTPUT"
           echo "rust=$RUST" >> "$GITHUB_OUTPUT"
-          if [ "$RUST" = "true" ]; then
-            echo 'rust_os_matrix=["ubuntu-latest","macos-latest"]' >> "$GITHUB_OUTPUT"
-          else
-            echo 'rust_os_matrix=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
-          fi
+
+  format:
+    uses: ./.github/workflows/_format.yml
 
   frontend:
     needs: changes
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-          cache: npm
-      - run: npm ci
-      - run: npm run format:check
-      - if: needs.changes.outputs.frontend == 'true'
-        run: npm run check
-      - if: needs.changes.outputs.frontend == 'true'
-        run: npm test
-      - if: needs.changes.outputs.frontend == 'true'
-        run: npm run build
+    if: needs.changes.outputs.frontend == 'true'
+    uses: ./.github/workflows/_frontend.yml
 
   e2e:
     needs: changes
-    if: needs.changes.outputs.frontend == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-          cache: npm
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
+    if: needs.changes.outputs.frontend == 'true' || needs.changes.outputs.rust == 'true'
+    uses: ./.github/workflows/_e2e.yml
 
   rust:
     needs: changes
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.changes.outputs.rust_os_matrix) }}
-    runs-on: ${{ matrix.os }}
+    if: needs.changes.outputs.rust == 'true'
+    uses: ./.github/workflows/_rust.yml
+
+  ci-gate:
+    name: ci-gate
+    needs: [changes, format, frontend, e2e, rust]
+    if: always()
+    runs-on: ubuntu-latest
     steps:
-      - name: Skip Rust checks (no relevant changes)
-        if: needs.changes.outputs.rust != 'true'
-        run: echo "No Rust, Tauri, shared, or CI workflow changes detected; skipping Rust build and tests."
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.changes.outputs.rust == 'true'
-      - name: Install Tauri Linux dependencies
-        if: needs.changes.outputs.rust == 'true' && runner.os == 'Linux'
+      - name: Verify required CI results
+        env:
+          RESULT_CHANGES: ${{ needs.changes.result }}
+          RESULT_FORMAT: ${{ needs.format.result }}
+          RESULT_FRONTEND: ${{ needs.frontend.result }}
+          RESULT_E2E: ${{ needs.e2e.result }}
+          RESULT_RUST: ${{ needs.rust.result }}
+          OUT_FRONTEND: ${{ needs.changes.outputs.frontend }}
+          OUT_RUST: ${{ needs.changes.outputs.rust }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev libasound2-dev
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: needs.changes.outputs.rust == 'true'
-        with:
-          node-version: '24'
-          cache: npm
-      - if: needs.changes.outputs.rust == 'true'
-        run: npm ci && npm run build
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        if: needs.changes.outputs.rust == 'true'
-        with:
-          toolchain: stable
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: needs.changes.outputs.rust == 'true'
-        with:
-          workspaces: src-tauri -> target
-      - if: needs.changes.outputs.rust == 'true'
-        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
-      - if: needs.changes.outputs.rust == 'true'
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
-      - if: needs.changes.outputs.rust == 'true'
-        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
-      - if: needs.changes.outputs.rust == 'true'
-        run: cargo check --manifest-path src-tauri/Cargo.toml --locked --features custom-protocol
+          check_required() {
+            local name="$1"
+            local result="$2"
+            if [ "$result" != "success" ]; then
+              echo "::error::Required job '$name' finished with result: $result"
+              FAILED=1
+            fi
+          }
+
+          check_optional() {
+            local name="$1"
+            local result="$2"
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "::error::Job '$name' finished with result: $result"
+              FAILED=1
+            fi
+          }
+
+          check_bool() {
+            local name="$1"
+            local value="$2"
+            if [ "$value" != "true" ] && [ "$value" != "false" ]; then
+              echo "::error::Output 'changes.$name' must be 'true' or 'false', got: '$value'"
+              FAILED=1
+            fi
+          }
+
+          FAILED=0
+          check_required "changes" "$RESULT_CHANGES"
+          check_required "format" "$RESULT_FORMAT"
+          if [ "$RESULT_CHANGES" = "success" ]; then
+            check_bool "frontend" "$OUT_FRONTEND"
+            check_bool "rust" "$OUT_RUST"
+          fi
+          check_optional "frontend" "$RESULT_FRONTEND"
+          check_optional "e2e" "$RESULT_E2E"
+          check_optional "rust" "$RESULT_RUST"
+
+          if [ "$FAILED" -ne 0 ]; then
+            exit 1
+          fi
+          echo "All required and triggered CI jobs passed."
