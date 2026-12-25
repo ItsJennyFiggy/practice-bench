@@ -27,8 +27,13 @@
   } from './lib/dispatch-feedback.svelte';
   import { planAudioDrop, type DropTarget } from './lib/drop-routing';
   import { formatTimecode } from './lib/format';
+  import {
+    handleMapModeKeydown,
+    installGlobalKeyboardShortcuts,
+  } from './lib/keyboard-shortcuts';
   import { createMidiCaptureSession } from './lib/midi-capture';
   import type { MidiMapScope } from './lib/midi-learn';
+  import { installNativeFileDrop } from './lib/native-file-drop';
   import {
     createPreviewSession,
     type PreviewSession,
@@ -653,27 +658,13 @@
    * Returns true when the event was consumed.
    */
   function handleMapModeKeys(event: KeyboardEvent): boolean {
-    if (event.key === 'Escape' && midiMapOpen) {
-      event.preventDefault();
-      if (midiArmedTarget !== null) {
-        handleCancelMidiArm();
-      } else {
-        exitMidiMapMode(true);
-      }
-      return true;
-    }
-    if (
-      (event.metaKey || event.ctrlKey) &&
-      !event.altKey &&
-      !event.shiftKey &&
-      !event.repeat &&
-      event.key.toLowerCase() === 'm'
-    ) {
-      event.preventDefault();
-      toggleMidiMapMode();
-      return true;
-    }
-    return false;
+    return handleMapModeKeydown(event, {
+      isMidiMapOpen: () => midiMapOpen,
+      hasArmedTarget: () => midiArmedTarget !== null,
+      onCancelArm: handleCancelMidiArm,
+      onExitMapMode: exitMidiMapMode,
+      onToggleMapMode: toggleMidiMapMode,
+    });
   }
 
   async function syncAllSongTracks(): Promise<void> {
@@ -938,31 +929,12 @@
     if (preview) {
       return;
     }
-    let unlistenDrop: api.UnlistenFn | null = null;
-    let lastInteractionWasKeyboard = false;
     let expiryPollTimer: ReturnType<typeof setTimeout> | null = null;
     let hotplugPollTimer: ReturnType<typeof setTimeout> | null = null;
     let hydrationStartupTimer: ReturnType<typeof setTimeout> | null = null;
     let expiryPollInFlight = false;
     let expiryPollBackoffMs = MIDI_EXPIRY_POLL_INTERVAL_MS;
     let hotplugPollBackoffMs = MIDI_HOTPLUG_POLL_INTERVAL_MS;
-
-    const markPointerInteraction = () => {
-      lastInteractionWasKeyboard = false;
-    };
-    const markKeyboardNav = (event: KeyboardEvent) => {
-      if (
-        event.key === 'Tab' ||
-        event.key === 'ArrowLeft' ||
-        event.key === 'ArrowRight' ||
-        event.key === 'ArrowUp' ||
-        event.key === 'ArrowDown' ||
-        event.key === 'Home' ||
-        event.key === 'End'
-      ) {
-        lastInteractionWasKeyboard = true;
-      }
-    };
 
     // Chord-expiry polling runs on its own cadence, independent of playback
     // state, and reschedules itself after each poll settles: a persistent
@@ -1115,123 +1087,42 @@
         .catch(() => {});
     })();
 
-    void (async () => {
-      try {
-        const { getCurrentWebview } = await import('@tauri-apps/api/webview');
-        const unlisten = await getCurrentWebview().onDragDropEvent((event) => {
-          const payload = event.payload;
-          if (payload.type === 'over') {
-            const elements = document.elementsFromPoint(
-              payload.position.x,
-              payload.position.y,
-            );
-            const songTarget = elements
-              .map((el) => el.closest<HTMLElement>('[data-drop-song-id]'))
-              .find((el) => el !== null);
-            externalDropSongId = songTarget?.dataset.dropSongId ?? null;
-            isExternalDragOverStage = externalDropSongId === null;
-          } else if (payload.type === 'leave') {
-            externalDropSongId = null;
-            isExternalDragOverStage = false;
-          } else if (payload.type === 'drop') {
-            const elements = document.elementsFromPoint(
-              payload.position.x,
-              payload.position.y,
-            );
-            const songEl = elements
-              .map((el) => el.closest<HTMLElement>('[data-drop-song-id]'))
-              .find((el) => el !== null);
-            const target: DropTarget = songEl?.dataset.dropSongId
-              ? { kind: 'song', songId: songEl.dataset.dropSongId }
-              : activeSong
-                ? { kind: 'song', songId: activeSong.id }
-                : { kind: 'library' };
-            externalDropSongId = null;
-            isExternalDragOverStage = false;
-            void handleFileDrop(payload.paths, target).catch(() => {});
-          }
-        });
-        if (disposed) {
-          unlisten();
-        } else {
-          unlistenDrop = unlisten;
-        }
-      } catch {
-        // Ignore in plain browser / unit test environments.
-      }
-    })();
-
-    const handleGlobalKeydown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || confirmation) {
-        return;
-      }
-      const el = event.target instanceof Element ? event.target : null;
-      const tag = el?.tagName.toLowerCase();
-      if (
-        tag === 'input' ||
-        tag === 'textarea' ||
-        tag === 'select' ||
-        (el instanceof HTMLElement && el.isContentEditable) ||
-        Boolean(el?.closest('dialog, [role="menu"]'))
-      ) {
-        return;
-      }
-      if (handleMapModeKeys(event)) {
-        return;
-      }
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.key.toLowerCase() === 'o'
-      ) {
-        event.preventDefault();
-        void handleImportAudioDialog().catch(() => {});
-        return;
-      }
-      if (
-        !isTrackReady ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.altKey ||
-        event.repeat
-      ) {
-        return;
-      }
-      if (event.code === 'Space') {
-        const allowNativeControl =
-          Boolean(
-            el?.closest(
-              '[role="menuitem"], [role="switch"], [role="checkbox"], [role="radio"], a[href]',
-            ),
-          ) ||
-          (lastInteractionWasKeyboard &&
-            Boolean(el?.closest('button, [role="button"], [role="tab"]')));
-        if (allowNativeControl) {
-          return;
-        }
-        event.preventDefault();
-        void handleTogglePlayPause().catch(() => {});
-      } else if (event.key.toLowerCase() === 'm') {
-        event.preventDefault();
-        void handleAddCheckpoint().catch(() => {});
-      } else if (checkpoints.length > 0 && event.key.toLowerCase() === 'r') {
-        event.preventDefault();
-        void handleTransportNav('restart').catch(() => {});
-      } else if (checkpoints.length > 0 && event.key === '[') {
-        event.preventDefault();
-        void handleTransportNav('prev').catch(() => {});
-      } else if (checkpoints.length > 0 && event.key === ']') {
-        event.preventDefault();
-        void handleTransportNav('next').catch(() => {});
-      }
-    };
-
-    window.addEventListener('pointerdown', markPointerInteraction, {
-      capture: true,
+    const uninstallFileDrop = installNativeFileDrop({
+      getActiveSongId: () => activeSong?.id ?? null,
+      onHoverChange: ({ songId, overStage }) => {
+        externalDropSongId = songId;
+        isExternalDragOverStage = overStage;
+      },
+      onDrop: (paths, target) => {
+        void handleFileDrop(paths, target).catch(() => {});
+      },
     });
-    window.addEventListener('keydown', markKeyboardNav, { capture: true });
-    window.addEventListener('keydown', handleGlobalKeydown);
+
+    const uninstallShortcuts = installGlobalKeyboardShortcuts({
+      isBlocked: () => confirmation !== null,
+      isTrackReady: () => isTrackReady,
+      hasCheckpoints: () => checkpoints.length > 0,
+      onMapModeKey: handleMapModeKeys,
+      onImportAudio: () => {
+        void handleImportAudioDialog().catch(() => {});
+      },
+      onTogglePlayPause: () => {
+        void handleTogglePlayPause().catch(() => {});
+      },
+      onAddCheckpoint: () => {
+        void handleAddCheckpoint().catch(() => {});
+      },
+      onRestartCheckpoint: () => {
+        void handleTransportNav('restart').catch(() => {});
+      },
+      onPreviousCheckpoint: () => {
+        void handleTransportNav('prev').catch(() => {});
+      },
+      onNextCheckpoint: () => {
+        void handleTransportNav('next').catch(() => {});
+      },
+    });
+
     return () => {
       disposed = true;
       dispatchFeedback.dispose();
@@ -1247,14 +1138,10 @@
         clearTimeout(hydrationStartupTimer);
         hydrationStartupTimer = null;
       }
-      unlistenDrop?.();
+      uninstallFileDrop();
       midi.stopListening();
       midiCapture.dispose();
-      window.removeEventListener('pointerdown', markPointerInteraction, {
-        capture: true,
-      });
-      window.removeEventListener('keydown', markKeyboardNav, { capture: true });
-      window.removeEventListener('keydown', handleGlobalKeydown);
+      uninstallShortcuts();
     };
   });
 
@@ -1690,7 +1577,8 @@
   // time so Map Mode capture owns the input (midiMapOpen is the preview-aware
   // derived, identical to the store flag in production), any open modal —
   // the settings dialog or a confirmation dialog — keeps transport actions
-  // inert (matching the keyboard shortcut gate at handleGlobalKeydown), and
+  // inert (matching the keyboard shortcut gate in installGlobalKeyboardShortcuts
+  // in src/lib/keyboard-shortcuts.ts), and
   // nothing dispatches after teardown. The device listener itself keeps
   // running while a modal is open, so the live monitor still appends raw
   // input; opening Settings separately cancels any armed learn capture
