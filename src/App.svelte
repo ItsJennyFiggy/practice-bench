@@ -82,9 +82,6 @@
     recordUnexpectedError,
   });
   workspace.start();
-  onDestroy(() => {
-    workspace.dispose();
-  });
 
   let songs = $derived(workspace.songs);
   let tracksBySongId = $derived(workspace.tracksBySongId);
@@ -118,9 +115,6 @@
     recordUnexpectedError,
   });
   playback.start();
-  onDestroy(() => {
-    playback.dispose();
-  });
 
   const midiSession = createMidiSessionController({
     midi,
@@ -138,6 +132,8 @@
   });
   midiSession.startEffects();
   onDestroy(() => {
+    workspace.dispose();
+    playback.dispose();
     midiSession.dispose();
   });
 

@@ -1245,7 +1245,8 @@ describe('App MIDI session, dispatch, startup, and hot-plug behavior', () => {
       flushSync();
 
       // Advance well past the startup hydration bound
-      // (SETTINGS_HYDRATION_STARTUP_TIMEOUT_MS in App.svelte): the listener
+      // (SETTINGS_HYDRATION_STARTUP_TIMEOUT_MS in
+      // src/lib/midi-session-controller.svelte.ts): the listener
       // must start even though the settings read never resolves.
       await vi.advanceTimersByTimeAsync(15_000);
       expect(apiMocks.listenMidiInput).toHaveBeenCalled();

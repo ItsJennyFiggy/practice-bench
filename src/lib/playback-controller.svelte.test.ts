@@ -274,7 +274,7 @@ describe('PlaybackController', () => {
     expect(transportMocks.unloadTrackAudio).not.toHaveBeenCalled();
   });
 
-  it('marks the track offline and unloads audio without an error message when loading fails because the file is missing', async () => {
+  it('when loading fails because the file is missing, marks the track offline and unloads audio without an error message', async () => {
     transportMocks.loadTrackAudio.mockRejectedValue({
       code: 'not_found',
       message: 'audio file disappeared',
@@ -299,7 +299,7 @@ describe('PlaybackController', () => {
     expect(ctrl.isTrackReady).toBe(false);
   });
 
-  it('surfaces the decode error and unloads audio when loading fails with a corrupt file', async () => {
+  it('when loading fails with a corrupt file, surfaces the decode error and unloads audio', async () => {
     transportMocks.loadTrackAudio.mockRejectedValue({
       code: 'audio_decode',
       message: 'Corrupt FLAC stream',
@@ -346,7 +346,7 @@ describe('PlaybackController', () => {
     expect(ctrl.displayPositionMs).toBe(55_000);
   });
 
-  it('advances the playhead across animation frames while playing and reconciles with backend snapshots every 200ms', async () => {
+  it('when playback is active, advances the playhead across animation frames and reconciles with backend snapshots', async () => {
     let now = 1_000;
     vi.spyOn(performance, 'now').mockImplementation(() => now);
 
@@ -444,7 +444,7 @@ describe('PlaybackController', () => {
     expect(ctrl.displayPositionMs).toBe(60_000);
   });
 
-  it('stops animation frames and ignores late snapshot responses when torn down mid-play', async () => {
+  it('when torn down mid-play, stops animation frames and ignores late snapshot responses', async () => {
     let now = 1_000;
     vi.spyOn(performance, 'now').mockImplementation(() => now);
 
@@ -495,7 +495,7 @@ describe('PlaybackController', () => {
     expect(ctrl.displayPositionMs).toBe(positionBeforeDispose);
   });
 
-  it('defaults to the first checkpoint when the selected checkpoint disappears and clears selection when no checkpoints remain', () => {
+  it('defaults to the first checkpoint when the selected checkpoint disappears', () => {
     const cp1 = makeCheckpoint('c1', 't1', 10_000);
     const cp2 = makeCheckpoint('c2', 't1', 30_000);
     const { state, controller: ctrl } = setupHarness({
@@ -511,6 +511,16 @@ describe('PlaybackController', () => {
 
     state.checkpoints = [cp1];
     flushSync();
+    expect(ctrl.selectedCheckpointId).toBe('c1');
+  });
+
+  it('clears the selected checkpoint when no checkpoints remain', () => {
+    const cp1 = makeCheckpoint('c1', 't1', 10_000);
+    const { state, controller: ctrl } = setupHarness({
+      track: makeTrack('t1'),
+      checkpoints: [cp1],
+    });
+
     expect(ctrl.selectedCheckpointId).toBe('c1');
 
     state.checkpoints = [];

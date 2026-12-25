@@ -19,22 +19,22 @@ import type { SettingsStore } from './stores/settings.svelte';
 // Chord-expiry polling cadence while the MIDI listener is live: under the
 // 80ms chord window so a pending note flushes within one extra tick of its
 // window elapsing, without busy-looping IPC.
-export const MIDI_EXPIRY_POLL_INTERVAL_MS = 50;
+const MIDI_EXPIRY_POLL_INTERVAL_MS = 50;
 // Ceiling for the chord-expiry poll backoff: a persistently failing poll
 // doubles its cadence up to this cap instead of spamming IPC, and a
 // successful poll restores the fast tick.
-export const MIDI_EXPIRY_POLL_BACKOFF_CAP_MS = 5000;
+const MIDI_EXPIRY_POLL_BACKOFF_CAP_MS = 5000;
 // Background MIDI hot-plug polling cadence: reconciles ports periodically
 // so controllers plugged in or unplugged after startup update without a
 // manual refresh, with exponential backoff up to the cap on failures.
-export const MIDI_HOTPLUG_POLL_INTERVAL_MS = 2500;
-export const MIDI_HOTPLUG_POLL_BACKOFF_CAP_MS = 30000;
+const MIDI_HOTPLUG_POLL_INTERVAL_MS = 2500;
+const MIDI_HOTPLUG_POLL_BACKOFF_CAP_MS = 30000;
 // Upper bound for the startup settings read before the MIDI listener starts
 // anyway: a hung `list_settings` IPC must not keep the listener from
 // starting (the pre-settings behavior listened immediately). Within the
 // bound, the listener still starts only after the persisted chord window
 // and preferred port are applied.
-export const SETTINGS_HYDRATION_STARTUP_TIMEOUT_MS = 5000;
+const SETTINGS_HYDRATION_STARTUP_TIMEOUT_MS = 5000;
 
 export interface MidiSessionControllerOptions {
   midi: MidiStore;
