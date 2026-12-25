@@ -202,7 +202,6 @@ export class PreviewSession {
       ...this.#state,
       defaultTrackVolume: patch.track_volume ?? this.#state.defaultTrackVolume,
       defaultCueVolume: patch.cue_volume ?? this.#state.defaultCueVolume,
-      mixer: { ...this.#state.mixer, ...patch },
     };
   }
 

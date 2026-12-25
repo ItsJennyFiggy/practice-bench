@@ -18,18 +18,10 @@ describe('SettingsModal', () => {
   let trigger: HTMLButtonElement;
   let mounted: ReturnType<typeof mount> | null = null;
 
-  const baseMixer: MixerSettings = {
-    track_volume: 0.82,
-    cue_volume: 0.65,
-    track_muted: false,
-    cue_muted: false,
-  };
-
   function mountModal(
     props: Partial<ComponentProps<typeof SettingsModal>> = {},
   ) {
     const callbacks = {
-      onUpdateMixer: vi.fn(),
       onDefaultVolumeChange: vi.fn(),
       onSelectClickSound: vi.fn(),
       onSelectOutputDevice: vi.fn(),
@@ -49,7 +41,6 @@ describe('SettingsModal', () => {
     const instance = mount(SettingsModal, {
       target,
       props: {
-        mixer: baseMixer,
         clickSound: 'Woodblock',
         outputDevices: [
           { name: 'Roland FP-60X (USB)', is_default: true },
@@ -282,7 +273,6 @@ describe('SettingsModal', () => {
 
   it('shows the current audio settings and persisted default volumes in their respective categories', () => {
     const { instance } = mountModal({
-      mixer: { ...baseMixer, cue_muted: true },
       clickSound: 'Soft',
     });
     instance.open();
@@ -324,23 +314,23 @@ describe('SettingsModal', () => {
     expect(audioSection.querySelector('#settings-cue-volume')).toBeNull();
 
     // The default-volume sliders live in the Practice defaults category and
-    // render the persisted defaults, not the live mixer values.
+    // render only persisted startup defaults with no live mute controls.
     categoryButton('Practice defaults').click();
     flushSync();
 
     const practiceSection = target.querySelector<HTMLElement>(
       '[data-section="practice"]',
     )!;
+    expect(practiceSection.textContent).toContain(
+      'Applied automatically when Practice Bench launches.',
+    );
+    expect(practiceSection.textContent).toContain('Default track volume');
+    expect(practiceSection.textContent).toContain('Default metronome & cues');
     const pcts = [...practiceSection.querySelectorAll<HTMLElement>('.pct')].map(
       (pct) => pct.textContent?.trim(),
     );
     expect(pcts).toEqual(['82%', '65%']);
-
-    const muteButtons = [
-      ...practiceSection.querySelectorAll<HTMLButtonElement>('.mute-btn'),
-    ];
-    expect(muteButtons[0].getAttribute('aria-pressed')).toBe('false');
-    expect(muteButtons[1].getAttribute('aria-pressed')).toBe('true');
+    expect(practiceSection.querySelectorAll('.mute-btn')).toHaveLength(0);
     expect(
       practiceSection.querySelector('#settings-track-volume'),
     ).not.toBeNull();
