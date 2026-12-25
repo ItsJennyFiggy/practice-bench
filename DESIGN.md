@@ -349,7 +349,7 @@ Functional accents are strictly partitioned so each workflow owns one semantic s
 | `surface-hover` | `#262A31` | `#E2DFD7` | Implemented | Row hover and selected list items |
 | `border-hairline` | `#1E2126` | `#E2DFD7` | Implemented | Subtle checkpoint row dividers and waveform zero-crossing line |
 | `border-subtle` | `#2A2E37` | `#D5D1C8` | Implemented | Default `1px` structural pane dividers and interactive control outlines |
-| `border-strong` | `#3E4451` | `#A8A398` | Implemented | Popover/modal borders, waveform beat grid, and ruler ticks |
+| `border-strong` | `#3E4451` | `#A8A398` | Implemented | Popover, modal, and menu borders (plus popover caret); waveform beat grid planned |
 | `border-control` | `#646D80` | `#767268` | Implemented | Higher-contrast borders on empty-state dropzone, `Configure MIDI`, and empty-library `Import audio` |
 | `ink-primary` | `#ECEEF2` | `#16181C` | Implemented | Primary titles, active timecode, BPM readouts (`13.90:1` / `14.77:1` AAA) |
 | `ink-muted` | `#A0A7B5` | `#4D525E` | Implemented | Secondary labels, inactive versions, sub-copy (`6.68:1` / `6.50:1` AA+) |
@@ -371,6 +371,8 @@ Functional accents are strictly partitioned so each workflow owns one semantic s
 | `waveform-rms` | `#848DA0` | `#858A96` | Implemented | Inner RMS perceived-loudness waveform core (softened light-mode core) |
 | `score-paper-dimmed` | `#D8D3C6` | `#D8D3C6` | Planned (v2.0) | Stage-dimmed PDF sheet music paper filter |
 | `score-paper-sepia` | `#F4EFE2` | `#F4EFE2` | Planned (v2.0) | Warm sepia PDF sheet music paper filter |
+
+Interactive controls intentionally use `border-subtle` (`#2A2E37` dark / `#D5D1C8` light) for low-glare studio chrome, while `border-control` (`#646D80` / `#767268`) is reserved for the empty-state dropzone, `Configure MIDI`, and empty-library `Import audio`. Worst-case contrast ratios above are measured against `surface-elevated` (`#1E2126`) in dark mode and `surface-panel` (`#ECEAE4`) in light mode, with playhead contrast measured against `#111214` (dark) and `#FFFFFF` (light).
 
 Color-blindness guardrails: the moving playhead uses high-luminance neutral (`#F5F6F8` / `#16181C`) rather than red/vermilion so it never collapses perceptually into amber checkpoint flags under deuteranopia. Planned A–B loop (cerulean) and Speed Ramp (emerald) elements must always pair hue with shape/text (brackets, ascending ramp icon `↗`, and explicit `Pass N/M` copy) for tritanopia safety.
 
@@ -425,15 +427,17 @@ PracticeBench communicates hierarchy through **tonal surface stepping and `1px` 
 
 Rectilinear edges anchor time-domain audio canvases so beat markers and playheads read cleanly, while interactive controls use a machined radius scale.
 
-| Radius Token | Dimension | Assigned Surfaces & Components |
-| :--- | :--- | :--- |
-| `none` | `0px` | Full-bleed waveform canvases, docked sidebars, split-pane dividers, top/bottom chrome bars |
-| `xs` | `2px` | Keyboard keycaps, checkpoint flag chips, checkpoint meta chips, slider tracks, segmented-control pills, overview viewport frame |
-| `sm` | `4px` | Workhorse radius for desktop buttons, transport controls, numeric scrubber wells, text inputs, segmented-control containers, MIDI binding tags, version pills, zoom cluster |
-| `md` | `6px` | Empty-state action buttons and empty-library `Import audio` button |
-| `lg` | `8px` | Modals, context menus, popovers, import dropzone |
-| `xl` | `12px` | **Planned (v1.5)** — Music-stand tablet touch pads (`56–72px` tall) |
-| `full` | `9999px` | Strictly reserved for status dots (connected audio/MIDI, MIDI pulse) and slider thumbs—never rectangular desktop buttons |
+| Radius Token | Dimension | Export Class | Assigned Surfaces & Components |
+| :--- | :--- | :--- | :--- |
+| `none` | `0px` | `rounded-none` | Full-bleed waveform canvases, docked sidebars, split-pane dividers, top/bottom chrome bars |
+| `xs` | `2px` | `rounded-sm` | Keyboard keycaps, checkpoint flag chips, checkpoint meta chips, slider tracks, segmented-control pills, overview viewport frame |
+| `sm` | `4px` | `rounded` | Workhorse radius for desktop buttons, transport controls, numeric scrubber wells, text inputs, segmented-control containers, MIDI binding tags, version pills, zoom cluster |
+| `md` | `6px` | `rounded-md` | Empty-state action buttons and empty-library `Import audio` button |
+| `lg` | `8px` | `rounded-lg` | Modals, context menus, popovers, import dropzone |
+| `xl` | `12px` | `rounded-xl` | **Planned (v1.5)** — Music-stand tablet touch pads (`56–72px` tall) |
+| `full` | `9999px` | `rounded-full` | Strictly reserved for status dots (connected audio/MIDI, MIDI pulse) and slider thumbs—never rectangular desktop buttons |
+
+Map design-export Tailwind radius classes to their exact pixel token—never approximate up a step.
 
 ## Motion & Micro-interaction
 
@@ -466,6 +470,9 @@ Every interactive component shares the `tokens.css` contract across dark and lig
 - **MIDI Map Mode & Drawer:** Pure neutral charcoal canvas (no full-screen wash) + slim `24px` `MIDI MAP MODE` strip (`surface-midi-banner`) + `15%` violet tint and `1px` `accent-midi` outline on mappable checkpoint nav buttons. Mapped corner dots carry a `1px` `surface-canvas` halo; Play/Pause keeps its solid amber fill with no corner dot (relying on its outset violet outline + drawer sync). The `280px` `MIDI MAPPINGS` drawer provides `Global Defaults` / `This Song` scope tabs, **2-line rows** (Line 1: action name left + `Global · Disable`, `Override · Reset`, `Clear`, or `Cancel` right; Line 2: binding pill or `● Press key, chord, or pedal…` when armed), and a docked `LIVE MIDI MONITOR` showing the latest 2 raw incoming events with no relative timestamps. Clicking a dock control arms at the drawer's active scope; modals suppress normal-mode MIDI transport dispatch (and opening Settings cancels learn capture); exiting Map Mode clears pending buffered chord notes.
 - **Offline Recovery Banner & Indicators:** Inline `40px` crimson-tinted bar beneath the Stage Header when the active track is unreachable, preserving the cached waveform at `30%` opacity and keeping checkpoints editable. Uses a CVD-safe `≥ 12px` warning triangle (never a bare colored dot) on offline Song/Version rows, middle-truncates the missing file path, and offers `Retry` (re-checks all offline tracks), `Relocate file…` (with sibling-folder relink toast), and conditional `Switch to <Version>` (`max-width: 180px`, shown only when ≥ 1 sibling version is online).
 - **Settings Modal:** Tabbed modal with a `200px` left category rail across five sections: **Audio & output** (native `<select>`, click sound), **MIDI controller** (port `<select>`, refresh, explicit session-latched `Disconnect`, `0–500 ms` chord-window scrubber+stepper), **Practice defaults** (persisted default Track / Metronome & cues volume sliders; note mute buttons on these rows currently toggle live session mute pending mixer/defaults separation), **Appearance** (2-option `Dark Studio` / `Warm Paper Light` switcher), and **Library & backups** (`Export library JSON…` / `Import…` with inline status/error feedback line). Unwired preview buttons (`Test Sound`, `Preview Click`) and unimplemented categories (`Tablet Companion`) are omitted.
+- **Active MIDI Trigger:** Fires only on normal-mode hardware dispatch for available routed actions (never keyboard shortcuts, pointer clicks, Map Mode, open dialogs, loading/offline/no-track states, or disabled controls); restarts the `180ms` pulse via a sequence-keyed overlay without recreating the button (preserving focus); intentionally not `aria-live`.
+- **Dock arm scope:** The stored drawer scope (`Global Defaults` / `This Song`) governs even while the drawer is closed; switching scope tabs or pressing `Esc` cancels the arm with no auto tab-switch.
+- **Explicit MIDI disconnect latch:** Unexpected unplugs do not latch (auto-reconnecting on hot-plug return), whereas explicit `Disconnect` latches until explicit port or `Auto` selection (or next launch), persisting port preferences only after the runtime accepts them.
 
 ## Do's and Don'ts
 
