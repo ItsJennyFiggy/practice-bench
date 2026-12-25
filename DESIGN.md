@@ -341,46 +341,46 @@ PracticeBench uses a semantic, mode-aware color system designed dark-first and c
 
 Functional accents are strictly partitioned so each workflow owns one semantic slot: **Warm Studio Amber** for primary transport actions, count-in cues, and checkpoints; **High-Luminance Neutral** (`#F5F6F8` dark / `#16181C` light) for the moving playhead needle; **MIDI Violet** for MIDI Map overlays and live controller triggers; **Studio Crimson** strictly for offline/missing audio files and destructive removals; plus reserved tokens for planned **Studio Cerulean** (A–B loop regions) and **Studio Emerald** (Speed Ramp and hardware/LAN connected indicators).
 
-| Semantic Token | Dark Mode | Light Mode | Status | Functional Role |
-| :--- | :--- | :--- | :--- | :--- |
-| `surface-canvas` | `#111214` | `#F5F4F0` | Implemented | Primary waveform stage, numeric wells, Settings detail pane |
-| `surface-panel` | `#17191C` | `#ECEAE4` | Implemented | Left Songs rail, Right Inspector, Bottom Action Bar, Settings modal shell, segmented-control wells |
-| `surface-elevated` | `#1E2126` | `#FFFFFF` | Implemented | Transport Dock, Settings modal header, floating popovers, secondary buttons |
-| `surface-hover` | `#262A31` | `#E2DFD7` | Implemented | Row hover and selected list items |
-| `border-hairline` | `#1E2126` | `#E2DFD7` | Implemented | Subtle checkpoint row dividers and waveform zero-crossing line |
-| `border-subtle` | `#2A2E37` | `#D5D1C8` | Implemented | Default `1px` structural pane dividers and interactive control outlines |
-| `border-strong` | `#3E4451` | `#A8A398` | Implemented | Popover, modal, and menu borders (plus popover caret); waveform beat grid planned |
-| `border-control` | `#646D80` | `#767268` | Implemented | Higher-contrast borders on empty-state dropzone, `Configure MIDI`, and empty-library `Import audio` |
-| `ink-primary` | `#ECEEF2` | `#16181C` | Implemented | Primary titles, active timecode, BPM readouts (`13.90:1` / `14.77:1` AAA) |
-| `ink-muted` | `#A0A7B5` | `#4D525E` | Implemented | Secondary labels, inactive versions, sub-copy (`6.68:1` / `6.50:1` AA+) |
-| `ink-subtle` | `#858D9D` | `#5E6472` | Implemented | Timestamps, keycaps, metadata captions (`4.84:1` / `4.93:1` AA) |
-| `accent-primary` | `#E59A38` | `#9C5200` | Implemented | Play/Pause CTA, checkpoint flags, active-row indicator, focus rings (`6.93:1` / `4.82:1`) |
-| `accent-on-primary` | `#111214` | `#FFFFFF` | Implemented | Text/icon ink atop primary amber buttons (`8.04:1` / `5.80:1`) |
-| `accent-playhead` | `#F5F6F8` | `#16181C` | Implemented | `2px` vertical playhead needle and top cap (`17.33:1` / `17.77:1` AAA) |
-| `accent-midi` | `#B088FF` | `#6938D4` | Implemented | MIDI Map outlines/tints (15% alpha), bound dots, binding pills, live trigger pulse |
-| `accent-on-midi` | `#120C1F` | `#FFFFFF` | Implemented | Ink inside filled MIDI controls and badges |
-| `surface-midi-banner` | `#1E182B` | `#F2ECFC` | Implemented | Slim `24px` `MIDI MAP MODE` status strip background |
-| `border-midi-banner` | `rgba(176,136,255,0.4)` | `rgba(105,56,212,0.35)` | Implemented | `MIDI MAP MODE` status strip bottom hairline |
-| `accent-step-ramp` | `#3CC98D` | `#11744B` | Implemented (dot) / Planned (ramp) | Connected audio/MIDI status dot today; planned Speed Ramp progress and LAN sync dot |
-| `accent-on-step-ramp` | `#091A12` | `#FFFFFF` | Planned (v1.0) | Ink inside filled Speed Ramp badges |
-| `accent-loop` | `#38A8D8` | `#006794` | Planned (v1.0) | A–B loop region fill (14% alpha), handles, and active pill |
-| `accent-on-loop` | `#0A1318` | `#FFFFFF` | Planned (v1.0) | Ink inside A–B handles and active loop pill |
-| `accent-error` | `#F25F61` | `#BD2628` | Implemented | Offline/missing audio alerts and destructive removals (`5.06:1` / `5.03:1`) |
-| `accent-on-error` | `#1A0808` | `#FFFFFF` | Implemented | Ink inside error pills and relocate buttons |
-| `waveform-peak` | `#464E5E` | `#C9C5BB` | Implemented | Outer peak transient envelope on canvas (softened light-mode peak) |
-| `waveform-rms` | `#848DA0` | `#858A96` | Implemented | Inner RMS perceived-loudness waveform core (softened light-mode core) |
-| `score-paper-dimmed` | `#D8D3C6` | `#D8D3C6` | Planned (v2.0) | Stage-dimmed PDF sheet music paper filter |
-| `score-paper-sepia` | `#F4EFE2` | `#F4EFE2` | Planned (v2.0) | Warm sepia PDF sheet music paper filter |
+| Semantic Token | Dark Mode | Light Mode | Status | Functional Role | Worst-Case Contrast (Dark / Light) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `surface-canvas` | `#111214` | `#F5F4F0` | Implemented | Primary waveform stage, numeric wells, Settings detail pane | Base canvas |
+| `surface-panel` | `#17191C` | `#ECEAE4` | Implemented | Left Songs rail, Right Inspector, Bottom Action Bar, Settings modal shell, segmented-control wells | Subtle tonal step |
+| `surface-elevated` | `#1E2126` | `#FFFFFF` | Implemented | Transport Dock, Settings modal header, floating popovers, secondary buttons | Elevated layer |
+| `surface-hover` | `#262A31` | `#E2DFD7` | Implemented | Row hover and selected list items | Distinct row shift |
+| `border-hairline` | `#1E2126` | `#E2DFD7` | Implemented | Subtle checkpoint row dividers and waveform zero-crossing line | Subtle divider |
+| `border-subtle` | `#2A2E37` | `#D5D1C8` | Implemented | Default `1px` structural pane dividers and interactive control outlines | Low-noise containment |
+| `border-strong` | `#3E4451` | `#A8A398` | Implemented | Popover, modal, and menu borders (plus popover caret); waveform beat grid planned | Overlay containment |
+| `border-control` | `#646D80` | `#767268` | Implemented | Higher-contrast borders on empty-state dropzone, `Configure MIDI`, and empty-library `Import audio` | `3.11:1` / `3.99:1` |
+| `ink-primary` | `#ECEEF2` | `#16181C` | Implemented | Primary titles, active timecode, BPM readouts | `13.90:1` / `14.77:1` (AAA) |
+| `ink-muted` | `#A0A7B5` | `#4D525E` | Implemented | Secondary labels, inactive versions, sub-copy | `6.68:1` / `6.50:1` (AA+) |
+| `ink-subtle` | `#858D9D` | `#5E6472` | Implemented | Timestamps, keycaps, metadata captions | `4.84:1` / `4.93:1` (AA) |
+| `accent-primary` | `#E59A38` | `#9C5200` | Implemented | Play/Pause CTA, checkpoint flags, active-row indicator, focus rings | `6.93:1` / `4.82:1` (AA+) |
+| `accent-on-primary` | `#111214` | `#FFFFFF` | Implemented | Text/icon ink atop primary amber buttons | `8.04:1` / `5.80:1` (AA+) |
+| `accent-playhead` | `#F5F6F8` | `#16181C` | Implemented | `2px` vertical playhead needle and top cap | `17.33:1` / `17.77:1` (AAA) |
+| `accent-midi` | `#B088FF` | `#6938D4` | Implemented | MIDI Map outlines/tints (15% alpha), bound dots, binding pills, live trigger pulse | `6.01:1` / `5.60:1` (AA) |
+| `accent-on-midi` | `#120C1F` | `#FFFFFF` | Implemented | Ink inside filled MIDI controls and badges | `7.11:1` / `6.74:1` (AA+) |
+| `surface-midi-banner` | `#1E182B` | `#F2ECFC` | Implemented | Slim `24px` `MIDI MAP MODE` status strip background | Tinted banner surface |
+| `border-midi-banner` | `rgba(176,136,255,0.4)` | `rgba(105,56,212,0.35)` | Implemented | `MIDI MAP MODE` status strip bottom hairline | Tinted banner hairline |
+| `accent-step-ramp` | `#3CC98D` | `#11744B` | Implemented (dot) / Planned (ramp) | Connected audio/MIDI status dot today; planned Speed Ramp progress and LAN sync dot | `7.64:1` / `4.82:1` (AA+) |
+| `accent-on-step-ramp` | `#091A12` | `#FFFFFF` | Planned (v1.0) | Ink inside filled Speed Ramp badges | `8.50:1` / `5.80:1` (AA+) |
+| `accent-loop` | `#38A8D8` | `#006794` | Planned (v1.0) | A–B loop region fill (14% alpha), handles, and active pill | `5.97:1` / `5.18:1` (AA) |
+| `accent-on-loop` | `#0A1318` | `#FFFFFF` | Planned (v1.0) | Ink inside A–B handles and active loop pill | `6.93:1` / `6.24:1` (AA) |
+| `accent-error` | `#F25F61` | `#BD2628` | Implemented | Offline/missing audio alerts and destructive removals | `5.06:1` / `5.03:1` (AA) |
+| `accent-on-error` | `#1A0808` | `#FFFFFF` | Implemented | Ink inside error pills and relocate buttons | `6.08:1` / `6.05:1` (AA) |
+| `waveform-peak` | `#464E5E` | `#C9C5BB` | Implemented | Outer peak transient envelope on canvas (softened light-mode peak) | Context peak silhouette |
+| `waveform-rms` | `#848DA0` | `#858A96` | Implemented | Inner RMS perceived-loudness waveform core (softened light-mode core) | `5.62:1` / `3.14:1` (canvas) |
+| `score-paper-dimmed` | `#D8D3C6` | `#D8D3C6` | Planned (v2.0) | Stage-dimmed PDF sheet music paper filter | Dimmed score surface |
+| `score-paper-sepia` | `#F4EFE2` | `#F4EFE2` | Planned (v2.0) | Warm sepia PDF sheet music paper filter | Warm score surface |
 
-Interactive controls intentionally use `border-subtle` (`#2A2E37` dark / `#D5D1C8` light) to prioritize low-glare studio chrome over 3:1 control-border contrast, while `border-control` (`#646D80` / `#767268`) is reserved for the empty-state dropzone, `Configure MIDI`, and empty-library `Import audio`. Worst-case contrast ratios above are measured against `surface-elevated` (`#1E2126`) in dark mode and `surface-panel` (`#ECEAE4`) in light mode, with playhead contrast measured against `#111214` (dark) and `#FFFFFF` (light).
+Interactive controls intentionally use `border-subtle` (`#2A2E37` dark / `#D5D1C8` light) to prioritize low-glare studio chrome over 3:1 control-border contrast, while `border-control` (`#646D80` / `#767268`) is reserved for the empty-state dropzone, `Configure MIDI`, and empty-library `Import audio`. Worst-case contrast ratios above are measured against `surface-elevated` (`#1E2126`) in dark mode and `surface-panel` (`#ECEAE4`) in light mode, with playhead contrast measured against `#111214` (dark) and `#FFFFFF` (light), `accent-on-*` ink measured against its paired accent fill, and `waveform-rms` measured against `surface-canvas`.
 
-Color-blindness guardrails: the moving playhead uses high-luminance neutral (`#F5F6F8` / `#16181C`) rather than red/vermilion so it never collapses perceptually into amber checkpoint flags under deuteranopia. Planned A–B loop (cerulean) and Speed Ramp (emerald) elements must always pair hue with shape/text (brackets, ascending ramp icon `↗`, and explicit `Pass N/M` copy) for tritanopia safety.
+Two color-engineering findings justify these semantic assignments. Early testing of a vermilion playhead (`#FF6B4A`) against amber checkpoints (`#E59A38`) produced a CIELAB `ΔE` of only `10.1` under Viénot deuteranopia simulation, making the moving playhead hard to separate from stationary checkpoint flags for red-green color-blind musicians. Moving the playhead to high-luminance neutral (`#F5F6F8` dark / `#16181C` light) lifts contrast to `17.33:1` / `17.77:1` and raises minimum deuteranopia separation across all accents to `ΔE 17.2`. Because tritanopia still compresses cerulean (`accent-loop`) and emerald (`accent-step-ramp`) to `ΔE 13.1` in dark mode and `9.2` in light mode, planned Speed Ramp and loop elements must always pair hue with shape and text (loop brackets, ascending ramp icon `↗`, and explicit `Pass N/M` copy).
 
 ## Typography
 
 PracticeBench bundles two open-source variable typefaces via `@fontsource-variable/*` for cross-platform optical clarity across macOS CoreText, Windows ClearType, and Linux FreeType: **Inter Variable** for UI chrome, song titles, and checkpoint labels, and **JetBrains Mono Variable** for temporal, rhythmic, and shortcut readouts.
 
-Any numeric value that ticks during playback or aligns vertically in lists—timecodes (`02:14.38`), BPM (`112 BPM`), chord windows (`80 ms`), and MIDI bindings (`CH1 · C2`)—must enforce OpenType tabular figures and slashed zeros (`font-feature-settings: "tnum" 1, "zero" 1`, applied via `.tabular-nums`) so counters never jitter horizontally. **`11px` is the strict minimum font size** across the app; `12px–13px` governs standard desktop copy.
+Any numeric value that ticks during playback or aligns vertically in lists—timecodes (`02:14.38`), BPM (`112 BPM`), chord windows (`80 ms`), and MIDI bindings (`CH1 · C2`)—must enforce OpenType tabular figures and slashed zeros (`font-feature-settings: "tnum" 1, "zero" 1`, applied via `.tabular-nums`) so counters never jitter horizontally. Because Windows ClearType subpixel rendering makes labels below `11px` look muddy compared to macOS antialiasing, **`11px` is the strict minimum font size** across the app, while `12px–13px` governs standard desktop copy. In dark mode, medium weights (`400–500`) and slightly open tracking on uppercase micro-headers (`+0.04em`) prevent stroke halation on high-contrast panels.
 
 | Token | Font Family | Size | Weight | Line Height | Tracking | Usage & Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -401,7 +401,7 @@ Any numeric value that ticks during playback or aligns vertically in lists—tim
 
 ## Layout (Implemented `v0.1.0+`)
 
-PracticeBench organizes its desktop viewport on a strict **4px base grid** (`4, 8, 12, 16, 24, 32px`) inside a persistent **inverted-L studio frame** (`height: 100%; width: 100%; overflow: hidden`) so the Top Transport Dock (`52px`) and Bottom Action Bar (`28px`) remain pinned at every supported window size down to `960×640px`.
+PracticeBench organizes its desktop viewport on a strict **4px base grid** (`4, 8, 12, 16, 24, 32px`) inside a persistent **inverted-L studio frame** (`height: 100%; width: 100%; overflow: hidden`) so the Top Transport Dock (`52px`) and Bottom Action Bar (`28px`) remain pinned at every supported window size down to `960×640px`. Rather than constraining content to a fixed-width column, the workstation fills 100% of the window and allocates every extra horizontal pixel directly to the audio waveform stage.
 
 | Workspace Region | Implemented Dimensions & Behavior | Functional Contents |
 | :--- | :--- | :--- |
@@ -419,9 +419,11 @@ PracticeBench communicates hierarchy through **tonal surface stepping and `1px` 
 | :--- | :--- | :--- | :--- |
 | **Level 0 (Stage Well)** | `#111214` / `#F5F4F0` | Recessed canvas, no shadow | Zoomed waveform canvas, numeric scrubber wells, Settings detail pane |
 | **Level 1 (Docked Rails)** | `#17191C` / `#ECEAE4` | `1px solid border-subtle` along inner pane edge | Left Songs rail, Right Inspector, Bottom Action Bar, Settings modal shell |
-| **Level 2 (Active Chrome)** | `#1E2126` / `#FFFFFF` | `1px solid border-subtle` | Top Transport Dock, Settings modal header, inline cards |
-| **Level 3 (Anchored Popovers & Menus)** | `#1E2126` / `#FFFFFF` | `1px solid border-strong` + `--shadow-popover` (`0 8px 24px rgba(0,0,0,0.45)` dark / `0 6px 20px rgba(22,24,28,0.12)` light) + anchored upward caret (`▲`) | `Volume & Output` popover, context/overflow menus, confirmation dialogs |
+| **Level 2 (Active Chrome)** | `#1E2126` / `#FFFFFF` | `1px solid border-subtle` (`--shadow-elevated` light token `0 1px 2px rgba(22,24,28,0.06)` defined in `tokens.css` for elevated cards) | Top Transport Dock, Settings modal header, inline cards |
+| **Level 3 (Anchored Popovers & Menus)** | `#1E2126` / `#FFFFFF` | `1px solid border-strong` + `--shadow-popover` (`0 8px 24px rgba(0,0,0,0.45)` dark / `0 6px 20px rgba(22,24,28,0.12)` light) + anchored upward caret (`▲`). Keeping Level 3 on `#1E2126` preserves `#858D9D` `ink-subtle` at `4.84:1` (`≥ 4.5:1` WCAG AA). | `Volume & Output` popover, context/overflow menus, confirmation dialogs |
 | **Centered Modal (Settings)** | Layered: `surface-panel` shell, `surface-elevated` header, `surface-canvas` detail pane | `1px solid border-strong` + deeper modal drop shadow (`0 18px 44px rgba(0,0,0,0.65)` dark / `rgba(22,24,28,0.22)` light) over dimmed `::backdrop` | `Settings` modal |
+
+In dark mode, surfaces step progressively lighter (`#111214 → #17191C → #1E2126 → #262A31`) to preserve physical console depth without relying on drop shadows that disappear on dark backgrounds. Where adjacent tonal contrast already separates two panes, share a single `1px` border rather than doubling stroke lines.
 
 ## Shapes
 
@@ -443,10 +445,10 @@ Map design-export Tailwind radius classes to their exact pixel token—never app
 
 Motion operates under two regimes: **audio-clock canvas rendering** and **crisp mechanical UI transitions**. Decorative entrance choreography, spring overshoots, and parallax motion are prohibited.
 
-- **Canvas rendering:** The playhead needle and zoomed waveform synchronize directly to the playback clock inside a HiDPI `devicePixelRatio`-scaled HTML5 2D `<canvas>` loop. When the playhead advances past the visible zoomed viewport, the viewport jumps cleanly to recenter the playhead.
-- **Mechanical UI timing:** State fills and row shifts settle in `100ms` (`--motion-state-change`); popovers enter in `160ms` (`--motion-surface-enter`) and exit in `120ms` (`--motion-surface-exit`).
+- **Canvas rendering:** The playhead needle and zoomed waveform synchronize directly to the playback clock inside a HiDPI `devicePixelRatio`-scaled HTML5 2D `<canvas>` `requestAnimationFrame` loop, clamping `deltaTime ≤ 100ms` upon window focus recovery so the waveform never jumps violently after app switching. When the playhead advances past the visible zoomed viewport, the viewport jumps cleanly to recenter the playhead.
+- **Mechanical UI timing:** State fills and row shifts settle in `100ms` (`--motion-state-change`); floating menus and popovers enter in `160ms` (`--motion-surface-enter`) with a `4px` vertical shift and exit in `120ms` (`--motion-surface-exit`).
 - **Active MIDI trigger feedback:** Normal-mode hardware triggers fire a `180ms` (`--motion-midi-pulse`) ease-out violet ring on the invoked dock control (drawn with `box-shadow` so layout never shifts and `:focus-visible` outlines never collide), flash the bottom MIDI status dot, and momentarily show `<trigger> → <action>` in the bottom bar's left slot.
-- **Reduced motion (`prefers-reduced-motion: reduce`):** All `--motion-*` tokens drop to `0ms`, and pulsing MIDI rings switch to a static high-contrast `2px` violet outline.
+- **Reduced motion (`prefers-reduced-motion: reduce`):** All `--motion-*` tokens drop to `0ms`, panel slides are removed, and pulsing MIDI rings switch to a static high-contrast `2px` violet outline.
 
 ## Voice & Content Strategy
 
@@ -454,7 +456,7 @@ PracticeBench communicates like a focused studio engineer: terse, exact, and fre
 
 - **Casing & copy length:** Use **sentence case** across buttons, menu items, and inspector controls (`Import audio`, `Click sound`, `Previous checkpoint`, `Restart checkpoint`, `Export library JSON…`, `Cue during playback`). Reserve uppercase strictly for `11px` structural rail headers (`SONGS`, `CHECKPOINTS`, `MIDI MAPPINGS`, `LIVE MIDI MONITOR`) and standard audio abbreviations (`BPM`, `MIDI`, `FLAC`, `MP3`, `WAV`, `OGG`, `A–B`). Keep button labels to one or two words.
 - **Empty-state discipline:** Never add defensive prose ("read-only in place, never copied") or tutorial tips to empty-state screens. Left rail shows `No songs yet`; center dropzone shows `Drop audio files to start`, format list, `[Import audio…]`, and `[Configure MIDI]`.
-- **Canonical formatting:** Timecodes render as `MM:SS.d` (with pre-roll displayed as `Count-in -00:XX.X`); BPM renders cleanly in tabular monospace; MIDI bindings render concise hardware tokens (`Sustain (CC64)`, `Sostenuto (CC66)`, `Soft Pedal (CC67)`, `C#2`, `A0 + B0`).
+- **Canonical formatting & passive shortcut teaching:** Timecodes render as `MM:SS.d` during playback (with pre-roll displayed as `Count-in -00:XX.X`, and `MM:SS.dd` for planned `v1.0.0` fine loop adjustment); BPM renders cleanly in tabular monospace; planned `v1.0.0` tempo displays integer percentages paired with derived BPM whenever a checkpoint tempo is defined (`75% · 90 BPM`) and pitch shifts always include explicit polarity (`+2 st`, `-1 st · -12¢`, `0 st`); MIDI bindings render concise hardware tokens (`Sustain (CC64)`, `Sostenuto (CC66)`, `Soft Pedal (CC67)`, `C#2`, `A0 + B0`). Rather than interrupting practice with onboarding tours, PracticeBench teaches shortcuts passively in the bottom Action Bar.
 - **Offline errors:** Avoid raw OS stack traces; show the middle-truncated broken path alongside inline recovery actions (`Retry`, `Relocate file…`, conditional `Switch to <Version>`) while keeping checkpoints readable and editable.
 
 ## Implemented Component Contracts (`v0.1.0+`)
@@ -466,10 +468,10 @@ Every interactive component shares the `tokens.css` contract across dark and lig
 - **Song & Version Rail + Multi-File Drop Routing:** Audio files stay strictly read-only in place; renaming updates SQLite metadata without renaming files on disk. Dropping or selecting files into the empty state or empty rail creates one 1-track Song per file; dropping onto the active song stage or onto a Song row in the rail (which highlights on hover) adds new Versions under that Song. Moving a Version to another Song uses Pointer Events drag-to-move (`pointerdown`/`pointermove`/`elementsFromPoint`/`pointerup`, never HTML5 `draggable`) or the row's `⋯` menu (`Move to song…`).
 - **Stage Header & Version Pills Overflow:** `36px` bar directly above the Overview Scrubber. Song title is plain non-editable `15px` semibold text (song renaming lives in the Left Rail). Up to 3 visible Version pills (`max-width: 220px`, ellipsis + full-name hover tooltip) collapse overflow into a `+N ▾` menu before `+ Version` so `Track BPM` + `Tap` stays pinned right. Hovering the active pill exposes `⋯` (`Rename version`, `Reveal in Finder`, `Remove version`).
 - **Checkpoints List & Inline Accordion:** Compact rows with `16×16px` index badges (solid amber + `2px` left amber rail only for the current playhead checkpoint; outlined for others), name, start time, and metadata chips. Expanding a row opens one inline accordion directly beneath it (`Name`, `Timestamp`, `BPM` + `Tap`, `Count-in`, `Cue during playback` toggle with tooltip *"Plays audible beats right before continuous playback reaches this checkpoint; leave off for rubato or tempo changes"*, `Delete checkpoint`).
-- **Volume & Output Popover:** Opened via the top-dock speaker icon (`volume_up`). Anchored directly beneath its trigger with upward caret (`▲`); only one popover opens at a time (dismisses on click-outside, `Esc`, or re-click). Displays an emerald connected status dot beside the active output device `<select>`, procedural click-sound selector (`Woodblock`, `Soft`, `Digital`) using the shared `SegmentedControl` (`--color-surface-panel` well), and live session Track / Cue sliders with mute toggles. **Live session mixer ≠ persisted defaults:** adjusting sliders in the dock popover changes only the active session and never overwrites persisted defaults in Settings.
-- **MIDI Map Mode & Drawer:** Pure neutral charcoal canvas (no full-screen wash) + slim `24px` `MIDI MAP MODE` strip (`surface-midi-banner`) + `15%` violet tint and `1px` `accent-midi` outline on mappable checkpoint nav buttons. Mapped corner dots carry a `1px` `surface-canvas` halo; Play/Pause keeps its solid amber fill with no corner dot (relying on its outset violet outline + drawer sync). The `280px` `MIDI MAPPINGS` drawer provides `Global Defaults` / `This Song` scope tabs, **2-line rows** (Line 1: action name left + `Global · Disable`, `Override · Reset`, `Clear`, or `Cancel` right; Line 2: binding pill or `● Press key, chord, or pedal…` when armed), and a docked `LIVE MIDI MONITOR` showing the latest 2 raw incoming events with no relative timestamps. Clicking a dock control arms at the drawer's active scope; modals suppress normal-mode MIDI transport dispatch (and opening Settings cancels learn capture); exiting Map Mode clears pending buffered chord notes.
+- **Volume & Output Popover:** Opened via the top-dock speaker icon (`volume_up`). Anchored directly beneath its trigger with upward caret (`▲`); only one popover opens at a time (dismisses on click-outside, `Esc`, or re-click). Displays an emerald connected status dot beside the active output device `<select>`, procedural click-sound selector (`Woodblock`, `Soft`, `Digital`) using the shared `SegmentedControl` (`--color-surface-panel` well), and live session Track / Cue sliders with mute toggles (`Mute track` / `Mute cues` keep constant visible labels and convey state via WAI-ARIA `aria-pressed`). **Live session mixer ≠ persisted defaults:** adjusting sliders in the dock popover changes only the active session and never overwrites persisted defaults in Settings.
+- **MIDI Map Mode & Drawer:** Pure neutral charcoal canvas (no full-screen wash) + slim `24px` `MIDI MAP MODE` strip (`surface-midi-banner`) + `15%` violet tint and `1px` `accent-midi` outline on mappable checkpoint nav buttons. Mapped corner dots carry a `1px` `surface-canvas` halo; Play/Pause keeps its solid amber fill with no corner dot (relying on its outset violet outline + drawer sync so violet-on-amber dot contrast never collapses to `1.15:1`). The `280px` `MIDI MAPPINGS` drawer provides `Global Defaults` / `This Song` scope tabs, **2-line rows** (Line 1: action name left + `Global · Disable`, `Override · Reset`, `Clear`, or `Cancel` right; Line 2: binding pill, `Disabled for song`, or `● Press key, chord, or pedal…` when armed—never a `"Listening —"` preamble), and a docked `LIVE MIDI MONITOR` showing the latest 2 raw incoming events with no relative timestamps. Clicking a dock control arms at the drawer's active scope; modals suppress normal-mode MIDI transport dispatch (and opening Settings cancels learn capture); exiting Map Mode clears pending buffered chord notes.
 - **Offline Recovery Banner & Indicators:** Inline `40px` crimson-tinted bar beneath the Stage Header when the active track is unreachable, preserving the cached waveform at `30%` opacity and keeping checkpoints editable. Uses a CVD-safe `≥ 12px` warning triangle (never a bare colored dot) on offline Song/Version rows, middle-truncates the missing file path, and offers `Retry` (re-checks all offline tracks), `Relocate file…` (with sibling-folder relink toast), and conditional `Switch to <Version>` (`max-width: 180px`, shown only when ≥ 1 sibling version is online).
-- **Settings Modal:** Tabbed modal with a `200px` left category rail across five sections: **Audio & output** (native `<select>`, click sound), **MIDI controller** (port `<select>`, refresh, explicit session-latched `Disconnect`, `0–500 ms` chord-window scrubber+stepper), **Practice defaults** (persisted default Track / Metronome & cues volume sliders; note mute buttons on these rows currently toggle live session mute pending mixer/defaults separation), **Appearance** (2-option `Dark Studio` / `Warm Paper Light` switcher), and **Library & backups** (`Export library JSON…` / `Import…` with inline status/error feedback line). Unwired preview buttons (`Test Sound`, `Preview Click`) and unimplemented categories (`Tablet Companion`) are omitted.
+- **Settings Modal:** Tabbed modal with a `200px` left category rail across five sections: **Audio & output** (native `<select>`, click sound), **MIDI controller** (port `<select>`, refresh, explicit session-latched `Disconnect`, `0–500 ms` chord-window scrubber+stepper), **Practice defaults** (persisted default Track / Metronome & cues volume sliders; note mute buttons on these rows use the same `aria-pressed` toggle pattern and currently toggle live session mute pending mixer/defaults separation), **Appearance** (2-option `Dark Studio` / `Warm Paper Light` switcher), and **Library & backups** (`Export library JSON…` / `Import…` with inline feedback line using `role="status"` for confirmations and `role="alert"` for errors, disabling both buttons while in flight, and treating a dismissed picker as a silent no-op). Unwired preview buttons (`Test Sound`, `Preview Click`) and unimplemented categories (`Tablet Companion`) are omitted.
 - **Active MIDI Trigger:** Fires only on normal-mode hardware dispatch for available routed actions (never keyboard shortcuts, pointer clicks, Map Mode, open dialogs, loading/offline/no-track states, or disabled controls); restarts the `180ms` pulse via a sequence-keyed overlay without recreating the button (preserving focus); intentionally not `aria-live`.
 - **Dock arm scope:** The stored drawer scope (`Global Defaults` / `This Song`) governs even while the drawer is closed; switching scope tabs or pressing `Esc` cancels the arm with no auto tab-switch.
 - **Explicit MIDI disconnect latch:** Unexpected unplugs do not latch (auto-reconnecting on hot-plug return), whereas explicit `Disconnect` latches until explicit port or `Auto` selection (or next launch), persisting port preferences only after the runtime accepts them.
@@ -477,19 +479,32 @@ Every interactive component shares the `tokens.css` contract across dark and lig
 ## Do's and Don'ts
 
 - **Do** validate every foreground/background text pair against both `colors.dark.*` and `colors.light.*` surfaces so normal text clears `≥ 4.5:1` WCAG AA.
-- **Do** pair every semantic accent with a secondary shape, glyph, or label (warning triangle, MIDI binding pill, planned loop brackets and `↗` ramp icon) so color-blind musicians never rely on hue alone.
+- **Do** pair every semantic accent with a secondary shape, glyph, or label (warning triangle, MIDI binding pill, planned loop brackets and `↗` ramp icon) so musicians with deuteranopia, protanopia, or tritanopia never rely on hue alone.
 - **Do** enforce `font-feature-settings: "tnum" 1, "zero" 1` on every timecode, BPM, chord window, and numeric readout.
-- **Do** render waveforms via HiDPI 2D `<canvas>` backed by precomputed Rust Peak/RMS buffers.
+- **Do** render waveforms via HiDPI-scaled HTML5 2D `<canvas>` backed by precomputed Rust Peak/RMS buffers rather than hundreds of DOM elements or WebGL2 shaders prone to silent Linux software fallback.
+- **Do** pair an explicit background fill shift (`surface-hover`) with crisp foreground contrast on selected dark-mode rows, and keep shortcut hints at `≥ 4.5:1` (`ink-subtle`), never faint `30–40%` opacity.
 - **Do** enforce `:focus-visible` (`2px solid accent-primary`, `2px` offset) on every focusable control and use Pointer Events for internal UI dragging.
-- **Don't** use `backdrop-filter`, glassmorphism, translucent window chrome, `focus:ring-0`, pure `#000000` canvas/button ink, pure `#FFFFFF` body text in dark mode, `< 11px` fonts, or HTML5 `draggable` inside Tauri.
-- **Don't** ship dead/unwired controls, unwired shortcut hints, SaaS dashboards, onboarding carousels, or decorative gradients.
-- **Don't** assign red or vermilion to the moving playhead needle.
+- **Don't** use CSS `backdrop-filter: blur()`, glassmorphism, or semi-transparent window chrome—they cause rendering regressions on macOS Tauri windows and compositing instability on Linux WebKitGTK.
+- **Don't** use HTML5 `draggable` inside Tauri, where macOS WKWebView OS file-drop handling intercepts HTML5 drag events.
+- **Don't** use pure `#000000` canvas backgrounds or button ink, pure `#FFFFFF` body text in dark mode, `< 11px` font sizes, or `focus:ring-0`.
+- **Don't** allow MIDI bindings, keyboard shortcuts, or future companion-remote buttons to drift from desktop button logic; every input modality must invoke the same semantic action layer.
+- **Don't** ship dead/unwired controls, unwired shortcut hints, SaaS dashboards, hero marketing headers, onboarding carousels, decorative gradients, or gamified streak widgets.
+- **Don't** assign red or vermilion to the moving playhead needle, as it collapses perceptually into amber checkpoint flags under red-green color blindness.
+- **Don't** shrink Music-Stand Companion touch targets below `56px` or primary button labels below `28px` when designed for 2–3 foot viewing *(Planned `v1.5.0`)*.
 
 ## Waveform and Checkpoint Visual Language (Implemented `v0.1.0+`)
 
-Every waveform renders two concentric amplitude envelopes per horizontal pixel column from precomputed Rust Peak/RMS buffers onto `surface-canvas`: a wider outer **Peak silhouette** (`waveform-peak`: `#464E5E` dark / `#C9C5BB` light) beneath a denser inner **RMS loudness core** (`waveform-rms`: `#848DA0` dark / `#858A96` light), summed to mono with a `border-hairline` zero-crossing center line.
+Every waveform renders two concentric amplitude envelopes per horizontal pixel column from precomputed Rust Peak/RMS buffers onto `surface-canvas`: a wider, lower-contrast outer **Peak silhouette** (`waveform-peak`: `#464E5E` dark / `#C9C5BB` light) exposing sharp transients such as drum attacks and piano strikes, layered beneath a denser inner **RMS loudness core** (`waveform-rms`: `#848DA0` dark / `#858A96` light) representing perceived loudness and musical phrasing, summed to mono with a `border-hairline` zero-crossing center line.
 
-A `44px` full-song **Overview Scrubber** (showing all checkpoints as `6px` bottom ticks and a `1px` framed viewport lens; clicking or dragging anywhere seeks and recenters zoom) sits above the **2-Lane Timeline** (`18px` Time Ruler + `24px` Checkpoint Lane = `42px`) and the **Zoomed Waveform**. The zoomed Checkpoint Lane renders only flags within the visible zoomed window (truncating cleanly before the next flag). Vertical amber checkpoint hairlines, contextual dotted amber cue-during-playback beat ticks, an optional top-left pre-`0:00` `.preroll-badge` (`Count-in -00:XX.X`), and the `2px` high-luminance neutral playhead needle with an `8×6px` top cap draw cleanly in order on top.
+A `44px` full-song **Overview Scrubber** (showing all checkpoints as `6px` bottom ticks and a `1px` framed viewport lens; clicking or dragging anywhere seeks and recenters zoom) sits above the **2-Lane Timeline** (`18px` Time Ruler + `24px` Checkpoint Lane = `42px`) and the **Zoomed Waveform**. The zoomed Checkpoint Lane renders only flags within the visible zoomed window (truncating cleanly up to the next flag's `x` position).
+
+To prevent visual clutter as overlays stack, the waveform renders in a strict back-to-front Z-order (4 active layers today, expanding to 6 layers once `v1.0.0` Loop A–B ships):
+1. `surface-canvas` well and `border-hairline` zero-crossing center line *(plus planned `v1.0.0` subtle `border-strong` at `35%` alpha beat/time ticks)*.
+2. Dual-layer Peak + RMS waveform.
+3. *(Planned `v1.0.0`)* Active A–B loop cerulean wash (`accent-loop` at `14%` alpha), dimming waveform bars outside A–B bounds to `65%` opacity (dropping to ghosted handles with zero blue wash when Loop A–B is OFF).
+4. Vertical amber checkpoint hairlines (`1px`, `55%` alpha), contextual dotted amber cue-during-playback beat ticks, and the top-left pre-`0:00` `.preroll-badge` (`Count-in -00:XX.X`) when an early count-in precedes track start.
+5. *(Planned `v1.0.0`)* Cerulean A and B draggable bracket handles linked by a solid `3px` span bar in the Loop Lane.
+6. The `2px` high-luminance neutral playhead needle (`#F5F6F8` dark / `#16181C` light) with an `8×6px` top cap always drawn on top.
 
 ## Interaction State Contracts (Implemented `v0.1.0+`)
 
@@ -503,6 +518,11 @@ A `44px` full-song **Overview Scrubber** (showing all checkpoints as `6px` botto
 | **Active MIDI Trigger** | `180ms` violet `box-shadow` pulse on invoked dock control (static ring under reduced motion) + bottom MIDI dot flash. | Bottom bar left slot momentarily echoes `<trigger> → <action>` (for example, `Sostenuto (CC66) → Play / Pause`) without stealing keyboard focus. | Auto-decays in `180ms`. |
 | **Offline / Missing Audio** | `40px` crimson-tinted banner beneath Stage Header with middle-truncated path; cached waveform dimmed to `30%`; Play disabled. | Offline Song/Version rows display a CVD-safe `≥ 12px` warning triangle; checkpoints remain readable and editable. | `Retry`, `Relocate file…` (with sibling relink toast), or conditional `Switch to <Version>`. |
 
+Three practice-oriented MIDI capabilities govern hands-free control today:
+- **Chord Triggers (Implemented):** A configurable `0–500 ms` simultaneity window (default `80 ms`) lets pianists bind extreme-register clusters (such as `A0 + B♭0`) to transport actions without misfiring during normal repertoire.
+- **Pedal Triggers (Implemented / Extended in `v1.0.0`):** Standard momentary sustain/sostenuto/soft pedals (`CC64`/`CC66`/`CC67`, threshold `≥ 64`) bind cleanly today; pedal+key chords, latching stompbox polarity detection, and continuous expression pedals are planned for `v1.0.0`.
+- **Global vs. Song-Scoped Profiles (Implemented):** Persist standard foot-pedal transport bindings globally across every piece while allowing per-song overrides or disables—eliminating the per-project mapping reset common in traditional DAWs.
+
 ---
 
 ## Planned Roadmap Design Specifications (Not Yet Implemented)
@@ -511,14 +531,14 @@ The specifications below preserve approved design contracts for upcoming milesto
 
 ### Planned (`v1.0.0`) — A–B Looping, Tempo/Pitch DSP & Speed Ramp
 
-- **Top Transport Dock additions:** Tinted amber `Count-In ●●●●` toggle with `90ms` animated beat pips; labeled `Tempo` (`% · BPM`, `13–14px` JetBrains Mono) and `Pitch` (`+2 st`, `-1 st · -12¢`, `0 st`) numeric scrubbers; tinted cerulean split-button `[ Loop A–B | ▾ ]` with explicit `1px` divider and Loop Settings popover (`Seamless` / `Gap` / `Count-In` + `Inherited from <Checkpoint / Track BPM>` hint); tinted emerald `↗ Speed Ramp` pill (all active mode toggles use calm `12–15%` accent fills + `1px` borders, keeping solid amber strictly for Play/Pause).
-- **3-Lane Timeline & 6-Layer Canvas Z-Order:** Adds a `20px` **Loop Lane** (`62px` combined header) with draggable cerulean A/B bracket handles linked by a `3px` span bar, a `14%` cerulean loop wash inside A–B bounds, and `65%` dimming of waveform audio outside active loop bounds (dropping to ghosted handles with zero blue wash when Loop A–B is OFF or offline). Also planned: optional stereo split L/R waveform toggle and checkpoint `Loop section` action.
-- **Speed Ramp Inspector Card:** Docked right-inspector card shown only when Speed Ramp is toggled ON (`↗ SPEED RAMP` header, Start %, End %, Step %, Repeats, On bump mode, Completion action, emerald `Pass N of M` progress bar, and `Hold ramp speed`). Always ramps the active A–B loop (auto-enabling bounds with a bottom-bar echo if unset).
+- **Top Transport Dock additions:** Tinted amber `Count-In ●●●●` toggle with `90ms` animated beat pips (`1 · 2 · 3 · 4`) and a visually accented downbeat; labeled `Tempo` (`% · BPM`, `13–14px` JetBrains Mono) and `Pitch` (`+2 st`, `-1 st · -12¢`, `0 st`) numeric scrubbers; tinted cerulean split-button `[ Loop A–B | ▾ ]` with explicit `1px` divider and Loop Settings popover (`Seamless` / `Gap` / `Count-In` + `Inherited from <Checkpoint / Track BPM>` hint); tinted emerald `↗ Speed Ramp` pill (`↗ Speed Ramp · 2/6` when active). All active mode toggles use calm `12–15%` accent fills + `1px` borders (ensuring cerulean `Loop A–B` clears `≥ 5:1` contrast), keeping solid amber strictly for Play/Pause.
+- **3-Lane Timeline & Loop Playback Rules:** Adds a `20px` **Loop Lane** (`62px` combined header) with draggable cerulean A/B bracket handles linked by a `3px` span bar, a `14%` cerulean loop wash inside A–B bounds, and `65%` dimming of waveform audio outside active loop bounds. Toggling `Loop A–B` OFF during playback (or jumping to a checkpoint outside A–B) continues smoothly past point B and disables repeat while preserving ghosted bounds with zero blue wash; the Bottom Action Bar reports loop duration while looping. Also planned: optional stereo split L/R waveform toggle and checkpoint `Loop section` action.
+- **Speed Ramp Inspector Card:** Docked right-inspector card shown only when Speed Ramp is toggled ON (`↗ SPEED RAMP` header, 2-column numeric grid for Start %, End %, Step %, Repeats, On bump mode, Completion action (`Hold tempo` / `Stop`), emerald `Pass 2 of 6 · 75% → 80%` progress bar, and `Hold ramp speed`). Always ramps the active A–B loop (auto-enabling/snapping bounds with a bottom-bar echo if unset), plays the configured gap/count-in at the *new* tempo on each speed bump, and lets `Hold ramp speed` keep the current tier if the musician stumbles.
 - **Extended MIDI Controls:** Pedal+key chord combinations, latching stompbox polarity detection, and continuous expression pedals mapped to tempo or gain.
 
 ### Planned (`v1.5.0`) — LAN Tablet Music-Stand Companion Mode
 
-When projecting an opt-in browser remote onto a tablet sitting **2 to 3 feet (`61–91 cm`)** away on a music stand, PracticeBench swaps from dense desktop chrome to **Music-Stand Companion Mode** using the same semantic color tokens and oversized performance pads scaled to ISO 9241-303 visual-angle targets (`22–30` arcminutes):
+When projecting an opt-in browser remote onto a tablet sitting **2 to 3 feet (`61–91 cm`)** away on a music stand, standard desktop typography becomes unreadable. Under **ISO 9241-303** and **ANSI/HFES 100** ergonomic standards, legibility depends on subtended visual angle rather than raw CSS pixels: **`16'`** (arcminutes) sets the absolute floor for accurate reading, **`20–22'`** defines comfortable sustained reading, and **`30'`** represents glanceable signage read mid-motion. Calculating required capital height via `h = 2D tan(θ / 2)` and converting through Inter and JetBrains Mono's cap-height ratio (`0.727`) across typical desktop and tablet pixel densities yields the scaling curve below:
 
 | Viewing Context | Distance | CSS PPI | 16' Floor | 22' Comfortable | 30' Glance | Assigned Tokens |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -529,8 +549,16 @@ When projecting an opt-in browser remote onto a tablet sitting **2 to 3 feet (`6
 | Music-Stand iPad @ `3.0 ft` | `91.4 cm` | `132` | `30.4px` | `41.8px` | `57.0px` | `32px` headers, `52–60px` hero BPM & count-in |
 | Music-Stand Android @ `3.0 ft` | `91.4 cm` | `110` | `25.3px` | `34.8px` | `47.5px` | `28px` checkpoints, `52px` hero BPM |
 
-- **Portrait Layout Split:** Top `60%` synced PDF score (or zoomed loop progress strip), bottom `40%` dark-slate oversized touch dock.
-- **Touch Floor:** `72px`-tall primary pads (`Play/Pause`, `Loop A–B`, `-5% / +5% Tempo`, checkpoint jump pills), `56×56px` minimum secondary toggles, `16px` minimum gutters, `12px` (`xl`) radius, and a top thin status bar with emerald `LAN Synced` dot and violet `Pedal Ready` badge.
+These ISO benchmarks assume normal 6/6 visual acuity, head-on viewing, and even lighting. Because human-factors data notes that more than a quarter of adults have worse than 20/20 acuity even with their usual glasses—and music stands introduce off-axis tilt and dim stage lighting—Music-Stand Companion Mode targets the upper comfortable-to-glanceable band rather than the `16'` floor.
+
+Touch targets and spatial density scale proportionally with viewing distance. While **WCAG 2.2 SC 2.5.8** permits `24×24px` minimum targets on pointer-driven desktops and **SC 2.5.5** sets `44×44px` as the enhanced handheld touch floor, reaching out to a music stand mid-phrase with a guitar pick or bow requires generous physical tolerance. Companion Mode preserves the exact same semantic color tokens while stripping editing chrome down to oversized performance pads:
+
+| Ergonomic Dimension | Desktop Studio Mode (`~55 cm`) | Music-Stand Companion Mode (`2–3 ft` / `61–91 cm`) |
+| :--- | :--- | :--- |
+| **Primary Layout Split** | 3-pane inverted-L frame (Songs rail, dual waveform, Checkpoint/Speed Ramp inspector) | Portrait `60%` / `40%` split: top `60%` synced PDF score (or zoomed loop progress strip), bottom `40%` dark-slate oversized touch dock |
+| **Primary Controls & Touch Size** | `28–32px` buttons, `24–30px` numeric scrubbers, `4–12px` gutters | `72px`-tall primary pads (`Play/Pause`, `Loop A–B`, `-5% / +5% Tempo`, checkpoint jump pills), `56×56px` minimum secondary toggles, `16px` minimum gutters, `12px` (`xl`) radius |
+| **Typography Tier** | `13px` body, `11–16px` BPM, `22px` hero clock | `22px` secondary labels, `28px` checkpoint pads, `32px` headers, `52px` bold tabular tempo/BPM & count-in readout |
+| **Persistent Status Telemetry** | Bottom `28px` Action Bar (keycaps + cursor coordinates + audio/MIDI status) | Top high-contrast thin status bar with emerald `LAN Synced` dot and violet `Pedal Ready` badge |
 
 ### Planned (`v2.0.0`) — Synced PDF Sheet Music Pane
 
