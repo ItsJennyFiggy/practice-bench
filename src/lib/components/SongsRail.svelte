@@ -2,6 +2,8 @@
   import { tick } from 'svelte';
   import type { Song, Track } from '../api';
   import { formatCodecLabel, isImeConfirmKey } from '../format';
+  import { createTrackDragController } from '../track-drag.svelte';
+  import ActionMenu from './ActionMenu.svelte';
 
   interface Props {
     songs: Song[];
@@ -56,31 +58,20 @@
     kind: 'song' | 'track';
     id: string;
     pickingMoveTarget: boolean;
-    right: number;
-    top: number;
-    bottom: number;
-    openUp: boolean;
-  } | null>(null);
-  let dragState = $state<{
-    track: Track;
-    pointerId: number;
-    startX: number;
-    startY: number;
-    x: number;
-    y: number;
-    active: boolean;
-    targetSongId: string | null;
+    focusFirstItem: boolean;
   } | null>(null);
 
   let navEl = $state<HTMLElement | null>(null);
   let renameInputEl = $state<HTMLInputElement | null>(null);
-  let menuContainerEl = $state<HTMLElement | null>(null);
+  let actionMenuEl = $state<ActionMenu | null>(null);
   let menuTriggerEl = $state<HTMLButtonElement | null>(null);
   let previousActiveSongId: string | null = null;
-  let suppressNextTrackClick = false;
-  let suppressTrackClickTimer: ReturnType<typeof setTimeout> | null = null;
   let suppressRenameBlur = false;
-  let stopDragListeners: (() => void) | null = null;
+
+  const trackDrag = createTrackDragController({
+    onMoveTrack: (trackId, targetSongId) =>
+      safeInvoke(() => onMoveTrack(trackId, targetSongId)),
+  });
 
   let normalizedQuery = $derived(filterQuery.trim().toLowerCase());
 
@@ -194,7 +185,7 @@
     id: string,
     initial: string,
   ): Promise<void> {
-    closeMenu(false);
+    closeMenu();
     suppressRenameBlur = false;
     renameDraft = initial;
     editingTarget = { kind, id, initial };
@@ -244,43 +235,14 @@
     }
   }
 
-  function computeMenuPlacement(triggerEl: HTMLButtonElement): {
-    right: number;
-    top: number;
-    bottom: number;
-    openUp: boolean;
-  } {
-    const rect = triggerEl.getBoundingClientRect();
-    const estimatedHeight = 168;
-    const openUp =
-      rect.bottom + estimatedHeight > window.innerHeight - 8 &&
-      rect.top > estimatedHeight;
-    const maxMenuWidth = Math.min(220, Math.max(164, window.innerWidth - 16));
-    const maxRight = Math.max(8, window.innerWidth - maxMenuWidth - 8);
-    return {
-      right: Math.min(maxRight, Math.max(8, window.innerWidth - rect.right)),
-      top: Math.min(window.innerHeight - 8, rect.bottom + 4),
-      bottom: Math.max(8, window.innerHeight - rect.top + 4),
-      openUp,
-    };
-  }
-
-  async function focusFirstMenuItem(): Promise<void> {
-    await tick();
-    const firstItem = menuContainerEl?.querySelector<HTMLButtonElement>(
-      'button[role="menuitem"]:not(:disabled)',
-    );
-    firstItem?.focus();
-  }
-
-  async function toggleMenu(
+  function toggleMenu(
     kind: 'song' | 'track',
     id: string,
     triggerEl: HTMLButtonElement,
     focusFirstItem: boolean,
-  ): Promise<void> {
+  ): void {
     if (openMenu?.kind === kind && openMenu.id === id) {
-      closeMenu(false);
+      closeMenu();
       return;
     }
     menuTriggerEl = triggerEl;
@@ -288,14 +250,8 @@
       kind,
       id,
       pickingMoveTarget: false,
-      ...computeMenuPlacement(triggerEl),
+      focusFirstItem,
     };
-    await tick();
-    if (focusFirstItem) {
-      await focusFirstMenuItem();
-    } else {
-      menuContainerEl?.focus({ preventScroll: true });
-    }
   }
 
   function openContextMenu(
@@ -321,16 +277,12 @@
     if (openMenu?.kind === kind && openMenu.id === id) {
       return;
     }
-    void toggleMenu(kind, id, triggerEl, false);
+    toggleMenu(kind, id, triggerEl, false);
   }
 
-  function closeMenu(restoreFocus = false): void {
-    const trigger = menuTriggerEl;
+  function closeMenu(): void {
     openMenu = null;
     menuTriggerEl = null;
-    if (restoreFocus) {
-      trigger?.focus();
-    }
   }
 
   async function setPickingMoveTarget(picking: boolean): Promise<void> {
@@ -341,206 +293,26 @@
       ...openMenu,
       pickingMoveTarget: picking,
     };
-    await focusFirstMenuItem();
-  }
-
-  function handleMenuKeydown(event: KeyboardEvent): void {
-    if (!menuContainerEl) {
-      return;
-    }
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      closeMenu(true);
-      return;
-    }
-    if (event.key === 'Tab') {
-      closeMenu(false);
-      return;
-    }
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
-      return;
-    }
-    const items = Array.from(
-      menuContainerEl.querySelectorAll<HTMLButtonElement>(
-        'button[role="menuitem"]:not(:disabled)',
-      ),
-    );
-    if (items.length === 0) {
-      return;
-    }
-    const current = items.indexOf(document.activeElement as HTMLButtonElement);
-    let nextIndex = 0;
-    if (event.key === 'Home') {
-      nextIndex = 0;
-    } else if (event.key === 'End') {
-      nextIndex = items.length - 1;
-    } else if (event.key === 'ArrowDown') {
-      nextIndex = current < 0 ? 0 : (current + 1) % items.length;
-    } else {
-      nextIndex =
-        current <= 0 ? items.length - 1 : (current - 1) % items.length;
-    }
-    event.preventDefault();
-    items[nextIndex]?.focus();
-  }
-
-  function findDropSongId(clientX: number, clientY: number): string | null {
-    if (typeof document.elementsFromPoint !== 'function') {
-      return null;
-    }
-    const elements = document.elementsFromPoint(clientX, clientY);
-    for (const el of elements) {
-      const songGroup = el.closest<HTMLElement>('[data-drop-song-id]');
-      const songId = songGroup?.dataset.dropSongId ?? null;
-      if (songId) {
-        return songId;
-      }
-    }
-    return null;
-  }
-
-  function clearSuppressClickTimer(): void {
-    if (suppressTrackClickTimer !== null) {
-      clearTimeout(suppressTrackClickTimer);
-      suppressTrackClickTimer = null;
-    }
-  }
-
-  function resetDrag(): void {
-    stopDragListeners?.();
-    stopDragListeners = null;
-    dragState = null;
+    await actionMenuEl?.focusFirst();
   }
 
   function handleTrackPointerDown(event: PointerEvent, track: Track): void {
-    if (event.button !== 0) {
-      return;
-    }
     if (editingTarget?.kind === 'track' && editingTarget.id === track.id) {
       return;
     }
-    resetDrag();
-    const pointerId = event.pointerId;
-    dragState = {
-      track,
-      pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      x: event.clientX,
-      y: event.clientY,
-      active: false,
-      targetSongId: null,
-    };
-
-    const handleMove = (moveEvent: PointerEvent) => {
-      if (!dragState || moveEvent.pointerId !== pointerId) {
-        return;
-      }
-      const dx = moveEvent.clientX - dragState.startX;
-      const dy = moveEvent.clientY - dragState.startY;
-      const active = dragState.active || Math.hypot(dx, dy) >= 6;
-      const hitSongId = active
-        ? findDropSongId(moveEvent.clientX, moveEvent.clientY)
-        : null;
-      const targetSongId =
-        hitSongId && hitSongId !== dragState.track.song_id ? hitSongId : null;
-      dragState = {
-        ...dragState,
-        x: moveEvent.clientX,
-        y: moveEvent.clientY,
-        active,
-        targetSongId,
-      };
-    };
-
-    const handleUp = (upEvent: PointerEvent) => {
-      if (!dragState || upEvent.pointerId !== pointerId) {
-        return;
-      }
-      const finished = dragState;
-      resetDrag();
-      if (finished.active) {
-        clearSuppressClickTimer();
-        suppressNextTrackClick = true;
-        suppressTrackClickTimer = setTimeout(() => {
-          suppressNextTrackClick = false;
-          suppressTrackClickTimer = null;
-        }, 0);
-        if (
-          finished.targetSongId &&
-          finished.targetSongId !== finished.track.song_id
-        ) {
-          const targetId = finished.targetSongId;
-          safeInvoke(() => onMoveTrack(finished.track.id, targetId));
-        }
-      }
-    };
-
-    const handleCancel = (cancelEvent: PointerEvent) => {
-      if (cancelEvent.pointerId === pointerId) {
-        resetDrag();
-      }
-    };
-
-    const handleKeydown = (keyEvent: KeyboardEvent) => {
-      if (keyEvent.key === 'Escape') {
-        keyEvent.preventDefault();
-        resetDrag();
-      }
-    };
-
-    window.addEventListener('pointermove', handleMove);
-    window.addEventListener('pointerup', handleUp);
-    window.addEventListener('pointercancel', handleCancel);
-    window.addEventListener('blur', resetDrag);
-    window.addEventListener('keydown', handleKeydown);
-
-    stopDragListeners = () => {
-      window.removeEventListener('pointermove', handleMove);
-      window.removeEventListener('pointerup', handleUp);
-      window.removeEventListener('pointercancel', handleCancel);
-      window.removeEventListener('blur', resetDrag);
-      window.removeEventListener('keydown', handleKeydown);
-    };
+    trackDrag.start(event, track);
   }
 
   $effect(() => {
     return () => {
-      clearSuppressClickTimer();
-      stopDragListeners?.();
-    };
-  });
-
-  $effect(() => {
-    if (!openMenu) {
-      return;
-    }
-    const handleOutside = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (
-        menuContainerEl?.contains(target) ||
-        menuTriggerEl?.contains(target)
-      ) {
-        return;
-      }
-      closeMenu(false);
-    };
-    const handleResize = () => {
-      closeMenu(false);
-    };
-    window.addEventListener('pointerdown', handleOutside);
-    window.addEventListener('resize', handleResize);
-    return () => {
-      window.removeEventListener('pointerdown', handleOutside);
-      window.removeEventListener('resize', handleResize);
+      trackDrag.dispose();
     };
   });
 </script>
 
 <aside
   class="songs-rail"
-  class:is-dragging={dragState?.active ?? false}
+  class:is-dragging={trackDrag.state?.active ?? false}
   aria-label={songs.length === 0 ? 'Songs' : 'Songs and Versions'}
 >
   <div class="rail-search-wrap">
@@ -608,7 +380,7 @@
       aria-label="Song library"
       onscroll={() => {
         if (openMenu) {
-          closeMenu(false);
+          closeMenu();
         }
       }}
     >
@@ -620,7 +392,8 @@
           {@const songMenuOpen =
             openMenu?.kind === 'song' && openMenu.id === song.id}
           {@const isPointerDropTarget =
-            dragState?.active === true && dragState.targetSongId === song.id}
+            trackDrag.state?.active === true &&
+            trackDrag.state.targetSongId === song.id}
           {@const isExternalDropTarget = externalDropSongId === song.id}
           {@const songHasOffline = songTracks.some((track) =>
             offlineTrackIds.has(track.id),
@@ -702,7 +475,7 @@
                     aria-haspopup="menu"
                     aria-expanded={songMenuOpen}
                     onclick={(event) =>
-                      void toggleMenu(
+                      toggleMenu(
                         'song',
                         song.id,
                         event.currentTarget,
@@ -742,23 +515,18 @@
               </div>
 
               {#if songMenuOpen && openMenu}
-                <div
-                  bind:this={menuContainerEl}
-                  class="rail-menu"
-                  role="menu"
-                  tabindex="-1"
-                  aria-label="Actions for {song.title}"
-                  style:right="{openMenu.right}px"
-                  style:top={openMenu.openUp ? undefined : `${openMenu.top}px`}
-                  style:bottom={openMenu.openUp
-                    ? `${openMenu.bottom}px`
-                    : undefined}
-                  onkeydown={handleMenuKeydown}
+                <ActionMenu
+                  bind:this={actionMenuEl}
+                  label="Actions for {song.title}"
+                  triggerEl={menuTriggerEl}
+                  align="right"
+                  focusFirstItem={openMenu.focusFirstItem}
+                  onClose={closeMenu}
                 >
                   <button
                     type="button"
                     role="menuitem"
-                    class="rail-menu-item"
+                    class="action-menu-item"
                     onclick={() =>
                       void startRename('song', song.id, song.title)}
                   >
@@ -767,27 +535,27 @@
                   <button
                     type="button"
                     role="menuitem"
-                    class="rail-menu-item"
+                    class="action-menu-item"
                     onclick={() => {
-                      closeMenu(false);
+                      closeMenu();
                       onAddVersion(song.id);
                     }}
                   >
                     Add version
                   </button>
-                  <hr class="rail-menu-sep" aria-hidden="true" />
+                  <hr class="action-menu-sep" aria-hidden="true" />
                   <button
                     type="button"
                     role="menuitem"
-                    class="rail-menu-item is-danger"
+                    class="action-menu-item is-danger"
                     onclick={() => {
-                      closeMenu(false);
+                      closeMenu();
                       safeInvoke(() => onDeleteSong(song.id));
                     }}
                   >
                     Delete song
                   </button>
-                </div>
+                </ActionMenu>
               {/if}
             </div>
 
@@ -807,8 +575,8 @@
                     <div
                       class="version-row"
                       class:is-active={isActiveTrack}
-                      class:is-dragging-source={dragState?.active &&
-                        dragState.track.id === track.id}
+                      class:is-dragging-source={trackDrag.state?.active &&
+                        trackDrag.state.track.id === track.id}
                       role="group"
                       aria-label={track.label}
                       oncontextmenu={(event) =>
@@ -835,9 +603,7 @@
                           onpointerdown={(event) =>
                             handleTrackPointerDown(event, track)}
                           onclick={() => {
-                            if (suppressNextTrackClick) {
-                              suppressNextTrackClick = false;
-                              clearSuppressClickTimer();
+                            if (trackDrag.consumeSuppressedClick()) {
                               return;
                             }
                             onSelectTrack(track.id);
@@ -896,7 +662,7 @@
                           aria-haspopup="menu"
                           aria-expanded={trackMenuOpen}
                           onclick={(event) =>
-                            void toggleMenu(
+                            toggleMenu(
                               'track',
                               track.id,
                               event.currentTarget,
@@ -908,39 +674,32 @@
                       </div>
 
                       {#if trackMenuOpen && openMenu}
-                        <div
-                          bind:this={menuContainerEl}
-                          class="rail-menu"
-                          role="menu"
-                          tabindex="-1"
-                          aria-label="Actions for {track.label}"
-                          style:right="{openMenu.right}px"
-                          style:top={openMenu.openUp
-                            ? undefined
-                            : `${openMenu.top}px`}
-                          style:bottom={openMenu.openUp
-                            ? `${openMenu.bottom}px`
-                            : undefined}
-                          onkeydown={handleMenuKeydown}
+                        <ActionMenu
+                          bind:this={actionMenuEl}
+                          label="Actions for {track.label}"
+                          triggerEl={menuTriggerEl}
+                          align="right"
+                          focusFirstItem={openMenu.focusFirstItem}
+                          onClose={closeMenu}
                         >
                           {#if openMenu.pickingMoveTarget}
                             <button
                               type="button"
                               role="menuitem"
-                              class="rail-menu-item is-back"
+                              class="action-menu-item is-back"
                               onclick={() => void setPickingMoveTarget(false)}
                             >
                               ‹ Back
                             </button>
-                            <hr class="rail-menu-sep" aria-hidden="true" />
+                            <hr class="action-menu-sep" aria-hidden="true" />
                             {#each targetSongs as targetSong (targetSong.id)}
                               <button
                                 type="button"
                                 role="menuitem"
-                                class="rail-menu-item"
+                                class="action-menu-item"
                                 title={targetSong.title}
                                 onclick={() => {
-                                  closeMenu(false);
+                                  closeMenu();
                                   safeInvoke(() =>
                                     onMoveTrack(track.id, targetSong.id),
                                   );
@@ -953,7 +712,7 @@
                             <button
                               type="button"
                               role="menuitem"
-                              class="rail-menu-item"
+                              class="action-menu-item"
                               onclick={() =>
                                 void startRename(
                                   'track',
@@ -967,7 +726,7 @@
                               <button
                                 type="button"
                                 role="menuitem"
-                                class="rail-menu-item"
+                                class="action-menu-item"
                                 onclick={() => void setPickingMoveTarget(true)}
                               >
                                 Move to song…
@@ -976,28 +735,28 @@
                             <button
                               type="button"
                               role="menuitem"
-                              class="rail-menu-item"
+                              class="action-menu-item"
                               onclick={() => {
-                                closeMenu(false);
+                                closeMenu();
                                 onRevealInFinder(track.file_path);
                               }}
                             >
                               Reveal in Finder
                             </button>
-                            <hr class="rail-menu-sep" aria-hidden="true" />
+                            <hr class="action-menu-sep" aria-hidden="true" />
                             <button
                               type="button"
                               role="menuitem"
-                              class="rail-menu-item is-danger"
+                              class="action-menu-item is-danger"
                               onclick={() => {
-                                closeMenu(false);
+                                closeMenu();
                                 safeInvoke(() => onDeleteTrack(track.id));
                               }}
                             >
                               Remove
                             </button>
                           {/if}
-                        </div>
+                        </ActionMenu>
                       {/if}
                     </div>
                   </li>
@@ -1022,14 +781,14 @@
     </button>
   </div>
 
-  {#if dragState?.active}
+  {#if trackDrag.state?.active}
     <div
       class="drag-ghost"
-      style:left="{dragState.x + 12}px"
-      style:top="{dragState.y + 12}px"
+      style:left="{trackDrag.state.x + 12}px"
+      style:top="{trackDrag.state.y + 12}px"
       aria-hidden="true"
     >
-      {dragState.track.label}
+      {trackDrag.state.track.label}
     </div>
   {/if}
 </aside>
@@ -1343,59 +1102,6 @@
     color: var(--color-ink-primary);
     font-family: var(--font-sans);
     font-size: var(--text-body-md-size);
-  }
-
-  .rail-menu {
-    position: fixed;
-    z-index: 40;
-    min-width: 164px;
-    max-width: min(220px, calc(100vw - 16px));
-    max-height: 220px;
-    overflow-y: auto;
-    padding: 4px;
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--color-border-strong);
-    background: var(--color-surface-elevated);
-    box-shadow: var(--shadow-popover);
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-  }
-
-  .rail-menu-item {
-    flex-shrink: 0;
-    width: 100%;
-    text-align: left;
-    padding: 6px 8px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--color-ink-primary);
-    font-family: var(--font-sans);
-    font-size: var(--text-label-md-size);
-    cursor: pointer;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .rail-menu-item:hover,
-  .rail-menu-item:focus-visible {
-    background: var(--color-surface-hover);
-  }
-
-  .rail-menu-item.is-danger {
-    color: var(--color-accent-error);
-  }
-
-  .rail-menu-item.is-back {
-    color: var(--color-ink-muted);
-  }
-
-  .rail-menu-sep {
-    border: 0;
-    border-top: 1px solid var(--color-border-subtle);
-    margin: 3px 4px;
   }
 
   .rail-footer {

@@ -3,6 +3,7 @@
   import type { Song, Track } from '../api';
   import { formatCodecLabel, isImeConfirmKey } from '../format';
   import { TapTempoTracker } from '../tap-tempo';
+  import ActionMenu from './ActionMenu.svelte';
   import NumericScrubber from './NumericScrubber.svelte';
 
   const MAX_VISIBLE_TABS = 3;
@@ -40,8 +41,7 @@
 
   let openMenu = $state<{
     kind: 'version' | 'overflow';
-    top: number;
-    left: number;
+    focusFirstItem: boolean;
   } | null>(null);
   let renamingActiveTrack = $state(false);
   let renameDraft = $state('');
@@ -49,7 +49,6 @@
 
   let tablistEl = $state<HTMLElement | null>(null);
   let renameInputEl = $state<HTMLInputElement | null>(null);
-  let menuContainerEl = $state<HTMLElement | null>(null);
   let versionMenuTriggerEl = $state<HTMLButtonElement | null>(null);
   let overflowMenuTriggerEl = $state<HTMLButtonElement | null>(null);
 
@@ -84,32 +83,6 @@
     openMenu = null;
   });
 
-  $effect(() => {
-    if (!openMenu) {
-      return;
-    }
-    const handleOutside = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (
-        menuContainerEl?.contains(target) ||
-        versionMenuTriggerEl?.contains(target) ||
-        overflowMenuTriggerEl?.contains(target)
-      ) {
-        return;
-      }
-      openMenu = null;
-    };
-    const handleResize = () => {
-      openMenu = null;
-    };
-    window.addEventListener('pointerdown', handleOutside);
-    window.addEventListener('resize', handleResize);
-    return () => {
-      window.removeEventListener('pointerdown', handleOutside);
-      window.removeEventListener('resize', handleResize);
-    };
-  });
-
   function safeInvoke(fn: () => Promise<void> | void): void {
     try {
       const result = fn();
@@ -121,90 +94,15 @@
     }
   }
 
-  function activeTriggerFor(
+  function toggleMenu(
     kind: 'version' | 'overflow',
-  ): HTMLButtonElement | null {
-    return kind === 'version' ? versionMenuTriggerEl : overflowMenuTriggerEl;
-  }
-
-  async function toggleMenu(
-    kind: 'version' | 'overflow',
-    triggerEl: HTMLButtonElement,
     focusFirstItem: boolean,
-  ): Promise<void> {
+  ): void {
     if (openMenu?.kind === kind) {
       openMenu = null;
       return;
     }
-    const rect = triggerEl.getBoundingClientRect();
-    const menuWidth = 176;
-    const left = Math.max(
-      8,
-      Math.min(window.innerWidth - menuWidth - 8, rect.left),
-    );
-    openMenu = {
-      kind,
-      top: Math.min(window.innerHeight - 16, rect.bottom + 4),
-      left,
-    };
-    await tick();
-    if (focusFirstItem) {
-      menuContainerEl
-        ?.querySelector<HTMLButtonElement>(
-          'button[role="menuitem"]:not(:disabled)',
-        )
-        ?.focus();
-    } else {
-      menuContainerEl?.focus({ preventScroll: true });
-    }
-  }
-
-  function closeMenu(restoreFocus: boolean): void {
-    const kind = openMenu?.kind ?? null;
-    openMenu = null;
-    if (restoreFocus && kind) {
-      activeTriggerFor(kind)?.focus();
-    }
-  }
-
-  function handleMenuKeydown(event: KeyboardEvent): void {
-    if (!menuContainerEl) {
-      return;
-    }
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      closeMenu(true);
-      return;
-    }
-    if (event.key === 'Tab') {
-      openMenu = null;
-      return;
-    }
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
-      return;
-    }
-    const items = Array.from(
-      menuContainerEl.querySelectorAll<HTMLButtonElement>(
-        'button[role="menuitem"]:not(:disabled)',
-      ),
-    );
-    if (items.length === 0) {
-      return;
-    }
-    const current = items.indexOf(document.activeElement as HTMLButtonElement);
-    let nextIndex = 0;
-    if (event.key === 'Home') {
-      nextIndex = 0;
-    } else if (event.key === 'End') {
-      nextIndex = items.length - 1;
-    } else if (event.key === 'ArrowDown') {
-      nextIndex = current < 0 ? 0 : (current + 1) % items.length;
-    } else {
-      nextIndex = current <= 0 ? items.length - 1 : current - 1;
-    }
-    event.preventDefault();
-    items[nextIndex]?.focus();
+    openMenu = { kind, focusFirstItem };
   }
 
   function handleTabKeydown(event: KeyboardEvent): void {
@@ -390,12 +288,7 @@
                 aria-label="Actions for active version {track.label}"
                 aria-haspopup="menu"
                 aria-expanded={openMenu?.kind === 'version'}
-                onclick={(event) =>
-                  void toggleMenu(
-                    'version',
-                    event.currentTarget,
-                    event.detail === 0,
-                  )}
+                onclick={(event) => toggleMenu('version', event.detail === 0)}
               >
                 ⋯
               </button>
@@ -451,8 +344,7 @@
         aria-label="{tabPartition.overflow.length} more versions"
         aria-haspopup="menu"
         aria-expanded={openMenu?.kind === 'overflow'}
-        onclick={(event) =>
-          void toggleMenu('overflow', event.currentTarget, event.detail === 0)}
+        onclick={(event) => toggleMenu('overflow', event.detail === 0)}
       >
         +{tabPartition.overflow.length} ▾
       </button>
@@ -468,20 +360,19 @@
   </div>
 
   {#if openMenu?.kind === 'version' && matchedActiveTrack}
-    <div
-      bind:this={menuContainerEl}
-      class="stage-menu"
-      role="menu"
-      tabindex="-1"
-      aria-label="Active version actions"
-      style:top="{openMenu.top}px"
-      style:left="{openMenu.left}px"
-      onkeydown={handleMenuKeydown}
+    <ActionMenu
+      label="Active version actions"
+      triggerEl={versionMenuTriggerEl}
+      align="left"
+      focusFirstItem={openMenu.focusFirstItem}
+      onClose={() => {
+        openMenu = null;
+      }}
     >
       <button
         type="button"
         role="menuitem"
-        class="stage-menu-item"
+        class="action-menu-item"
         onclick={() => void startVersionRename()}
       >
         Rename version
@@ -489,7 +380,7 @@
       <button
         type="button"
         role="menuitem"
-        class="stage-menu-item"
+        class="action-menu-item"
         onclick={() => {
           const path = matchedActiveTrack.file_path;
           openMenu = null;
@@ -498,11 +389,11 @@
       >
         Reveal in Finder
       </button>
-      <hr class="stage-menu-sep" aria-hidden="true" />
+      <hr class="action-menu-sep" aria-hidden="true" />
       <button
         type="button"
         role="menuitem"
-        class="stage-menu-item is-danger"
+        class="action-menu-item is-danger"
         onclick={() => {
           const targetId = matchedActiveTrack.id;
           openMenu = null;
@@ -511,23 +402,22 @@
       >
         Remove version
       </button>
-    </div>
+    </ActionMenu>
   {:else if openMenu?.kind === 'overflow'}
-    <div
-      bind:this={menuContainerEl}
-      class="stage-menu"
-      role="menu"
-      tabindex="-1"
-      aria-label="More versions"
-      style:top="{openMenu.top}px"
-      style:left="{openMenu.left}px"
-      onkeydown={handleMenuKeydown}
+    <ActionMenu
+      label="More versions"
+      triggerEl={overflowMenuTriggerEl}
+      align="left"
+      focusFirstItem={openMenu.focusFirstItem}
+      onClose={() => {
+        openMenu = null;
+      }}
     >
       {#each tabPartition.overflow as track (track.id)}
         <button
           type="button"
           role="menuitem"
-          class="stage-menu-item is-overflow-option"
+          class="action-menu-item is-overflow-option"
           onclick={() => {
             openMenu = null;
             onSelectTrack(track.id);
@@ -564,7 +454,7 @@
           {/if}
         </button>
       {/each}
-    </div>
+    </ActionMenu>
   {/if}
 
   <div class="stage-header-right">
@@ -827,39 +717,7 @@
     border-color: var(--color-ink-muted);
   }
 
-  .stage-menu {
-    position: fixed;
-    z-index: 40;
-    min-width: 164px;
-    max-height: 220px;
-    overflow-y: auto;
-    padding: 4px;
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--color-border-strong);
-    background: var(--color-surface-elevated);
-    box-shadow: var(--shadow-popover);
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-  }
-
-  .stage-menu-item {
-    width: 100%;
-    text-align: left;
-    padding: 6px 8px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--color-ink-primary);
-    font-family: var(--font-sans);
-    font-size: var(--text-label-md-size);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    cursor: pointer;
-  }
-
-  .stage-menu-item.is-overflow-option {
+  .stage-header :global(.action-menu-item.is-overflow-option) {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -870,21 +728,6 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-
-  .stage-menu-item:hover,
-  .stage-menu-item:focus-visible {
-    background: var(--color-surface-hover);
-  }
-
-  .stage-menu-item.is-danger {
-    color: var(--color-accent-error);
-  }
-
-  .stage-menu-sep {
-    border: 0;
-    border-top: 1px solid var(--color-border-subtle);
-    margin: 3px 4px;
   }
 
   .stage-header-right {

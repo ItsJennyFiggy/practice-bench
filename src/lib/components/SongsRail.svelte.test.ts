@@ -321,7 +321,7 @@ describe('SongsRail', () => {
     });
 
     expect(renameContextEvent.defaultPrevented).toBe(false);
-    expect(target.querySelector('.rail-menu')).toBeNull();
+    expect(target.querySelector('[role="menu"]')).toBeNull();
 
     // Positive control: right-clicking a non-editing song row still opens the menu.
     const otherRow = target
@@ -336,7 +336,7 @@ describe('SongsRail', () => {
     await tick();
 
     expect(rowContextEvent.defaultPrevented).toBe(true);
-    expect(target.querySelector('.rail-menu')).not.toBeNull();
+    expect(target.querySelector('[role="menu"]')).not.toBeNull();
   });
 
   it('commits a renamed version when focus leaves the inline editor', async () => {
