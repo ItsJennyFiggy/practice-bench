@@ -29,6 +29,9 @@ function listCandidateFiles() {
       },
     );
   } catch {
+    console.error(
+      'Warning: git ls-files unavailable; falling back to Prettier default scan (local git excludes not applied).',
+    );
     return ['.'];
   }
   return [
