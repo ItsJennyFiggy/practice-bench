@@ -1,0 +1,242 @@
+import { flushSync, mount, unmount, type ComponentProps } from 'svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import VolumeOutputPopover from './VolumeOutputPopover.svelte';
+
+describe('VolumeOutputPopover', () => {
+  let target: HTMLElement;
+  let triggerBtn: HTMLButtonElement;
+  let outsideEl: HTMLButtonElement;
+  let mounted: ReturnType<typeof mount> | null = null;
+  let originalInnerWidth: PropertyDescriptor | undefined;
+  let originalInnerHeight: PropertyDescriptor | undefined;
+
+  function setViewport(width: number, height: number): void {
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      value: width,
+    });
+    Object.defineProperty(window, 'innerHeight', {
+      configurable: true,
+      value: height,
+    });
+  }
+
+  function mockTriggerRect(rect: Partial<DOMRect>): void {
+    vi.spyOn(triggerBtn, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 28,
+      bottom: 28,
+      width: 28,
+      height: 28,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+      ...rect,
+    });
+  }
+
+  function mountPopover(
+    props: Partial<ComponentProps<typeof VolumeOutputPopover>> = {},
+  ) {
+    const callbacks = {
+      onUpdateMixer: vi.fn(),
+      onSelectClickSound: vi.fn(),
+      onSelectOutputDevice: vi.fn(),
+      onClose: vi.fn(),
+    };
+    mounted = mount(VolumeOutputPopover, {
+      target,
+      props: {
+        triggerEl: triggerBtn,
+        mixer: {
+          track_volume: 0.8,
+          cue_volume: 0.5,
+          track_muted: false,
+          cue_muted: false,
+        },
+        clickSound: 'Woodblock',
+        outputDevices: [
+          { name: 'MacBook Pro Speakers', is_default: true },
+          { name: 'Roland FP-60X (USB)', is_default: false },
+        ],
+        preferredDevice: null,
+        activeOutput: null,
+        ...callbacks,
+        ...props,
+      },
+    });
+    flushSync();
+    return callbacks;
+  }
+
+  beforeEach(() => {
+    originalInnerWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+    originalInnerHeight = Object.getOwnPropertyDescriptor(
+      window,
+      'innerHeight',
+    );
+    target = document.createElement('div');
+    triggerBtn = document.createElement('button');
+    triggerBtn.type = 'button';
+    triggerBtn.textContent = 'Volume';
+    outsideEl = document.createElement('button');
+    outsideEl.type = 'button';
+    outsideEl.textContent = 'Outside';
+    document.body.appendChild(triggerBtn);
+    document.body.appendChild(outsideEl);
+    document.body.appendChild(target);
+  });
+
+  afterEach(() => {
+    if (mounted) {
+      unmount(mounted);
+      mounted = null;
+    }
+    target.remove();
+    triggerBtn.remove();
+    outsideEl.remove();
+    if (originalInnerWidth) {
+      Object.defineProperty(window, 'innerWidth', originalInnerWidth);
+    }
+    if (originalInnerHeight) {
+      Object.defineProperty(window, 'innerHeight', originalInnerHeight);
+    }
+    vi.restoreAllMocks();
+  });
+
+  it('clamps popover position inside the viewport relative to the trigger button and updates on resize', () => {
+    setViewport(320, 300);
+    mockTriggerRect({
+      left: 0,
+      top: 100,
+      right: 20,
+      bottom: 128,
+      width: 20,
+      height: 28,
+    });
+
+    mountPopover();
+
+    const popover = target.querySelector<HTMLElement>(
+      '[aria-label="Volume and output popover"]',
+    )!;
+    const caret = target.querySelector<HTMLElement>('.popover-caret')!;
+    // At 320px width with 264px popover width, maxRight = 320 - 264 - 8 = 48px.
+    // At 300px height with 260px fallback height, maxTop = 300 - 260 - 8 = 32px.
+    expect(popover.style.right).toBe('48px');
+    expect(popover.style.top).toBe('32px');
+    // Unclamped caretRight would be (320 - 10) - 48 - 5 = 257px; clamped to popoverWidth - 18 = 246px.
+    expect(caret.style.right).toBe('246px');
+
+    setViewport(1024, 768);
+    mockTriggerRect({
+      left: 900,
+      top: 10,
+      right: 928,
+      bottom: 38,
+      width: 28,
+      height: 28,
+    });
+    window.dispatchEvent(new Event('resize'));
+    flushSync();
+
+    // desiredRight = 1024 - 928 - 8 = 88px; top = 38 + 8 = 46px.
+    expect(popover.style.right).toBe('88px');
+    expect(popover.style.top).toBe('46px');
+    // triggerCenterFromRight = 1024 - 914 = 110; caretRight = 110 - 88 - 5 = 17px.
+    expect(caret.style.right).toBe('17px');
+  });
+
+  it('lists duplicate audio output device names only once', () => {
+    mountPopover({
+      outputDevices: [
+        { name: 'Roland FP-60X (USB)', is_default: true },
+        { name: 'Roland FP-60X (USB)', is_default: false },
+        { name: 'MacBook Pro Speakers', is_default: false },
+      ],
+    });
+
+    const select = target.querySelector<HTMLSelectElement>(
+      'select[aria-label="Audio output device"]',
+    )!;
+    const rolandOptions = Array.from(select.options).filter(
+      (option) => option.value === 'Roland FP-60X (USB)',
+    );
+    expect(rolandOptions).toHaveLength(1);
+    expect(select.options).toHaveLength(3);
+  });
+
+  it('stops listening for Escape, outside clicks, and window resizes after closing', async () => {
+    const { onClose } = mountPopover();
+
+    // Positive control: before unmount, pressing outside requests closing.
+    outsideEl.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 1,
+        buttons: 1,
+      }),
+    );
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // Positive control: Escape closes and returns focus to the trigger button.
+    outsideEl.focus();
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(triggerBtn);
+
+    onClose.mockClear();
+    outsideEl.focus();
+    const rectSpy = vi.spyOn(triggerBtn, 'getBoundingClientRect');
+    rectSpy.mockClear();
+
+    unmount(mounted!);
+    mounted = null;
+
+    outsideEl.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 2,
+        buttons: 1,
+      }),
+    );
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+    window.dispatchEvent(new Event('resize'));
+
+    await vi.waitFor(() => {
+      expect(onClose).not.toHaveBeenCalled();
+      expect(rectSpy).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(outsideEl);
+    });
+  });
+
+  it('ignores pressing inside the trigger button even though pressing outside closes the popover', async () => {
+    const { onClose } = mountPopover();
+
+    triggerBtn.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 1,
+        buttons: 1,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    // Positive control: clicking outside does trigger close.
+    outsideEl.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 2,
+        buttons: 1,
+      }),
+    );
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
