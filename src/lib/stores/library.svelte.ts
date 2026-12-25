@@ -45,6 +45,7 @@ type QueueLane = 'songRename' | 'trackPatch' | 'checkpoint';
 export class LibraryStore {
   #api: LibraryApi;
   #selectionToken = 0;
+  #offlineToken = 0;
   #latestOpToken = 0;
   #pendingLoads = 0;
   #queues: Record<QueueLane, Promise<void>> = {
@@ -207,6 +208,7 @@ export class LibraryStore {
     preferredSongId: string | null | undefined,
   ): Promise<void> {
     const token = ++this.#selectionToken;
+    const offlineToken = ++this.#offlineToken;
     const [songs, offlineTracks] = await Promise.all([
       this.#api.listSongs(),
       this.#api.listOfflineTracks(),
@@ -226,10 +228,40 @@ export class LibraryStore {
     }
 
     this.songs = songs;
-    this.offlineTracks = offlineTracks;
+    if (offlineToken === this.#offlineToken) {
+      this.offlineTracks = offlineTracks;
+    }
     this.activeSongId = nextSong?.id ?? null;
     this.tracks = details.tracks;
     this.checkpoints = details.checkpoints;
+  }
+
+  async refreshOfflineTracks(): Promise<void> {
+    const offlineToken = ++this.#offlineToken;
+    try {
+      const offlineTracks = await this.#api.listOfflineTracks();
+      if (offlineToken === this.#offlineToken) {
+        this.offlineTracks = offlineTracks;
+      }
+    } catch {
+      // Ignore outside Tauri runtime.
+    }
+  }
+
+  markTrackOffline(track: Track): void {
+    this.#offlineToken += 1;
+    if (!this.offlineTracks.some((candidate) => candidate.id === track.id)) {
+      this.offlineTracks = [...this.offlineTracks, track];
+    }
+  }
+
+  markTrackOnline(trackId: string): void {
+    this.#offlineToken += 1;
+    if (this.offlineTracks.some((candidate) => candidate.id === trackId)) {
+      this.offlineTracks = this.offlineTracks.filter(
+        (candidate) => candidate.id !== trackId,
+      );
+    }
   }
 
   async refresh(preferredSongId?: string | null): Promise<void> {
@@ -434,9 +466,9 @@ export class LibraryStore {
       this.#run(async () => {
         const updated = await this.#api.relinkTrack(params);
         this.#replaceTrack(updated);
-        const token = this.#selectionToken;
+        const offlineToken = ++this.#offlineToken;
         const offlineTracks = await this.#api.listOfflineTracks();
-        if (token === this.#selectionToken) {
+        if (offlineToken === this.#offlineToken) {
           this.offlineTracks = offlineTracks;
         }
         return updated;

@@ -930,4 +930,96 @@ describe('LibraryStore', () => {
     expect(store.songs).toEqual([song]);
     expect(store.activeSongId).toBe('s1');
   });
+
+  it('ignores an out-of-order offline status response when refreshing offline tracks overlaps', async () => {
+    const t1 = makeTrack('t1', 's1');
+    const t2 = makeTrack('t2', 's1');
+    const firstCheck = deferred<Track[]>();
+    const secondCheck = deferred<Track[]>();
+    let callCount = 0;
+
+    const store = createLibraryStore(
+      createSingleSongApi({
+        listOfflineTracks: () => {
+          callCount += 1;
+          if (callCount === 1) {
+            return Promise.resolve([]);
+          }
+          return callCount === 2 ? firstCheck.promise : secondCheck.promise;
+        },
+      }),
+    );
+
+    await store.refresh();
+
+    const pendingFirst = store.refreshOfflineTracks();
+    const pendingSecond = store.refreshOfflineTracks();
+
+    secondCheck.resolve([t2]);
+    await pendingSecond;
+    expect(store.offlineTrackIds.has('t2')).toBe(true);
+    expect(store.offlineTrackIds.has('t1')).toBe(false);
+
+    firstCheck.resolve([t1]);
+    await pendingFirst;
+
+    expect(store.offlineTrackIds.has('t2')).toBe(true);
+    expect(store.offlineTrackIds.has('t1')).toBe(false);
+  });
+
+  it('keeps an explicit offline or online track update even when an earlier offline scan resolves afterward', async () => {
+    const t1 = makeTrack('t1', 's1');
+    const pendingScan = deferred<Track[]>();
+    let initialDone = false;
+
+    const store = createLibraryStore(
+      createSingleSongApi({
+        listOfflineTracks: () => {
+          if (!initialDone) {
+            initialDone = true;
+            return Promise.resolve([]);
+          }
+          return pendingScan.promise;
+        },
+      }),
+    );
+
+    await store.refresh();
+
+    const scanPromise = store.refreshOfflineTracks();
+    store.markTrackOffline(t1);
+    expect(store.isActiveTrackOffline).toBe(true);
+
+    pendingScan.resolve([]);
+    await scanPromise;
+    expect(store.isActiveTrackOffline).toBe(true);
+
+    store.markTrackOnline('t1');
+    expect(store.isActiveTrackOffline).toBe(false);
+  });
+
+  it('keeps existing offline state and error state unchanged when refreshing offline tracks fails', async () => {
+    const t1 = makeTrack('t1', 's1');
+    let shouldFail = false;
+
+    const store = createLibraryStore(
+      createSingleSongApi({
+        listOfflineTracks: async () => {
+          if (shouldFail) {
+            throw { code: 'io', message: 'bridge unavailable' };
+          }
+          return [t1];
+        },
+      }),
+    );
+
+    await store.refresh();
+    expect(store.isActiveTrackOffline).toBe(true);
+
+    shouldFail = true;
+    await store.refreshOfflineTracks();
+
+    expect(store.isActiveTrackOffline).toBe(true);
+    expect(store.error).toBeNull();
+  });
 });

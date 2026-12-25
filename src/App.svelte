@@ -4,16 +4,11 @@
   import type {
     Checkpoint,
     ClickSound,
-    LibraryImportSummary,
     MixerSettings,
     PracticeAction,
-    SiblingRelinkCandidate,
-    Song,
-    Track,
   } from './lib/api';
-  import CheckpointsPanel, {
-    type CheckpointPatch,
-  } from './lib/components/CheckpointsPanel.svelte';
+  import CheckpointsPanel from './lib/components/CheckpointsPanel.svelte';
+  import ConfirmDialog from './lib/components/ConfirmDialog.svelte';
   import EmptyState from './lib/components/EmptyState.svelte';
   import MidiMapDrawer from './lib/components/MidiMapDrawer.svelte';
   import SongsRail from './lib/components/SongsRail.svelte';
@@ -25,7 +20,6 @@
     createDispatchFeedbackStore,
     formatDispatchEcho,
   } from './lib/dispatch-feedback.svelte';
-  import { planAudioDrop, type DropTarget } from './lib/drop-routing';
   import { formatTimecode } from './lib/format';
   import {
     handleMapModeKeydown,
@@ -35,6 +29,7 @@
   import type { MidiMapScope } from './lib/midi-learn';
   import { installNativeFileDrop } from './lib/native-file-drop';
   import { createPlaybackController } from './lib/playback-controller.svelte';
+  import { createWorkspaceController } from './lib/workspace-controller.svelte';
   import {
     createPreviewSession,
     type PreviewSession,
@@ -53,27 +48,6 @@
     type ThemeMode,
   } from './lib/theme';
   import { middleTruncatePath } from './lib/waveform-math';
-
-  type PendingConfirmation =
-    | {
-        kind: 'delete-last-track';
-        track: Track;
-        songTitle: string;
-      }
-    | {
-        kind: 'move-last-track';
-        track: Track;
-        sourceSongTitle: string;
-        targetSongId: string;
-        targetSongTitle: string;
-      }
-    | {
-        kind: 'relink-mismatch';
-        track: Track;
-        newFilePath: string;
-        expectedFingerprint: string;
-        actualFingerprint: string;
-      };
 
   const isMac =
     typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
@@ -121,24 +95,12 @@
   let sidebarOpen = $state(true);
   let theme = $state<ThemeMode>(readStoredTheme());
   let midiMapScope = $state<MidiMapScope>(preview?.midiMap?.scope ?? 'global');
-  let liveTracksBySongId = $state<Record<string, Track[]>>({});
-  let liveOfflineTrackIds = $state<Set<string>>(new Set());
   let hoverTimeMs = $state<number | null>(null);
   let isExternalDragOverStage = $state(false);
   let externalDropSongId = $state<string | null>(null);
-  let siblingRelinks = $state<{
-    folder: string;
-    matches: SiblingRelinkCandidate[];
-  } | null>(null);
   let actionErrorMessage = $state<string | null>(null);
-  let confirmation = $state<PendingConfirmation | null>(null);
-  let confirmDialogEl = $state<HTMLDialogElement | null>(null);
   let settingsOpen = $state(false);
   let settingsModalEl = $state<{ open: () => void } | null>(null);
-  let dialogReturnTarget: HTMLElement | null = null;
-  let tracksSyncSeq = 0;
-  let offlineSyncSeq = 0;
-  let trackSelectSeq = 0;
   // Set by the production onMount teardown; the dispatch gate reads it so no
   // transport action or dispatch feedback fires after the shell is disposed.
   let disposed = false;
@@ -149,43 +111,48 @@
     applyTheme(document.documentElement, theme);
   });
 
-  let songs = $derived<Song[]>(preview ? preview.songs : [...library.songs]);
-  let tracksBySongId = $derived<Record<string, Track[]>>(
-    preview ? preview.tracksBySongId : liveTracksBySongId,
-  );
-  let offlineTrackIds = $derived<Set<string>>(
-    preview ? preview.offlineTrackIds : liveOfflineTrackIds,
-  );
-  let activeSong = $derived<Song | null>(
-    preview ? preview.activeSong : library.activeSong,
-  );
-  let activeTracks = $derived<Track[]>(
-    preview ? preview.activeTracks : [...library.tracks],
-  );
-  let activeTrack = $derived<Track | null>(
-    preview ? preview.activeTrack : library.activeTrack,
-  );
-  let checkpoints = $derived<Checkpoint[]>(
-    preview ? preview.checkpoints : [...library.checkpoints],
-  );
+  const workspace = createWorkspaceController({
+    api,
+    library,
+    transport,
+    preview,
+    getDisplayPositionMs: () => playback.displayPositionMs,
+    setSelectedCheckpointId: (id) => {
+      playback.setSelectedCheckpointId(id);
+    },
+    onBeforeSongChange: () => {
+      cancelArmedCapture();
+    },
+    clearAllErrors,
+    recordUnexpectedError,
+  });
+  workspace.start();
+  onDestroy(() => {
+    workspace.dispose();
+  });
+
+  let songs = $derived(workspace.songs);
+  let tracksBySongId = $derived(workspace.tracksBySongId);
+  let offlineTrackIds = $derived(workspace.offlineTrackIds);
+  let activeSong = $derived(workspace.activeSong);
+  let activeTracks = $derived(workspace.activeTracks);
+  let activeTrack = $derived(workspace.activeTrack);
+  let checkpoints = $derived(workspace.checkpoints);
+  let siblingRelinks = $derived(workspace.siblingRelinks);
+  let confirmation = $derived(workspace.confirmation);
+  let onlineSiblingTrack = $derived(workspace.onlineSiblingTrack);
 
   const playback = createPlaybackController({
     transport,
     preview,
     getActiveTrack: () => activeTrack,
     getCheckpoints: () => checkpoints,
-    isTrackOffline: (trackId) => liveOfflineTrackIds.has(trackId),
+    isTrackOffline: (trackId) => library.offlineTrackIds.has(trackId),
     markTrackOffline: (track) => {
-      const next = new Set(liveOfflineTrackIds);
-      next.add(track.id);
-      liveOfflineTrackIds = next;
+      library.markTrackOffline(track);
     },
     markTrackOnline: (trackId) => {
-      if (liveOfflineTrackIds.has(trackId)) {
-        const next = new Set(liveOfflineTrackIds);
-        next.delete(trackId);
-        liveOfflineTrackIds = next;
-      }
+      library.markTrackOnline(trackId);
     },
     clearActionError: () => {
       actionErrorMessage = null;
@@ -207,15 +174,6 @@
   let isPlaying = $derived(playback.isPlaying);
   let positionMs = $derived(playback.positionMs);
   let durationMs = $derived(playback.durationMs);
-  let onlineSiblingTrack = $derived<Track | null>(
-    activeTrack
-      ? (activeTracks.find(
-          (candidate) =>
-            candidate.id !== activeTrack.id &&
-            !offlineTrackIds.has(candidate.id),
-        ) ?? null)
-      : null,
-  );
   let mixer = $derived<MixerSettings>(
     preview ? preview.mixer : audioSettings.mixer,
   );
@@ -468,40 +426,6 @@
     persistTheme(mode);
   }
 
-  /**
-   * Library backup handlers for the settings modal's Library section. The
-   * pickers live here (not in the section) so preview mode never touches
-   * Tauri dialogs: in preview the handlers return fixture results, which
-   * simulates the section's confirmation/summary states with zero IPC. A
-   * dismissed picker resolves null — a clean no-op with no error surface.
-   * Post-import refreshes mirror the store's own sync plus the app-level
-   * track-map/offline refreshes every other library mutation performs.
-   */
-  async function handleExportLibrary(): Promise<string | null> {
-    if (preview) {
-      return 'practice-bench-library.json';
-    }
-    const path = await api.pickJsonSavePath({ title: 'Export library' });
-    if (path === null) {
-      return null;
-    }
-    await library.exportLibrary(path);
-    return path.split(/[/\\]/).pop() ?? path;
-  }
-
-  async function handleImportLibrary(): Promise<LibraryImportSummary | null> {
-    if (preview) {
-      return { songs_imported: 2, songs_skipped: 1 };
-    }
-    const path = await api.pickJsonOpenPath({ title: 'Import library' });
-    if (path === null) {
-      return null;
-    }
-    const summary = await library.importLibrary(path);
-    await Promise.all([syncAllSongTracks(), refreshOfflineStatus()]);
-    return summary;
-  }
-
   function exitMidiMapMode(restoreFocus = false): void {
     if (preview) {
       preview.exitMidiMapMode(restoreFocus);
@@ -666,75 +590,6 @@
     });
   }
 
-  async function syncAllSongTracks(): Promise<void> {
-    if (preview) {
-      return;
-    }
-    const seq = ++tracksSyncSeq;
-    const currentSongs = library.songs;
-    const existing = liveTracksBySongId;
-    const nextMap: Record<string, Track[]> = {};
-    if (library.activeSongId) {
-      nextMap[library.activeSongId] = [...library.tracks];
-    }
-    await Promise.all(
-      currentSongs.map(async (song) => {
-        if (song.id === library.activeSongId) {
-          return;
-        }
-        try {
-          const tracks = await api.listTracks(song.id);
-          nextMap[song.id] = tracks;
-        } catch {
-          if (existing[song.id]) {
-            nextMap[song.id] = existing[song.id];
-          }
-        }
-      }),
-    );
-    if (seq === tracksSyncSeq) {
-      liveTracksBySongId = nextMap;
-    }
-  }
-
-  async function refreshOfflineStatus(): Promise<void> {
-    if (preview) {
-      return;
-    }
-    const seq = ++offlineSyncSeq;
-    try {
-      const missingTracks = await api.listOfflineTracks();
-      if (seq === offlineSyncSeq) {
-        liveOfflineTrackIds = new Set(missingTracks.map((track) => track.id));
-      }
-    } catch {
-      // Ignore outside Tauri runtime.
-    }
-  }
-
-  async function refreshWorkspace(
-    preferredSongId?: string | null,
-  ): Promise<void> {
-    await refreshOfflineStatus();
-    await library.refresh(preferredSongId);
-    await syncAllSongTracks();
-  }
-
-  $effect(() => {
-    if (preview) {
-      return;
-    }
-    const songId = library.activeSongId;
-    const currentTracks = library.tracks;
-    if (songId) {
-      const existing = untrack(() => liveTracksBySongId);
-      liveTracksBySongId = {
-        ...existing,
-        [songId]: [...currentTracks],
-      };
-    }
-  });
-
   $effect(() => {
     if (preview) {
       return;
@@ -761,19 +616,6 @@
       }
       midiCapture.setArmed(armedTarget !== null);
     });
-  });
-
-  $effect(() => {
-    if (!confirmation || !confirmDialogEl) {
-      return;
-    }
-    if (!confirmDialogEl.open) {
-      if (typeof confirmDialogEl.showModal === 'function') {
-        confirmDialogEl.showModal();
-      } else {
-        confirmDialogEl.setAttribute('open', '');
-      }
-    }
   });
 
   onMount(() => {
@@ -859,7 +701,7 @@
     // Hydration-independent startup loads fire immediately, exactly as before
     // settings existed, so their error handling never races user actions.
     void Promise.allSettled([
-      refreshWorkspace(),
+      workspace.refreshWorkspace(),
       audioSettings.refreshOutputDevices(),
       audioSettings.syncDefaultOutput(),
     ]);
@@ -945,7 +787,7 @@
         isExternalDragOverStage = overStage;
       },
       onDrop: (paths, target) => {
-        void handleFileDrop(paths, target).catch(() => {});
+        void workspace.handleFileDrop(paths, target).catch(() => {});
       },
     });
 
@@ -955,13 +797,13 @@
       hasCheckpoints: () => checkpoints.length > 0,
       onMapModeKey: handleMapModeKeys,
       onImportAudio: () => {
-        void handleImportAudioDialog().catch(() => {});
+        void workspace.handleImportAudioDialog().catch(() => {});
       },
       onTogglePlayPause: () => {
         void handleTogglePlayPause().catch(() => {});
       },
       onAddCheckpoint: () => {
-        void handleAddCheckpoint().catch(() => {});
+        void workspace.handleAddCheckpoint().catch(() => {});
       },
       onRestartCheckpoint: () => {
         void handleTransportNav('restart').catch(() => {});
@@ -1009,96 +851,6 @@
     });
   });
 
-  async function handleFileDrop(
-    paths: string[],
-    target: DropTarget,
-  ): Promise<void> {
-    const plan = planAudioDrop(paths, target);
-    if (plan.kind === 'none') {
-      return;
-    }
-    clearAllErrors();
-    try {
-      if (plan.kind === 'import-songs') {
-        for (const path of plan.paths) {
-          await library.importSong({ path });
-        }
-      } else if (plan.kind === 'add-versions') {
-        for (const path of plan.paths) {
-          await library.addVersion({ songId: plan.songId, path });
-        }
-      }
-    } catch (error) {
-      recordUnexpectedError(error);
-    } finally {
-      await syncAllSongTracks();
-      await refreshOfflineStatus();
-    }
-  }
-
-  async function handleImportAudioDialog(songId?: string): Promise<void> {
-    if (preview) {
-      return;
-    }
-    try {
-      const paths = await api.pickAudioFiles({
-        multiple: true,
-        title: songId ? 'Add audio versions' : 'Import audio files',
-      });
-      if (paths.length === 0) {
-        return;
-      }
-      const target: DropTarget = songId
-        ? { kind: 'song', songId }
-        : { kind: 'library' };
-      await handleFileDrop(paths, target);
-    } catch (error) {
-      recordUnexpectedError(error);
-    }
-  }
-
-  function findTrackById(trackId: string): Track | null {
-    for (const songTracks of Object.values(tracksBySongId)) {
-      const found = songTracks.find((t) => t.id === trackId);
-      if (found) {
-        return found;
-      }
-    }
-    return null;
-  }
-
-  async function handleSelectTrack(trackId: string): Promise<void> {
-    if (preview) {
-      preview.selectTrack(trackId);
-      return;
-    }
-    const seq = ++trackSelectSeq;
-    const track = findTrackById(trackId);
-    if (!track) {
-      return;
-    }
-    clearAllErrors();
-    try {
-      if (track.song_id === library.activeSongId) {
-        await library.selectTrack(track.id);
-      } else {
-        cancelArmedCapture();
-        await api.setActiveTrack(track.song_id, track.id);
-        if (seq !== trackSelectSeq) {
-          return;
-        }
-        await library.refresh(track.song_id);
-      }
-      if (seq === trackSelectSeq) {
-        await syncAllSongTracks();
-      }
-    } catch (error) {
-      if (seq === trackSelectSeq) {
-        recordUnexpectedError(error);
-      }
-    }
-  }
-
   /**
    * Cancels any armed MIDI target and abandons pending capture input the
    * moment the song selection changes or Settings opens, so no binding
@@ -1117,156 +869,6 @@
     midiCapture.setArmed(false);
   }
 
-  async function handleSelectSong(songId: string): Promise<void> {
-    if (preview) {
-      preview.selectSong(songId);
-      return;
-    }
-    if (songId !== library.activeSongId) {
-      cancelArmedCapture();
-    }
-    const seq = ++trackSelectSeq;
-    clearAllErrors();
-    try {
-      await library.selectSong(songId);
-      if (seq === trackSelectSeq) {
-        await syncAllSongTracks();
-      }
-    } catch (error) {
-      if (seq === trackSelectSeq) {
-        recordUnexpectedError(error);
-      }
-    }
-  }
-
-  function openConfirmation(next: PendingConfirmation): void {
-    dialogReturnTarget =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    confirmation = next;
-  }
-
-  async function handleRenameSong(id: string, title: string): Promise<void> {
-    if (preview) {
-      preview.renameSong(id, title);
-      return;
-    }
-    clearAllErrors();
-    try {
-      await library.renameSong(id, title);
-      await syncAllSongTracks();
-    } catch (error) {
-      recordUnexpectedError(error);
-    }
-  }
-
-  async function handleRenameTrack(id: string, label: string): Promise<void> {
-    if (preview) {
-      preview.renameTrack(id, label);
-      return;
-    }
-    clearAllErrors();
-    try {
-      await library.renameTrack(id, label);
-      await syncAllSongTracks();
-    } catch (error) {
-      recordUnexpectedError(error);
-    }
-  }
-
-  async function handleMoveTrack(
-    trackId: string,
-    targetSongId: string,
-  ): Promise<void> {
-    if (preview) {
-      return;
-    }
-    clearAllErrors();
-    const track = findTrackById(trackId);
-    const sourceSong = songs.find((s) => s.id === track?.song_id) ?? null;
-    const targetSong = songs.find((s) => s.id === targetSongId) ?? null;
-    try {
-      await library.moveTrack({
-        trackId,
-        targetSongId,
-        confirmEmptySource: false,
-      });
-      await syncAllSongTracks();
-    } catch (error) {
-      const appErr = api.toAppError(error);
-      if (appErr.code === 'last_track_guard' && track) {
-        library.clearError();
-        openConfirmation({
-          kind: 'move-last-track',
-          track,
-          sourceSongTitle: sourceSong?.title ?? 'this song',
-          targetSongId,
-          targetSongTitle: targetSong?.title ?? 'the target song',
-        });
-      } else {
-        recordUnexpectedError(error);
-      }
-    }
-  }
-
-  async function handleDeleteTrack(trackId: string): Promise<void> {
-    if (preview) {
-      return;
-    }
-    clearAllErrors();
-    const track = findTrackById(trackId);
-    const song = songs.find((s) => s.id === track?.song_id) ?? null;
-    try {
-      await library.deleteTrack(trackId, false);
-      await syncAllSongTracks();
-    } catch (error) {
-      const appErr = api.toAppError(error);
-      if (appErr.code === 'last_track_guard' && track) {
-        library.clearError();
-        openConfirmation({
-          kind: 'delete-last-track',
-          track,
-          songTitle: song?.title ?? 'this song',
-        });
-      } else {
-        recordUnexpectedError(error);
-      }
-    }
-  }
-
-  async function handleDeleteSong(songId: string): Promise<void> {
-    if (preview) {
-      return;
-    }
-    if (songId === library.activeSongId) {
-      cancelArmedCapture();
-    }
-    clearAllErrors();
-    try {
-      await library.deleteSong(songId);
-      await syncAllSongTracks();
-    } catch (error) {
-      recordUnexpectedError(error);
-    }
-  }
-
-  async function handleChangeTrackBpm(
-    trackId: string,
-    bpm: number | null,
-  ): Promise<void> {
-    if (preview) {
-      return;
-    }
-    clearAllErrors();
-    try {
-      await library.setTrackDefaultBpm(trackId, bpm);
-      await syncAllSongTracks();
-    } catch (error) {
-      recordUnexpectedError(error);
-    }
-  }
-
   function handleSelectCheckpoint(cp: Checkpoint): Promise<void> {
     return playback.handleSelectCheckpoint(cp);
   }
@@ -1275,67 +877,6 @@
     kind: 'prev' | 'restart' | 'next',
   ): Promise<void> {
     return playback.handleTransportNav(kind);
-  }
-
-  async function handleAddCheckpoint(): Promise<void> {
-    if (!activeTrack || preview) {
-      return;
-    }
-    clearAllErrors();
-    try {
-      const count = checkpoints.length + 1;
-      const created = await library.addCheckpoint({
-        trackId: activeTrack.id,
-        name: `Checkpoint ${count}`,
-        timestampMs: Math.max(0, Math.round(playback.displayPositionMs)),
-        bpmOverride: null,
-        countInBeats: 4,
-        cueDuringPlayback: false,
-      });
-      playback.setSelectedCheckpointId(created.id);
-      await transport.syncMarkers(activeTrack.id);
-    } catch (error) {
-      recordUnexpectedError(error);
-    }
-  }
-
-  async function handleUpdateCheckpoint(
-    checkpointId: string,
-    patch: CheckpointPatch,
-  ): Promise<void> {
-    if (preview) {
-      return;
-    }
-    clearAllErrors();
-    try {
-      const updated = await library.updateCheckpoint({
-        checkpointId,
-        name: patch.name,
-        timestampMs: patch.timestampMs,
-        bpmOverride: patch.bpmOverride,
-        countInBeats: patch.countInBeats,
-        cueDuringPlayback: patch.cueDuringPlayback,
-      });
-      await transport.syncMarkers(updated.track_id);
-    } catch (error) {
-      recordUnexpectedError(error);
-    }
-  }
-
-  async function handleDeleteCheckpoint(checkpointId: string): Promise<void> {
-    if (preview) {
-      return;
-    }
-    clearAllErrors();
-    const trackId = activeTrack?.id ?? null;
-    try {
-      await library.deleteCheckpoint(checkpointId);
-      if (trackId) {
-        await transport.syncMarkers(trackId);
-      }
-    } catch (error) {
-      recordUnexpectedError(error);
-    }
   }
 
   function handleTogglePlayPause(): Promise<void> {
@@ -1427,123 +968,6 @@
   function handleSeek(targetMs: number): Promise<void> {
     return playback.handleSeek(targetMs);
   }
-
-  async function handleRetryOffline(): Promise<void> {
-    if (preview || !activeTrack) {
-      return;
-    }
-    clearAllErrors();
-    await refreshOfflineStatus();
-  }
-
-  async function handleRelocateActiveTrack(): Promise<void> {
-    if (preview || !activeTrack) {
-      return;
-    }
-    clearAllErrors();
-    let pickedPath = '';
-    try {
-      const paths = await api.pickAudioFiles({
-        multiple: false,
-        title: `Relocate "${activeTrack.label}"`,
-      });
-      const chosen = paths[0];
-      if (!chosen) {
-        return;
-      }
-      pickedPath = chosen;
-      await finishRelink(activeTrack, chosen, false);
-    } catch (error) {
-      const appErr = api.toAppError(error);
-      if (appErr.code === 'fingerprint_mismatch' && pickedPath) {
-        library.clearError();
-        const expected = activeTrack.fingerprint;
-        openConfirmation({
-          kind: 'relink-mismatch',
-          track: activeTrack,
-          newFilePath: pickedPath,
-          expectedFingerprint: expected.slice(0, 12),
-          actualFingerprint: appErr.message,
-        });
-      } else {
-        recordUnexpectedError(error);
-      }
-    }
-  }
-
-  async function finishRelink(
-    track: Track,
-    newPath: string,
-    allowFingerprintMismatch: boolean,
-  ): Promise<void> {
-    await library.relinkTrack({
-      trackId: track.id,
-      newPath,
-      allowFingerprintMismatch,
-    });
-    await Promise.all([syncAllSongTracks(), refreshOfflineStatus()]);
-    const sep = Math.max(newPath.lastIndexOf('/'), newPath.lastIndexOf('\\'));
-    if (sep > 0) {
-      const folder = newPath.slice(0, sep);
-      try {
-        const matches = await api.discoverSiblingRelinks(folder, track.id);
-        if (matches.length > 0) {
-          siblingRelinks = { folder, matches };
-        }
-      } catch {
-        // Optional sibling scan errors must not hide a completed relink.
-      }
-    }
-  }
-
-  async function handleConfirmDialogSubmit(): Promise<void> {
-    const pending = confirmation;
-    closeConfirmationDialog();
-    if (!pending) {
-      return;
-    }
-    clearAllErrors();
-    try {
-      if (pending.kind === 'delete-last-track') {
-        await library.deleteTrack(pending.track.id, true);
-        await syncAllSongTracks();
-      } else if (pending.kind === 'move-last-track') {
-        await library.moveTrack({
-          trackId: pending.track.id,
-          targetSongId: pending.targetSongId,
-          confirmEmptySource: true,
-        });
-        await syncAllSongTracks();
-      } else if (pending.kind === 'relink-mismatch') {
-        await finishRelink(pending.track, pending.newFilePath, true);
-      }
-    } catch (error) {
-      recordUnexpectedError(error);
-    }
-  }
-
-  function closeConfirmationDialog(): void {
-    confirmation = null;
-    if (confirmDialogEl) {
-      confirmDialogEl.returnValue = '';
-      if (confirmDialogEl.open) {
-        if (typeof confirmDialogEl.close === 'function') {
-          confirmDialogEl.close();
-        } else {
-          confirmDialogEl.removeAttribute('open');
-        }
-      }
-    }
-    if (dialogReturnTarget?.isConnected) {
-      dialogReturnTarget.focus();
-    } else {
-      const fallback = document.querySelector<HTMLElement>(
-        '#songs-rail button, .center-stage button',
-      );
-      fallback?.focus();
-    }
-    dialogReturnTarget = null;
-  }
 </script>
 
 <div class="app-shell">
@@ -1621,17 +1045,21 @@
           activeTrackId={activeTrack?.id ?? null}
           {offlineTrackIds}
           {externalDropSongId}
-          onSelectSong={(id) => void handleSelectSong(id).catch(() => {})}
-          onSelectTrack={(id) => void handleSelectTrack(id).catch(() => {})}
-          onRenameSong={handleRenameSong}
-          onRenameTrack={handleRenameTrack}
+          onSelectSong={(id) =>
+            void workspace.handleSelectSong(id).catch(() => {})}
+          onSelectTrack={(id) =>
+            void workspace.handleSelectTrack(id).catch(() => {})}
+          onRenameSong={(id, title) => workspace.handleRenameSong(id, title)}
+          onRenameTrack={(id, label) => workspace.handleRenameTrack(id, label)}
           onAddVersion={(id) =>
-            void handleImportAudioDialog(id).catch(() => {})}
-          onMoveTrack={handleMoveTrack}
-          onDeleteTrack={handleDeleteTrack}
-          onDeleteSong={handleDeleteSong}
+            void workspace.handleImportAudioDialog(id).catch(() => {})}
+          onMoveTrack={(trackId, targetSongId) =>
+            workspace.handleMoveTrack(trackId, targetSongId)}
+          onDeleteTrack={(trackId) => workspace.handleDeleteTrack(trackId)}
+          onDeleteSong={(songId) => workspace.handleDeleteSong(songId)}
           onRevealInFinder={handleRevealInFinder}
-          onImportAudio={() => void handleImportAudioDialog().catch(() => {})}
+          onImportAudio={() =>
+            void workspace.handleImportAudioDialog().catch(() => {})}
         />
       </div>
     {/if}
@@ -1653,7 +1081,8 @@
       {#if songs.length === 0 || !activeSong}
         <EmptyState
           isDragOver={isExternalDragOverStage}
-          onImportAudio={() => void handleImportAudioDialog().catch(() => {})}
+          onImportAudio={() =>
+            void workspace.handleImportAudioDialog().catch(() => {})}
           onConfigureMidi={handleConfigureMidi}
         />
       {:else}
@@ -1662,13 +1091,15 @@
           tracks={activeTracks}
           {activeTrack}
           {offlineTrackIds}
-          onSelectTrack={(id) => void handleSelectTrack(id).catch(() => {})}
-          onRenameTrack={handleRenameTrack}
+          onSelectTrack={(id) =>
+            void workspace.handleSelectTrack(id).catch(() => {})}
+          onRenameTrack={(id, label) => workspace.handleRenameTrack(id, label)}
           onAddVersion={(id) =>
-            void handleImportAudioDialog(id).catch(() => {})}
-          onDeleteTrack={handleDeleteTrack}
+            void workspace.handleImportAudioDialog(id).catch(() => {})}
+          onDeleteTrack={(trackId) => workspace.handleDeleteTrack(trackId)}
           onRevealInFinder={handleRevealInFinder}
-          onChangeTrackBpm={handleChangeTrackBpm}
+          onChangeTrackBpm={(trackId, bpm) =>
+            workspace.handleChangeTrackBpm(trackId, bpm)}
         />
 
         {#if isActiveTrackOffline && activeTrack}
@@ -1710,7 +1141,8 @@
                   type="button"
                   class="offline-switch-link"
                   title="Switch to {onlineSiblingTrack.label}"
-                  onclick={() => void handleSelectTrack(onlineSiblingTrack.id)}
+                  onclick={() =>
+                    void workspace.handleSelectTrack(onlineSiblingTrack.id)}
                 >
                   Switch to {onlineSiblingTrack.label}
                 </button>
@@ -1718,14 +1150,14 @@
               <button
                 type="button"
                 class="offline-retry-btn"
-                onclick={() => void handleRetryOffline()}
+                onclick={() => void workspace.handleRetryOffline()}
               >
                 Retry
               </button>
               <button
                 type="button"
                 class="offline-relocate-btn"
-                onclick={() => void handleRelocateActiveTrack()}
+                onclick={() => void workspace.handleRelocateActiveTrack()}
               >
                 Relocate file…
               </button>
@@ -1743,46 +1175,14 @@
               <button
                 type="button"
                 class="relink-all-btn"
-                onclick={async () => {
-                  const batch = siblingRelinks;
-                  if (!batch) {
-                    return;
-                  }
-                  clearAllErrors();
-                  const remaining: SiblingRelinkCandidate[] = [];
-                  try {
-                    for (const match of batch.matches) {
-                      try {
-                        await library.relinkTrack({
-                          trackId: match.track_id,
-                          newPath: match.matched_path,
-                          allowFingerprintMismatch: false,
-                        });
-                      } catch (error) {
-                        remaining.push(match);
-                        recordUnexpectedError(error);
-                      }
-                    }
-                    siblingRelinks =
-                      remaining.length > 0
-                        ? { folder: batch.folder, matches: remaining }
-                        : null;
-                  } finally {
-                    await Promise.all([
-                      syncAllSongTracks(),
-                      refreshOfflineStatus(),
-                    ]);
-                  }
-                }}
+                onclick={() => void workspace.handleRelinkAllSiblings()}
               >
                 Relink all
               </button>
               <button
                 type="button"
                 class="relink-dismiss-btn"
-                onclick={() => {
-                  siblingRelinks = null;
-                }}
+                onclick={() => workspace.dismissSiblingRelinks()}
               >
                 Dismiss
               </button>
@@ -1844,9 +1244,11 @@
             {durationMs}
             trackDefaultBpm={activeTrack?.default_bpm ?? null}
             onSelectCheckpoint={(cp) => void handleSelectCheckpoint(cp)}
-            onAddCheckpoint={handleAddCheckpoint}
-            onUpdateCheckpoint={handleUpdateCheckpoint}
-            onDeleteCheckpoint={handleDeleteCheckpoint}
+            onAddCheckpoint={() => workspace.handleAddCheckpoint()}
+            onUpdateCheckpoint={(checkpointId, patch) =>
+              workspace.handleUpdateCheckpoint(checkpointId, patch)}
+            onDeleteCheckpoint={(checkpointId) =>
+              workspace.handleDeleteCheckpoint(checkpointId)}
           />
         {/if}
       </div>
@@ -1990,75 +1392,18 @@
     onRefreshMidiPorts={preview ? () => {} : refreshMidiConnection}
     onChordWindowChange={handleChordWindowChange}
     onSelectTheme={handleSelectTheme}
-    onExportLibrary={handleExportLibrary}
-    onImportLibrary={handleImportLibrary}
+    onExportLibrary={() => workspace.handleExportLibrary()}
+    onImportLibrary={() => workspace.handleImportLibrary()}
     onClose={() => {
       settingsOpen = false;
     }}
   />
 
-  <dialog
-    bind:this={confirmDialogEl}
-    class="confirm-dialog"
-    aria-labelledby="confirm-dialog-title"
-    onclose={() => {
-      confirmation = null;
-    }}
-    oncancel={(event) => {
-      event.preventDefault();
-      closeConfirmationDialog();
-    }}
-  >
-    {#if confirmation}
-      <h1 id="confirm-dialog-title" class="dialog-title">
-        {#if confirmation.kind === 'delete-last-track'}
-          Remove "{confirmation.track.label}" and delete "{confirmation.songTitle}"?
-        {:else if confirmation.kind === 'move-last-track'}
-          Move "{confirmation.track.label}" to "{confirmation.targetSongTitle}"?
-        {:else}
-          Relink with a different audio file?
-        {/if}
-      </h1>
-      <p class="dialog-body">
-        {#if confirmation.kind === 'delete-last-track'}
-          This is the only version in "{confirmation.songTitle}". Removing it
-          will delete the empty song from your library without touching the
-          audio file on disk.
-        {:else if confirmation.kind === 'move-last-track'}
-          This is the only version in "{confirmation.sourceSongTitle}". Moving
-          it will delete the empty song "{confirmation.sourceSongTitle}".
-        {:else}
-          The selected file's audio fingerprint ({confirmation.expectedFingerprint}…)
-          differs ({confirmation.actualFingerprint}). Relinking keeps existing
-          checkpoints aligned to timestamps.
-        {/if}
-      </p>
-      <div class="dialog-actions">
-        <!-- svelte-ignore a11y_autofocus -->
-        <button
-          type="button"
-          class="dialog-cancel-btn"
-          autofocus
-          onclick={closeConfirmationDialog}
-        >
-          Cancel
-        </button>
-        <button
-          type="button"
-          class="dialog-confirm-btn"
-          onclick={() => void handleConfirmDialogSubmit()}
-        >
-          {#if confirmation.kind === 'delete-last-track'}
-            Remove and delete song
-          {:else if confirmation.kind === 'move-last-track'}
-            Move and delete empty song
-          {:else}
-            Relink anyway
-          {/if}
-        </button>
-      </div>
-    {/if}
-  </dialog>
+  <ConfirmDialog
+    {confirmation}
+    onCancel={workspace.cancelConfirmation}
+    onConfirm={(pending) => workspace.handleConfirmDialogSubmit(pending)}
+  />
 </div>
 
 <style>
@@ -2462,71 +1807,5 @@
     .bottom-output-dot.is-dispatch-pulsing {
       animation: none;
     }
-  }
-
-  .confirm-dialog[open] {
-    max-width: 420px;
-    max-height: calc(100dvh - 32px);
-    width: calc(100% - 32px);
-    overflow-y: auto;
-    padding: var(--space-lg);
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--color-border-strong);
-    background: var(--color-surface-elevated);
-    color: var(--color-ink-primary);
-    box-shadow: var(--shadow-popover);
-    overscroll-behavior: contain;
-  }
-
-  .confirm-dialog::backdrop {
-    background: rgba(0, 0, 0, 0.55);
-  }
-
-  :global(:root[data-theme='light']) .confirm-dialog::backdrop {
-    background: rgba(22, 24, 28, 0.35);
-  }
-
-  .dialog-title {
-    margin: 0 0 var(--space-sm);
-    font-size: var(--text-headline-md-size);
-    font-weight: 600;
-    color: var(--color-ink-primary);
-    overflow-wrap: anywhere;
-  }
-
-  .dialog-body {
-    margin: 0 0 var(--space-lg);
-    font-size: var(--text-body-sm-size);
-    line-height: var(--text-body-md-line);
-    color: var(--color-ink-muted);
-    overflow-wrap: anywhere;
-  }
-
-  .dialog-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: var(--space-sm);
-  }
-
-  .dialog-cancel-btn,
-  .dialog-confirm-btn {
-    height: 30px;
-    padding: 0 var(--space-md);
-    border-radius: var(--radius-sm);
-    font-size: var(--text-label-md-size);
-    cursor: pointer;
-  }
-
-  .dialog-cancel-btn {
-    border: 1px solid var(--color-border-subtle);
-    background: var(--color-surface-panel);
-    color: var(--color-ink-primary);
-  }
-
-  .dialog-confirm-btn {
-    border: 0;
-    background: var(--color-accent-error);
-    color: var(--color-accent-on-error);
-    font-weight: 600;
   }
 </style>
