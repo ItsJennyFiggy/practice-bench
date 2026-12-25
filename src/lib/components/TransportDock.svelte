@@ -36,7 +36,10 @@
     settingsOpen?: boolean;
     midiBoundActions?: readonly PracticeAction[];
     midiArmedAction?: string | null;
-    /** Active MIDI Trigger feedback (DESIGN.md — Active MIDI Trigger): the invoked control plus a sequence that re-fires the pulse on retrigger. */
+    /**
+     * Active MIDI Trigger feedback (DESIGN.md — Active MIDI Trigger): the
+     * invoked control plus a sequence that re-fires the pulse on retrigger.
+     */
     midiDispatchPulse?: {
       readonly action: PracticeAction;
       readonly seq: number;

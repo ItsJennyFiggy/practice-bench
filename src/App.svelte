@@ -542,9 +542,9 @@
    * pickers live here (not in the section) so preview mode never touches
    * Tauri dialogs: in preview the handlers return fixture results, which
    * simulates the section's confirmation/summary states with zero IPC. A
-   * dismissed picker resolves null — a clean no-op with no error surface. Post-import refreshes mirror the store's
-   * own sync plus the app-level track-map/offline refreshes every other
-   * library mutation performs.
+   * dismissed picker resolves null — a clean no-op with no error surface.
+   * Post-import refreshes mirror the store's own sync plus the app-level
+   * track-map/offline refreshes every other library mutation performs.
    */
   async function handleExportLibrary(): Promise<string | null> {
     if (previewState) {
@@ -1904,7 +1904,10 @@
     }
   }
 
-  /** Fires the Active MIDI Trigger feedback (DESIGN.md — Active MIDI Trigger) for a dispatched action. */
+  /**
+   * Fires the Active MIDI Trigger feedback (DESIGN.md — Active MIDI Trigger)
+   * for a dispatched action.
+   */
   function fireDispatchFeedback(action: PracticeAction): void {
     const binding = midiEffectiveBindings.find((b) => b.action === action);
     dispatchFeedback.fire(action, binding?.label ?? null);
@@ -2553,7 +2556,7 @@
       </div>
 
       {#if !midiMapOpen && midiConnectedPort !== null}
-        <!-- Normal-mode MIDI status (DESIGN.md — Bottom Action Bar live MIDI device status).
+        <!-- Normal-mode MIDI status (DESIGN.md — Layout, Bottom Contextual Action Bar).
              The dot is keyed on the feedback sequence so a retrigger
              re-fires the dispatch flash (DESIGN.md — Active MIDI Trigger). -->
         <div class="bottom-output bottom-midi-status">

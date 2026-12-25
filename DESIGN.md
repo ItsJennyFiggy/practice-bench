@@ -327,7 +327,7 @@ components:
 
 # PracticeBench Design System
 
-This file is the **single source of truth** for PracticeBench's visual tokens, layout contracts, component behavior, and accessibility guardrails. Production CSS custom properties live in `src/styles/tokens.css` (plus shared settings-row utilities in `src/styles/rows.css`). Sections below distinguish **Implemented (`v0.1.0+`)** behavior from **Planned Roadmap Specifications** so contributors never confuse future specs with shipped UI.
+This file is the **single source of truth** for PracticeBench's visual tokens, layout contracts, component behavior, and accessibility guardrails. Production CSS custom properties live in `src/styles/tokens.css` (plus shared settings-row utilities in `src/styles/rows.css`). Foundational sections mark planned tokens inline, while feature-level sections distinguish **Implemented (`v0.1.0+`)** behavior from **Planned Roadmap Specifications** so contributors never confuse future specs with shipped UI.
 
 ## Overview
 
@@ -372,7 +372,7 @@ Functional accents are strictly partitioned so each workflow owns one semantic s
 | `score-paper-dimmed` | `#D8D3C6` | `#D8D3C6` | Planned (v2.0) | Stage-dimmed PDF sheet music paper filter |
 | `score-paper-sepia` | `#F4EFE2` | `#F4EFE2` | Planned (v2.0) | Warm sepia PDF sheet music paper filter |
 
-Interactive controls intentionally use `border-subtle` (`#2A2E37` dark / `#D5D1C8` light) for low-glare studio chrome, while `border-control` (`#646D80` / `#767268`) is reserved for the empty-state dropzone, `Configure MIDI`, and empty-library `Import audio`. Worst-case contrast ratios above are measured against `surface-elevated` (`#1E2126`) in dark mode and `surface-panel` (`#ECEAE4`) in light mode, with playhead contrast measured against `#111214` (dark) and `#FFFFFF` (light).
+Interactive controls intentionally use `border-subtle` (`#2A2E37` dark / `#D5D1C8` light) to prioritize low-glare studio chrome over 3:1 control-border contrast, while `border-control` (`#646D80` / `#767268`) is reserved for the empty-state dropzone, `Configure MIDI`, and empty-library `Import audio`. Worst-case contrast ratios above are measured against `surface-elevated` (`#1E2126`) in dark mode and `surface-panel` (`#ECEAE4`) in light mode, with playhead contrast measured against `#111214` (dark) and `#FFFFFF` (light).
 
 Color-blindness guardrails: the moving playhead uses high-luminance neutral (`#F5F6F8` / `#16181C`) rather than red/vermilion so it never collapses perceptually into amber checkpoint flags under deuteranopia. Planned A–B loop (cerulean) and Speed Ramp (emerald) elements must always pair hue with shape/text (brackets, ascending ramp icon `↗`, and explicit `Pass N/M` copy) for tritanopia safety.
 
@@ -500,7 +500,7 @@ A `44px` full-song **Overview Scrubber** (showing all checkpoints as `6px` botto
 | **Playing** | Play swaps to Pause (`||`); smooth playhead sweep and ticking `timecode-hero`. | Current playhead checkpoint highlights with solid amber `16×16px` badge, `surface-hover`, and `2px` left amber rail. | `Space` pauses; `Restart checkpoint` (`R`) returns to active checkpoint start. |
 | **Count-In Active** | Procedural Rust clicks (`Woodblock`, `Soft`, `Digital`) count in before playback entry; pre-`0:00` count-ins show top-left `Count-in -00:XX.X` pill. | Playhead holds armed (or sweeps pre-roll) until beat 1 enters. | Completing count-in starts audio seamlessly; `Space` cancels immediately. |
 | **MIDI Map Listening** | Neutral charcoal canvas + `24px` `MIDI MAP MODE` strip + `15%` violet tint & `1px` outline on mappable nav controls; armed control shows `2px` violet ring. | Right `MIDI MAPPINGS` drawer expands armed row with `● Press key, chord, or pedal…`; docked `LIVE MIDI MONITOR` shows raw incoming events. | Press key, chord (`0–500 ms` window), or pedal to bind; `Esc` or `Done` exits. |
-| **Active MIDI Trigger** | `180ms` violet `box-shadow` pulse on invoked dock control (static ring under reduced motion) + bottom MIDI dot flash. | Bottom bar left slot momentarily echoes `<trigger> → <action>` without stealing keyboard focus. | Auto-decays in `180ms`. |
+| **Active MIDI Trigger** | `180ms` violet `box-shadow` pulse on invoked dock control (static ring under reduced motion) + bottom MIDI dot flash. | Bottom bar left slot momentarily echoes `<trigger> → <action>` (for example, `Sostenuto (CC66) → Play / Pause`) without stealing keyboard focus. | Auto-decays in `180ms`. |
 | **Offline / Missing Audio** | `40px` crimson-tinted banner beneath Stage Header with middle-truncated path; cached waveform dimmed to `30%`; Play disabled. | Offline Song/Version rows display a CVD-safe `≥ 12px` warning triangle; checkpoints remain readable and editable. | `Retry`, `Relocate file…` (with sibling relink toast), or conditional `Switch to <Version>`. |
 
 ---

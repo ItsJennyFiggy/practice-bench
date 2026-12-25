@@ -1,9 +1,9 @@
 import type { PracticeAction } from './api';
 
 /**
- * Active MIDI Trigger feedback window (DESIGN.md — Motion & Interaction State Contracts): the violet
- * pulse on the invoked control, the bottom MIDI status-dot flash, and the
- * action-bar echo all decay after 180ms.
+ * Active MIDI Trigger feedback window (DESIGN.md — Motion & Micro-interaction /
+ * Interaction State Contracts): the violet pulse on the invoked control, the
+ * bottom MIDI status-dot flash, and the action-bar echo all decay after 180ms.
  */
 export const MIDI_DISPATCH_FEEDBACK_MS = 180;
 
