@@ -446,7 +446,7 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
   const midiMap = mode === 'midi-map' ? createMidiMapPreviewState('s1') : null;
   // The workstation preview models a studio with the controller connected
   // and four bound transport triggers, so the normal-mode MIDI status block
-  // and the Active MIDI Trigger dispatch feedback (DESIGN.md:483) are
+  // and the Active MIDI Trigger dispatch feedback (DESIGN.md — Active MIDI Trigger) are
   // probe-able in a plain browser without a backend.
   const workstationMidi =
     mode === 'workstation'

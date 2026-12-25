@@ -36,7 +36,7 @@
     settingsOpen?: boolean;
     midiBoundActions?: readonly PracticeAction[];
     midiArmedAction?: string | null;
-    /** Active MIDI Trigger feedback (DESIGN.md:483): the invoked control plus a sequence that re-fires the pulse on retrigger. */
+    /** Active MIDI Trigger feedback (DESIGN.md — Active MIDI Trigger): the invoked control plus a sequence that re-fires the pulse on retrigger. */
     midiDispatchPulse?: {
       readonly action: PracticeAction;
       readonly seq: number;
@@ -313,7 +313,7 @@
 </script>
 
 <!--
-  Active MIDI Trigger pulse overlay (DESIGN.md:483). The span is keyed on the
+  Active MIDI Trigger pulse overlay (DESIGN.md — Active MIDI Trigger). The span is keyed on the
   feedback sequence, so a retrigger recreates it and the CSS animation
   re-fires instead of being swallowed as a duplicate; the invoked button
   itself is never recreated, so focus is preserved.
@@ -953,7 +953,7 @@
   }
 
   /*
-   * Active MIDI Trigger dispatch pulse (DESIGN.md:483): a 180ms violet ring
+   * Active MIDI Trigger dispatch pulse (DESIGN.md — Active MIDI Trigger): a 180ms violet ring
    * on the invoked control, drawn on an absolutely-positioned overlay span
    * so it never alters layout geometry or collides with the :focus-visible
    * outline. Outset ring for the solid amber Play/Pause, inset for the

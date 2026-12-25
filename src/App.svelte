@@ -296,7 +296,7 @@
   let settingsChordWindowMs = $derived(
     previewState ? previewState.chordWindowMs : midi.chordWindowMs,
   );
-  // Action-bar echo text for the active dispatch feedback (DESIGN.md:483):
+  // Action-bar echo text for the active dispatch feedback (DESIGN.md — Active MIDI Trigger):
   // the bottom bar's left slot momentarily shows the trigger instead of the
   // cursor readout, then reverts when the pulse decays.
   let dispatchEchoText = $derived(
@@ -1445,7 +1445,7 @@
     // shared preview-aware handler; every other shortcut stays
     // production-only because it drives the backend.
     // Dev-only probe hook for the Active MIDI Trigger feedback
-    // (DESIGN.md:483): keys 1–4 route the four dispatchable actions through
+    // (DESIGN.md — Active MIDI Trigger): keys 1–4 route the four dispatchable actions through
     // the real normal-mode dispatch path so the pulse, status-dot flash, and
     // action-bar echo are verifiable in a plain browser with zero IPC.
     const PREVIEW_DISPATCH_KEYS: Record<string, PracticeAction> = {
@@ -1904,7 +1904,7 @@
     }
   }
 
-  /** Fires the Active MIDI Trigger feedback (DESIGN.md:483) for a dispatched action. */
+  /** Fires the Active MIDI Trigger feedback (DESIGN.md — Active MIDI Trigger) for a dispatched action. */
   function fireDispatchFeedback(action: PracticeAction): void {
     const binding = midiEffectiveBindings.find((b) => b.action === action);
     dispatchFeedback.fire(action, binding?.label ?? null);
@@ -1922,7 +1922,7 @@
   // input; opening Settings separately cancels any armed learn capture
   // synchronously (cancelArmedCapture), so no binding commits while that
   // modal is open. Available routed actions also fire the Active MIDI
-  // Trigger feedback (DESIGN.md:483).
+  // Trigger feedback (DESIGN.md — Active MIDI Trigger).
   const dispatchMidiActions = (actions: readonly PracticeAction[]): void => {
     if (disposed || midiMapOpen || confirmation || settingsOpen) {
       return;
@@ -2480,7 +2480,7 @@
           <span>File unreachable — checkpoints preserved</span>
         </span>
       {:else if dispatchEchoText !== null}
-        <!-- Active MIDI Trigger echo (DESIGN.md:483): the left slot
+        <!-- Active MIDI Trigger echo (DESIGN.md — Active MIDI Trigger): the left slot
              momentarily shows the trigger instead of the cursor readout. -->
         <span class="cursor-readout tabular-nums">{dispatchEchoText}</span>
       {:else}
@@ -2553,9 +2553,9 @@
       </div>
 
       {#if !midiMapOpen && midiConnectedPort !== null}
-        <!-- Normal-mode MIDI status (DESIGN.md:448 live MIDI device status).
+        <!-- Normal-mode MIDI status (DESIGN.md — Bottom Action Bar live MIDI device status).
              The dot is keyed on the feedback sequence so a retrigger
-             re-fires the dispatch flash (DESIGN.md:483). -->
+             re-fires the dispatch flash (DESIGN.md — Active MIDI Trigger). -->
         <div class="bottom-output bottom-midi-status">
           {#key dispatchFeedback.current?.seq ?? 0}
             <span
@@ -3060,7 +3060,7 @@
 
   /*
    * Brief violet flash on the bottom MIDI status dot during a normal-mode
-   * dispatch (DESIGN.md:483). The base rule carries the static
+   * dispatch (DESIGN.md — Active MIDI Trigger). The base rule carries the static
    * high-contrast halo; the animation fades it out, and
    * prefers-reduced-motion kills the animation so the static halo is the
    * alternative rather than motion — mirroring the dock's armed-ring
