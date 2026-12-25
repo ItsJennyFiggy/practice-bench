@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import * as api from './lib/api';
   import type {
     Checkpoint,
@@ -34,6 +34,7 @@
   import { createMidiCaptureSession } from './lib/midi-capture';
   import type { MidiMapScope } from './lib/midi-learn';
   import { installNativeFileDrop } from './lib/native-file-drop';
+  import { createPlaybackController } from './lib/playback-controller.svelte';
   import {
     createPreviewSession,
     type PreviewSession,
@@ -51,10 +52,7 @@
     readStoredTheme,
     type ThemeMode,
   } from './lib/theme';
-  import {
-    advanceInterpolatedPosition,
-    middleTruncatePath,
-  } from './lib/waveform-math';
+  import { middleTruncatePath } from './lib/waveform-math';
 
   type PendingConfirmation =
     | {
@@ -125,9 +123,7 @@
   let midiMapScope = $state<MidiMapScope>(preview?.midiMap?.scope ?? 'global');
   let liveTracksBySongId = $state<Record<string, Track[]>>({});
   let liveOfflineTrackIds = $state<Set<string>>(new Set());
-  let liveSelectedCheckpointId = $state<string | null>(null);
   let hoverTimeMs = $state<number | null>(null);
-  let displayPositionMs = $state<number>(0);
   let isExternalDragOverStage = $state(false);
   let externalDropSongId = $state<string | null>(null);
   let siblingRelinks = $state<{
@@ -143,17 +139,11 @@
   let tracksSyncSeq = 0;
   let offlineSyncSeq = 0;
   let trackSelectSeq = 0;
-  let audioLoadSeq = 0;
-  let transportActionSeq = 0;
   // Set by the production onMount teardown; the dispatch gate reads it so no
   // transport action or dispatch feedback fires after the shell is disposed.
   let disposed = false;
-  let lastLoadedAudioKey: string | null = null;
   let lastSyncedMidiSongId: string | null | undefined = undefined;
   let captureArmedTarget: unknown = undefined;
-  let rafId: number | null = null;
-  let lastFrameAt = 0;
-  let lastPollAt = 0;
 
   $effect.pre(() => {
     applyTheme(document.documentElement, theme);
@@ -165,9 +155,6 @@
   );
   let offlineTrackIds = $derived<Set<string>>(
     preview ? preview.offlineTrackIds : liveOfflineTrackIds,
-  );
-  let selectedCheckpointId = $derived<string | null>(
-    preview ? preview.selectedCheckpointId : liveSelectedCheckpointId,
   );
   let activeSong = $derived<Song | null>(
     preview ? preview.activeSong : library.activeSong,
@@ -181,33 +168,45 @@
   let checkpoints = $derived<Checkpoint[]>(
     preview ? preview.checkpoints : [...library.checkpoints],
   );
-  let isActiveTrackOffline = $derived(
-    preview
-      ? preview.isActiveTrackOffline
-      : activeTrack !== null && offlineTrackIds.has(activeTrack.id),
-  );
-  let isTrackReady = $derived(
-    preview
-      ? preview.isTrackReady
-      : activeTrack !== null &&
-          !isActiveTrackOffline &&
-          !transport.loading &&
-          transport.trackId === activeTrack.id,
-  );
-  let waveform = $derived(
-    preview ? preview.waveform : isTrackReady ? transport.waveform : null,
-  );
-  let isPlaying = $derived(preview ? preview.isPlaying : transport.isPlaying);
-  let positionMs = $derived(preview ? preview.positionMs : displayPositionMs);
-  let durationMs = $derived(
-    preview
-      ? preview.durationMs
-      : !isTrackReady
-        ? 0
-        : transport.durationMs > 0
-          ? transport.durationMs
-          : (transport.waveform?.duration_ms ?? 0),
-  );
+
+  const playback = createPlaybackController({
+    transport,
+    preview,
+    getActiveTrack: () => activeTrack,
+    getCheckpoints: () => checkpoints,
+    isTrackOffline: (trackId) => liveOfflineTrackIds.has(trackId),
+    markTrackOffline: (track) => {
+      const next = new Set(liveOfflineTrackIds);
+      next.add(track.id);
+      liveOfflineTrackIds = next;
+    },
+    markTrackOnline: (trackId) => {
+      if (liveOfflineTrackIds.has(trackId)) {
+        const next = new Set(liveOfflineTrackIds);
+        next.delete(trackId);
+        liveOfflineTrackIds = next;
+      }
+    },
+    clearActionError: () => {
+      actionErrorMessage = null;
+    },
+    setActionError: (message) => {
+      actionErrorMessage = message;
+    },
+    recordUnexpectedError,
+  });
+  playback.start();
+  onDestroy(() => {
+    playback.dispose();
+  });
+
+  let selectedCheckpointId = $derived(playback.selectedCheckpointId);
+  let isActiveTrackOffline = $derived(playback.isActiveTrackOffline);
+  let isTrackReady = $derived(playback.isTrackReady);
+  let waveform = $derived(playback.waveform);
+  let isPlaying = $derived(playback.isPlaying);
+  let positionMs = $derived(playback.positionMs);
+  let durationMs = $derived(playback.durationMs);
   let onlineSiblingTrack = $derived<Track | null>(
     activeTrack
       ? (activeTracks.find(
@@ -713,63 +712,6 @@
     }
   }
 
-  async function syncActiveTrackAudio(track: Track | null): Promise<void> {
-    if (preview) {
-      return;
-    }
-    const seq = ++audioLoadSeq;
-    transportActionSeq += 1;
-    if (!track) {
-      await transport.unloadTrack().catch(() => {});
-      if (seq === audioLoadSeq) {
-        displayPositionMs = 0;
-        liveSelectedCheckpointId = null;
-      }
-      return;
-    }
-
-    if (liveOfflineTrackIds.has(track.id)) {
-      await transport.unloadTrack().catch(() => {});
-      if (seq === audioLoadSeq) {
-        displayPositionMs = 0;
-      }
-      return;
-    }
-
-    try {
-      await transport.loadTrack(track.id);
-      if (seq === audioLoadSeq) {
-        displayPositionMs = transport.positionMs;
-        actionErrorMessage = null;
-        if (liveOfflineTrackIds.has(track.id)) {
-          const next = new Set(liveOfflineTrackIds);
-          next.delete(track.id);
-          liveOfflineTrackIds = next;
-        }
-      }
-    } catch (error) {
-      if (seq === audioLoadSeq) {
-        const appErr = api.toAppError(error);
-        if (appErr.code === 'io' || appErr.code === 'not_found') {
-          transport.clearError();
-          const next = new Set(liveOfflineTrackIds);
-          next.add(track.id);
-          liveOfflineTrackIds = next;
-          await transport.unloadTrack().catch(() => {});
-          if (seq === audioLoadSeq) {
-            displayPositionMs = 0;
-          }
-        } else {
-          await transport.unloadTrack().catch(() => {});
-          if (seq === audioLoadSeq) {
-            displayPositionMs = 0;
-            actionErrorMessage = appErr.message;
-          }
-        }
-      }
-    }
-  }
-
   async function refreshWorkspace(
     preferredSongId?: string | null,
   ): Promise<void> {
@@ -819,97 +761,6 @@
       }
       midiCapture.setArmed(armedTarget !== null);
     });
-  });
-
-  $effect(() => {
-    if (preview) {
-      return;
-    }
-    const matchingTrack = activeTrack;
-    const offline = isActiveTrackOffline;
-    const nextKey = matchingTrack
-      ? `${matchingTrack.id}:${matchingTrack.file_path}:${offline}`
-      : null;
-    if (nextKey === lastLoadedAudioKey) {
-      return;
-    }
-    lastLoadedAudioKey = nextKey;
-    untrack(() => {
-      void syncActiveTrackAudio(matchingTrack);
-    });
-  });
-
-  $effect(() => {
-    if (preview) {
-      return;
-    }
-    const currentSelected = untrack(() => liveSelectedCheckpointId);
-    if (
-      checkpoints.length > 0 &&
-      !checkpoints.some((cp) => cp.id === currentSelected)
-    ) {
-      liveSelectedCheckpointId = checkpoints[0].id;
-    } else if (checkpoints.length === 0 && currentSelected !== null) {
-      liveSelectedCheckpointId = null;
-    }
-  });
-
-  $effect(() => {
-    if (preview || !isTrackReady) {
-      return;
-    }
-    const snapshotPosition = transport.positionMs;
-    if (!isPlaying) {
-      displayPositionMs = snapshotPosition;
-    }
-  });
-
-  $effect(() => {
-    if (preview || !isPlaying || !isTrackReady) {
-      if (rafId !== null) {
-        cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-      return;
-    }
-    lastFrameAt = performance.now();
-    lastPollAt = lastFrameAt;
-    let cancelled = false;
-
-    const step = (now: number) => {
-      if (cancelled) {
-        return;
-      }
-      const deltaMs = now - lastFrameAt;
-      lastFrameAt = now;
-      displayPositionMs = advanceInterpolatedPosition(
-        displayPositionMs,
-        deltaMs,
-        isPlaying,
-        durationMs,
-      );
-      if (now - lastPollAt >= 200) {
-        lastPollAt = now;
-        const pollSeq = transportActionSeq;
-        void transport
-          .syncSnapshot()
-          .then((snapshot) => {
-            if (!cancelled && snapshot && pollSeq === transportActionSeq) {
-              displayPositionMs = snapshot.position_ms;
-            }
-          })
-          .catch(() => {});
-      }
-      rafId = requestAnimationFrame(step);
-    };
-    rafId = requestAnimationFrame(step);
-    return () => {
-      cancelled = true;
-      if (rafId !== null) {
-        cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-    };
   });
 
   $effect(() => {
@@ -1416,50 +1267,14 @@
     }
   }
 
-  async function handleSelectCheckpoint(cp: Checkpoint): Promise<void> {
-    if (preview) {
-      preview.selectCheckpoint(cp);
-      return;
-    }
-    liveSelectedCheckpointId = cp.id;
-    if (!isTrackReady) {
-      return;
-    }
-    const seq = ++transportActionSeq;
-    try {
-      const snap = await transport.jumpToCheckpoint(cp.id);
-      if (snap && seq === transportActionSeq) {
-        displayPositionMs = snap.position_ms;
-      }
-    } catch (error) {
-      recordUnexpectedError(error);
-    }
+  function handleSelectCheckpoint(cp: Checkpoint): Promise<void> {
+    return playback.handleSelectCheckpoint(cp);
   }
 
-  async function handleTransportNav(
+  function handleTransportNav(
     kind: 'prev' | 'restart' | 'next',
   ): Promise<void> {
-    if (!isTrackReady || checkpoints.length === 0) {
-      return;
-    }
-    if (preview) {
-      preview.transportNav(kind);
-      return;
-    }
-    const seq = ++transportActionSeq;
-    try {
-      const snap =
-        kind === 'prev'
-          ? await transport.previousCheckpoint()
-          : kind === 'next'
-            ? await transport.nextCheckpoint()
-            : await transport.restartCheckpoint();
-      if (snap && seq === transportActionSeq) {
-        displayPositionMs = snap.position_ms;
-      }
-    } catch (error) {
-      recordUnexpectedError(error);
-    }
+    return playback.handleTransportNav(kind);
   }
 
   async function handleAddCheckpoint(): Promise<void> {
@@ -1472,12 +1287,12 @@
       const created = await library.addCheckpoint({
         trackId: activeTrack.id,
         name: `Checkpoint ${count}`,
-        timestampMs: Math.max(0, Math.round(displayPositionMs)),
+        timestampMs: Math.max(0, Math.round(playback.displayPositionMs)),
         bpmOverride: null,
         countInBeats: 4,
         cueDuringPlayback: false,
       });
-      liveSelectedCheckpointId = created.id;
+      playback.setSelectedCheckpointId(created.id);
       await transport.syncMarkers(activeTrack.id);
     } catch (error) {
       recordUnexpectedError(error);
@@ -1523,23 +1338,8 @@
     }
   }
 
-  async function handleTogglePlayPause(): Promise<void> {
-    if (!isTrackReady) {
-      return;
-    }
-    if (preview) {
-      preview.togglePlayPause();
-      return;
-    }
-    const seq = ++transportActionSeq;
-    try {
-      const snap = await transport.togglePlayPause();
-      if (snap && seq === transportActionSeq) {
-        displayPositionMs = snap.position_ms;
-      }
-    } catch (error) {
-      recordUnexpectedError(error);
-    }
+  function handleTogglePlayPause(): Promise<void> {
+    return playback.handleTogglePlayPause();
   }
 
   /**
@@ -1624,23 +1424,8 @@
     }
   };
 
-  async function handleSeek(targetMs: number): Promise<void> {
-    if (!isTrackReady) {
-      return;
-    }
-    if (preview) {
-      preview.seek(targetMs);
-      return;
-    }
-    const seq = ++transportActionSeq;
-    try {
-      const snap = await transport.seekMs(targetMs);
-      if (snap && seq === transportActionSeq) {
-        displayPositionMs = snap.position_ms;
-      }
-    } catch (error) {
-      recordUnexpectedError(error);
-    }
+  function handleSeek(targetMs: number): Promise<void> {
+    return playback.handleSeek(targetMs);
   }
 
   async function handleRetryOffline(): Promise<void> {
