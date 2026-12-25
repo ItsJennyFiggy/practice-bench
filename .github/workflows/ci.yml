@@ -12,6 +12,7 @@ on:
       - 'src/**'
       - 'e2e/**'
       - 'public/**'
+      - 'scripts/**'
       - 'shared/**'
       - 'src-tauri/**'
       - 'index.html'
@@ -75,7 +76,7 @@ jobs:
                 RUST=true
                 FRONTEND=true
                 ;;
-              src/*|e2e/*|public/*|index.html|vite.config.*|vitest.config.*|playwright.config.*|svelte.config.*|tsconfig*.json)
+              src/*|e2e/*|public/*|scripts/*|index.html|vite.config.*|vitest.config.*|playwright.config.*|svelte.config.*|tsconfig*.json)
                 FRONTEND=true
                 ;;
             esac

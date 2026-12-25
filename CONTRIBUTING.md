@@ -20,14 +20,16 @@
 
 ## Local Checks
 
-Verify changes locally before opening a PR:
+Verify changes locally before opening a PR (run `npm run build` before `cargo check --features custom-protocol` so `dist/` exists):
 
 ```sh
-cargo fmt --manifest-path src-tauri/Cargo.toml --check
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
-cargo test --manifest-path src-tauri/Cargo.toml --locked
 npm run format:check
 npm run check
 npm test
 npm run build
+npm run test:e2e
+cargo fmt --manifest-path src-tauri/Cargo.toml --check
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml --locked
+cargo check --manifest-path src-tauri/Cargo.toml --locked --features custom-protocol
 ```

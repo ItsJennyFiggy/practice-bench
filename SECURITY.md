@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-PracticeBench is in pre-release `v0.1` development on `main`. Security fixes apply to the latest commit on `main`.
+PracticeBench supports the latest tagged release (`v0.1.0+`) and the latest commit on `main`. Security fixes are shipped on `main` and included in the next release.
 
 ## Reporting a Vulnerability
 

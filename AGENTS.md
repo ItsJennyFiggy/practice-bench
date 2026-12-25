@@ -10,7 +10,7 @@
 ## Module Boundaries
 
 - Enforce strict separation across `src-tauri/src/{audio,midi,library,commands}` and `src/lib/api.ts` (see `ARCHITECTURE.md`).
-- Whenever adding or renaming a Rust `AppErrorCode`, update `shared/ipc-error-codes.json` and `src/lib/api.ts` (enforced by both `cargo test` and `npm test`).
+- Whenever adding or renaming a Rust `AppErrorCode`, update `shared/ipc-error-codes.json` and `src/lib/api.ts` (enforced by both `cargo test` and `npm test`). Keep `shared/chord-window-contract.json` and `src-tauri/tests/ipc_command_contract.rs` synchronized whenever MIDI chord-window bounds or registered IPC command names change.
 
 ## PR Craft & Readability
 
