@@ -6,7 +6,11 @@ import type {
   ClickSound,
   MixerSettings,
 } from '../api';
-import { DEFAULT_CUE_VOLUME, DEFAULT_TRACK_VOLUME } from '../settings-contract';
+import {
+  DEFAULT_CLICK_SOUND,
+  DEFAULT_CUE_VOLUME,
+  DEFAULT_TRACK_VOLUME,
+} from '../settings-contract';
 
 export type AudioSettingsApi = Pick<
   typeof api,
@@ -47,7 +51,7 @@ export class AudioSettingsStore {
   };
 
   mixer = $state.raw<Readonly<MixerSettings>>({ ...DEFAULT_MIXER_SETTINGS });
-  clickSound = $state<ClickSound>('Woodblock');
+  clickSound = $state<ClickSound>(DEFAULT_CLICK_SOUND);
   outputDevices = $state.raw<readonly AudioOutputDeviceInfo[]>([]);
   preferredDevice = $state<string | null>(null);
   activeOutput = $state.raw<AudioStreamInfo | null>(null);

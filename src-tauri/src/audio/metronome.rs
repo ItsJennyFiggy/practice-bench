@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 const CLICK_DURATION_SECS: f32 = 0.03;
 
 /// Procedural metronome timbre options synthesized directly in Rust.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClickSound {
+    #[default]
     Woodblock,
     Soft,
     Digital,

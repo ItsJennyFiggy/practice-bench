@@ -1,3 +1,5 @@
+import type { ClickSound } from './api';
+
 /**
  * Persisted-settings contract for the `app_settings` table.
  *
@@ -6,8 +8,9 @@
  * rules that decide when a persisted value is trusted; the Rust `midi`
  * module owns the chord-window range enforcement at the IPC boundary. The
  * constants below mirror `MIN/MAX/DEFAULT_CHORD_WINDOW_MS` in
- * `src-tauri/src/midi/matcher.rs`; both sides are checked against
- * `shared/chord-window-contract.json` by sync tests (`npm test` and
+ * `src-tauri/src/midi/matcher.rs` and factory defaults in Rust `audio` and
+ * `midi`; both sides are checked against `shared/chord-window-contract.json`
+ * and `shared/factory-defaults.json` by sync tests (`npm test` and
  * `cargo test`), so drift fails loudly instead of degrading silently.
  */
 
@@ -20,21 +23,25 @@ export const SETTINGS_KEYS = {
 
 /**
  * Chord-window bounds in milliseconds — keep synchronized with
- * `shared/chord-window-contract.json` and Rust `midi::matcher` (enforced by
- * the sync tests on both sides).
+ * `shared/chord-window-contract.json`, `shared/factory-defaults.json` (for
+ * `DEFAULT_CHORD_WINDOW_MS`), and Rust `midi::matcher` (enforced by the sync
+ * tests on both sides).
  */
 export const MIN_CHORD_WINDOW_MS = 0;
 export const MAX_CHORD_WINDOW_MS = 500;
 export const DEFAULT_CHORD_WINDOW_MS = 80;
 
 /**
- * Factory defaults for the persisted practice default volumes (0–1 gain).
- * The session mixer starts from the same values (`DEFAULT_MIXER_SETTINGS`
- * in the audio-settings store imports these), and startup applies the
- * persisted defaults over them.
+ * Factory defaults for the persisted practice default volumes (0–1 gain)
+ * and the session metronome click sound — keep synchronized with
+ * `shared/factory-defaults.json` and Rust `audio::metronome` (enforced by
+ * the sync tests on both sides). The session mixer starts from the same
+ * volume values (`DEFAULT_MIXER_SETTINGS` in the audio-settings store
+ * imports these), and startup applies the persisted defaults over them.
  */
 export const DEFAULT_TRACK_VOLUME = 1;
 export const DEFAULT_CUE_VOLUME = 0.8;
+export const DEFAULT_CLICK_SOUND: ClickSound = 'Woodblock';
 
 /**
  * Parses a persisted chord window. The encoding is a base-10 integer string

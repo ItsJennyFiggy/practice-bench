@@ -1,10 +1,10 @@
 import type { MidiEvent, MidiTrigger } from './api';
 
 /**
- * Fixed CC value that counts as "pressed" for live learn capture, matching the
- * Rust matcher's `DEFAULT_CC_THRESHOLD`.
+ * Fixed CC value that counts as "pressed" for live learn capture, matching
+ * `shared/factory-defaults.json` and the Rust matcher's `DEFAULT_CC_THRESHOLD`.
  */
-const CAPTURE_CC_THRESHOLD = 64;
+export const CAPTURE_CC_THRESHOLD = 64;
 
 interface MidiCaptureSessionOptions {
   /** Current chord simultaneity window; read lazily so live changes apply. */
