@@ -1,8 +1,10 @@
 //! Contract pin keeping Rust factory defaults synchronized with
 //! `shared/factory-defaults.json` and `shared/chord-window-contract.json`.
 //! The frontend sync test (`src/lib/settings-contract.test.ts`) checks the
-//! same JSON file, so a one-sided default edit fails `cargo test` and
-//! `npm test`.
+//! same JSON file, so a one-sided default edit fails the suite on the edited
+//! side (`cargo test` for Rust edits, `npm test` for TypeScript edits), while
+//! editing `shared/chord-window-contract.json` fails both via the cross-JSON
+//! check.
 
 use practice_bench_lib::audio::{ClickSound, MixerSettings};
 use practice_bench_lib::midi::{DEFAULT_CC_THRESHOLD, DEFAULT_CHORD_WINDOW_MS};
@@ -70,6 +72,7 @@ fn rust_factory_defaults_match_the_shared_contract() {
         DEFAULT_CC_THRESHOLD, contract.cc_threshold,
         "DEFAULT_CC_THRESHOLD diverged from shared/factory-defaults.json"
     );
+    // Theme is frontend-owned (no Rust constant); only verify the allowed value domain.
     assert!(
         matches!(contract.theme.as_str(), "dark" | "light"),
         "shared/factory-defaults.json theme must be \"dark\" or \"light\", got {:?}",

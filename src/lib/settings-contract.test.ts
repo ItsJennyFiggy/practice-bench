@@ -15,8 +15,9 @@ import {
 import {
   AudioSettingsStore,
   DEFAULT_MIXER_SETTINGS,
+  type AudioSettingsApi,
 } from './stores/audio-settings.svelte';
-import { SettingsStore } from './stores/settings.svelte';
+import { SettingsStore, type SettingsStoreApi } from './stores/settings.svelte';
 import { DEFAULT_THEME, readStoredTheme, resolveTheme } from './theme';
 
 describe('chord-window contract', () => {
@@ -31,6 +32,17 @@ describe('chord-window contract', () => {
 
 describe('factory-defaults contract', () => {
   it('matches the shared factory-defaults contract enforced by Rust and TypeScript', () => {
+    expect(Object.keys(factoryDefaults).sort()).toEqual([
+      'ccThreshold',
+      'chordWindowMs',
+      'clickSound',
+      'cueMuted',
+      'cueVolume',
+      'theme',
+      'trackMuted',
+      'trackVolume',
+    ]);
+
     expect(DEFAULT_TRACK_VOLUME).toBe(factoryDefaults.trackVolume);
     expect(DEFAULT_CUE_VOLUME).toBe(factoryDefaults.cueVolume);
     expect(DEFAULT_CLICK_SOUND).toBe(factoryDefaults.clickSound);
@@ -49,7 +61,22 @@ describe('factory-defaults contract', () => {
       cue_muted: factoryDefaults.cueMuted,
     });
 
-    const audioSettings = new AudioSettingsStore();
+    const unexpected = (name: string) => async () => {
+      throw new Error(`Unexpected ${name} call`);
+    };
+    const audioApi = {
+      setMixer: unexpected('setMixer'),
+      setClickSound: unexpected('setClickSound'),
+      listAudioOutputDevices: unexpected('listAudioOutputDevices'),
+      selectAudioOutputDevice: unexpected('selectAudioOutputDevice'),
+    } satisfies AudioSettingsApi;
+    const settingsApi = {
+      listSettings: unexpected('listSettings'),
+      setSetting: unexpected('setSetting'),
+      deleteSetting: unexpected('deleteSetting'),
+    } satisfies SettingsStoreApi;
+
+    const audioSettings = new AudioSettingsStore(audioApi);
     expect(audioSettings.mixer).toEqual({
       track_volume: factoryDefaults.trackVolume,
       cue_volume: factoryDefaults.cueVolume,
@@ -58,7 +85,7 @@ describe('factory-defaults contract', () => {
     });
     expect(audioSettings.clickSound).toBe(factoryDefaults.clickSound);
 
-    const settings = new SettingsStore();
+    const settings = new SettingsStore(settingsApi);
     expect(settings.chordWindowMs).toBe(factoryDefaults.chordWindowMs);
     expect(settings.defaultTrackVolume).toBe(factoryDefaults.trackVolume);
     expect(settings.defaultCueVolume).toBe(factoryDefaults.cueVolume);
