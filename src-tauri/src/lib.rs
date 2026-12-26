@@ -3,6 +3,8 @@ pub mod commands;
 pub mod library;
 pub mod midi;
 
+use std::sync::Arc;
+
 use tauri::Manager;
 
 /// Launches the PracticeBench Tauri application.
@@ -13,6 +15,16 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             let state = commands::AppState::open_in_dir(&data_dir)?;
             app.manage(state);
+
+            let midi_app_handle = app.handle().clone();
+            let midi_watcher = midi::MidiDeviceWatcher::start(Arc::new(move || {
+                if let Some(state) = midi_app_handle.try_state::<commands::AppState>() {
+                    commands::midi::handle_midi_topology_change(&midi_app_handle, &state);
+                }
+            }))
+            .ok();
+            app.manage(midi_watcher);
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

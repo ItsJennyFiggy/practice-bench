@@ -1707,4 +1707,129 @@ describe('App MIDI session, dispatch, startup, and hot-plug behavior', () => {
       expect(apiMocks.listMidiPorts).not.toHaveBeenCalled();
     });
   });
+
+  describe('MIDI topology change notifications', () => {
+    it('when a MIDI topology change notification arrives, immediately refreshes ports, reconciles connection, and updates status without waiting for the background poll', async () => {
+      vi.useFakeTimers();
+      let emitTopologyChange!: () => void;
+      apiMocks.onMidiTopologyChanged.mockImplementation(
+        async (handler: () => void) => {
+          emitTopologyChange = handler;
+          return () => {};
+        },
+      );
+
+      mounted = mount(App, { target });
+      flushSync();
+      await vi.waitFor(() => {
+        expect(apiMocks.onMidiTopologyChanged).toHaveBeenCalledTimes(1);
+        expect(apiMocks.getMidiStatus).toHaveBeenCalledTimes(1);
+      });
+      await vi.advanceTimersByTimeAsync(0);
+
+      apiMocks.listMidiPorts.mockClear();
+      apiMocks.reconcileMidiPorts.mockClear();
+      apiMocks.getMidiStatus.mockClear();
+
+      const connected = {
+        Connected: { port_name: 'Roland FP-60X' },
+      } as const;
+      apiMocks.listMidiPorts.mockResolvedValue(['Roland FP-60X', 'KeyLab 61']);
+      apiMocks.reconcileMidiPorts.mockResolvedValue(connected);
+      apiMocks.getMidiStatus.mockResolvedValue({
+        status: connected,
+        preferred_port: 'Roland FP-60X',
+        monitor_entries: [],
+      });
+
+      emitTopologyChange();
+
+      await vi.waitFor(() => {
+        expect(apiMocks.listMidiPorts).toHaveBeenCalledTimes(1);
+        expect(apiMocks.reconcileMidiPorts).toHaveBeenCalledTimes(1);
+        expect(apiMocks.getMidiStatus).toHaveBeenCalledTimes(1);
+        expect(target.textContent).toContain('Roland FP-60X');
+      });
+    });
+
+    it('when the window closes, unsubscribes from MIDI topology change notifications and triggers no refresh on late events', async () => {
+      let emitTopologyChange!: () => void;
+      const unlisten = vi.fn();
+      apiMocks.onMidiTopologyChanged.mockImplementation(
+        async (handler: () => void) => {
+          emitTopologyChange = handler;
+          return unlisten;
+        },
+      );
+
+      mounted = mount(App, { target });
+      flushSync();
+      await vi.waitFor(() => {
+        expect(apiMocks.onMidiTopologyChanged).toHaveBeenCalledTimes(1);
+        expect(apiMocks.getMidiStatus).toHaveBeenCalledTimes(1);
+      });
+
+      // Positive control: topology notification refreshes while mounted.
+      apiMocks.listMidiPorts.mockClear();
+      emitTopologyChange();
+      await vi.waitFor(() => {
+        expect(apiMocks.listMidiPorts).toHaveBeenCalledTimes(1);
+      });
+
+      apiMocks.listMidiPorts.mockClear();
+      apiMocks.reconcileMidiPorts.mockClear();
+      apiMocks.getMidiStatus.mockClear();
+
+      if (mounted) {
+        unmount(mounted);
+        mounted = null;
+      }
+
+      expect(unlisten).toHaveBeenCalledTimes(1);
+
+      emitTopologyChange();
+      await waitOutMidiHazardWindow();
+      expect(apiMocks.listMidiPorts).not.toHaveBeenCalled();
+      expect(apiMocks.reconcileMidiPorts).not.toHaveBeenCalled();
+      expect(apiMocks.getMidiStatus).not.toHaveBeenCalled();
+    });
+
+    it('when the window closes while the MIDI topology subscription is still pending, unsubscribes once it resolves and triggers no refresh', async () => {
+      let emitTopologyChange!: () => void;
+      const pendingListen = deferred<() => void>();
+      const unlisten = vi.fn();
+      apiMocks.onMidiTopologyChanged.mockImplementation(
+        (handler: () => void) => {
+          emitTopologyChange = handler;
+          return pendingListen.promise;
+        },
+      );
+
+      mounted = mount(App, { target });
+      flushSync();
+      await vi.waitFor(() => {
+        expect(apiMocks.onMidiTopologyChanged).toHaveBeenCalledTimes(1);
+      });
+
+      if (mounted) {
+        unmount(mounted);
+        mounted = null;
+      }
+
+      apiMocks.listMidiPorts.mockClear();
+      apiMocks.reconcileMidiPorts.mockClear();
+      apiMocks.getMidiStatus.mockClear();
+
+      pendingListen.resolve(unlisten);
+      await vi.waitFor(() => {
+        expect(unlisten).toHaveBeenCalledTimes(1);
+      });
+
+      emitTopologyChange();
+      await waitOutMidiHazardWindow();
+      expect(apiMocks.listMidiPorts).not.toHaveBeenCalled();
+      expect(apiMocks.reconcileMidiPorts).not.toHaveBeenCalled();
+      expect(apiMocks.getMidiStatus).not.toHaveBeenCalled();
+    });
+  });
 });

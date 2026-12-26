@@ -6,4 +6,6 @@ exclude_re = [
   "replace \\* with [+/] in reap_spawned_child\\b",
   "\\blist_midi_input_ports(?:_cancellable)?\\b",
   "\\bopen_midi_input_cancellable\\b",
+  "\\bMidiDeviceWatcher::start\\b",
+  "\\bhandle_midi_topology_change\\b",
 ]
