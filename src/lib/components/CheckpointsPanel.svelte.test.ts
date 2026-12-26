@@ -572,6 +572,64 @@ describe('CheckpointsPanel', () => {
     });
   });
 
+  it('shows the clear BPM override button only when a checkpoint has a BPM override', () => {
+    mountPanel();
+    expect(
+      target.querySelector('button[aria-label="Clear BPM override"]'),
+    ).not.toBeNull();
+
+    unmount(mounted!);
+    mounted = null;
+    mountPanel({ activeCheckpointId: 'cp1' });
+    expect(
+      target.querySelector('button[aria-label="Clear BPM override"]'),
+    ).toBeNull();
+  });
+
+  it('when clicking Clear BPM override, requests a null override and returns focus to the BPM scrubber', async () => {
+    const reactiveProps = $state({
+      checkpoints: baseCheckpoints,
+      activeCheckpointId: 'cp2' as string | null,
+      hasActiveTrack: true,
+      durationMs: 200_000,
+      trackDefaultBpm: 112,
+      onSelectCheckpoint: vi.fn(),
+      onAddCheckpoint: vi.fn(),
+      onUpdateCheckpoint: vi.fn((_id, patch) => {
+        reactiveProps.checkpoints = reactiveProps.checkpoints.map((cp) =>
+          cp.id === 'cp2' ? { ...cp, bpm_override: patch.bpmOverride } : cp,
+        );
+      }),
+      onDeleteCheckpoint: vi.fn(),
+    });
+    mounted = mount(CheckpointsPanel, { target, props: reactiveProps });
+    flushSync();
+
+    const clearBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Clear BPM override"]',
+    ) as HTMLButtonElement;
+    clearBtn.focus();
+    clearBtn.click();
+    await tick();
+    flushSync();
+
+    expect(reactiveProps.onUpdateCheckpoint).toHaveBeenCalledWith('cp2', {
+      name: 'Theme A',
+      timestampMs: 34_200,
+      bpmOverride: null,
+      countInBeats: 4,
+      cueDuringPlayback: true,
+    });
+    expect(
+      target.querySelector('button[aria-label="Clear BPM override"]'),
+    ).toBeNull();
+    expect(document.activeElement).toBe(
+      target.querySelector(
+        'button[role="spinbutton"][aria-label="Checkpoint BPM"]',
+      ),
+    );
+  });
+
   it.each(['0', '0.0', '-0'])(
     'clears the checkpoint BPM override when %s is typed and confirmed',
     async (rawZero) => {

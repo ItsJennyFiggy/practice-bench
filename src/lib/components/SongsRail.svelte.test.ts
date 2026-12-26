@@ -581,6 +581,32 @@ describe('SongsRail', () => {
     expect(document.activeElement).toBe(menuBtn);
   });
 
+  it('marks the songs rail as a library drop zone when targeted for library drop', () => {
+    mountRail({ isLibraryDropTarget: true });
+
+    const rail = target.querySelector<HTMLElement>('aside[data-drop-library]');
+    expect(rail).not.toBeNull();
+    expect(rail?.classList.contains('is-library-drop-target')).toBe(true);
+
+    unmount(mounted!);
+    mounted = null;
+    mountRail({ isLibraryDropTarget: false });
+    expect(
+      target
+        .querySelector('aside[data-drop-library]')
+        ?.classList.contains('is-library-drop-target'),
+    ).toBe(false);
+  });
+
+  it('highlights only the song that recently received a new version', () => {
+    mountRail({ recentlyUpdatedSongId: 's2' });
+
+    const updated = target.querySelector('[data-drop-song-id="s2"]');
+    const active = target.querySelector('[data-drop-song-id="s1"]');
+    expect(updated?.classList.contains('is-recently-updated')).toBe(true);
+    expect(active?.classList.contains('is-recently-updated')).toBe(false);
+  });
+
   it('clamps the row action menu anchor away from the left viewport edge', async () => {
     const originalDescriptor = Object.getOwnPropertyDescriptor(
       window,

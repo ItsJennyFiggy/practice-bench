@@ -61,6 +61,7 @@
   let theme = $state<ThemeMode>(readStoredTheme());
   let hoverTimeMs = $state<number | null>(null);
   let isExternalDragOverStage = $state(false);
+  let isExternalDragOverLibrary = $state(false);
   let externalDropSongId = $state<string | null>(null);
   let actionErrorMessage = $state<string | null>(null);
   let settingsOpen = $state(false);
@@ -379,9 +380,10 @@
 
     const uninstallFileDrop = installNativeFileDrop({
       getActiveSongId: () => activeSong?.id ?? null,
-      onHoverChange: ({ songId, overStage }) => {
+      onHoverChange: ({ songId, overStage, overLibraryRail }) => {
         externalDropSongId = songId;
         isExternalDragOverStage = overStage;
+        isExternalDragOverLibrary = overLibraryRail;
       },
       onDrop: (paths, target) => {
         void workspace.handleFileDrop(paths, target).catch(() => {});
@@ -530,6 +532,8 @@
           activeTrackId={activeTrack?.id ?? null}
           {offlineTrackIds}
           {externalDropSongId}
+          isLibraryDropTarget={isExternalDragOverLibrary}
+          recentlyUpdatedSongId={workspace.recentlyUpdatedSongId}
           onSelectSong={(id) =>
             void workspace.handleSelectSong(id).catch(() => {})}
           onSelectTrack={(id) =>

@@ -104,12 +104,14 @@ describe('installNativeFileDrop', () => {
     expect(onHoverChange).toHaveBeenLastCalledWith({
       songId: 'song-42',
       overStage: false,
+      overLibraryRail: false,
     });
 
     handler!(makeDropEvent({ type: 'leave' }));
     expect(onHoverChange).toHaveBeenLastCalledWith({
       songId: null,
       overStage: false,
+      overLibraryRail: false,
     });
 
     handler!(
@@ -122,6 +124,7 @@ describe('installNativeFileDrop', () => {
     expect(onHoverChange).toHaveBeenLastCalledWith({
       songId: null,
       overStage: false,
+      overLibraryRail: false,
     });
     expect(onDrop).toHaveBeenCalledWith(['/music/take1.flac'], {
       kind: 'song',
@@ -165,6 +168,7 @@ describe('installNativeFileDrop', () => {
     expect(onHoverChange).toHaveBeenLastCalledWith({
       songId: null,
       overStage: true,
+      overLibraryRail: false,
     });
 
     handler!(
@@ -177,6 +181,125 @@ describe('installNativeFileDrop', () => {
     expect(onDrop).toHaveBeenCalledWith(['/music/version.wav'], {
       kind: 'song',
       songId: 'song-active',
+    });
+  });
+
+  it('when dragging over and dropping on empty songs-rail space, highlights the library rail and routes dropped files to the library', async () => {
+    let handler: EventCallback<DragDropEvent> | null = null;
+    webviewMock.onDragDropEvent.mockImplementation(async (cb) => {
+      handler = cb;
+      return () => {};
+    });
+
+    const rail = document.createElement('aside');
+    rail.setAttribute('data-drop-library', '');
+    const emptyArea = document.createElement('div');
+    rail.appendChild(emptyArea);
+    document.body.appendChild(rail);
+
+    Object.defineProperty(document, 'elementsFromPoint', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => [emptyArea, rail]),
+    });
+
+    const onHoverChange = vi.fn();
+    const onDrop = vi.fn();
+    cleanup = installNativeFileDrop({
+      getActiveSongId: () => 'song-active',
+      onHoverChange,
+      onDrop,
+    });
+
+    await vi.waitFor(() => {
+      expect(handler).not.toBeNull();
+    });
+
+    handler!(
+      makeDropEvent({
+        type: 'over',
+        position: new PhysicalPosition(80, 420),
+      }),
+    );
+    expect(onHoverChange).toHaveBeenLastCalledWith({
+      songId: null,
+      overStage: false,
+      overLibraryRail: true,
+    });
+
+    handler!(
+      makeDropEvent({
+        type: 'drop',
+        paths: ['/music/new-song.flac'],
+        position: new PhysicalPosition(80, 420),
+      }),
+    );
+    expect(onHoverChange).toHaveBeenLastCalledWith({
+      songId: null,
+      overStage: false,
+      overLibraryRail: false,
+    });
+    expect(onDrop).toHaveBeenCalledWith(['/music/new-song.flac'], {
+      kind: 'library',
+    });
+  });
+
+  it('when dragging over and dropping on a song row inside the songs rail, targets that song instead of the library rail', async () => {
+    let handler: EventCallback<DragDropEvent> | null = null;
+    webviewMock.onDragDropEvent.mockImplementation(async (cb) => {
+      handler = cb;
+      return () => {};
+    });
+
+    const rail = document.createElement('aside');
+    rail.setAttribute('data-drop-library', '');
+    const row = document.createElement('li');
+    row.dataset.dropSongId = 'song-9';
+    const label = document.createElement('span');
+    row.appendChild(label);
+    rail.appendChild(row);
+    document.body.appendChild(rail);
+
+    Object.defineProperty(document, 'elementsFromPoint', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => [label, row, rail]),
+    });
+
+    const onHoverChange = vi.fn();
+    const onDrop = vi.fn();
+    cleanup = installNativeFileDrop({
+      getActiveSongId: () => 'song-active',
+      onHoverChange,
+      onDrop,
+    });
+
+    await vi.waitFor(() => {
+      expect(handler).not.toBeNull();
+    });
+
+    handler!(
+      makeDropEvent({
+        type: 'over',
+        position: new PhysicalPosition(60, 120),
+      }),
+    );
+    expect(onHoverChange).toHaveBeenLastCalledWith({
+      songId: 'song-9',
+      overStage: false,
+      overLibraryRail: false,
+    });
+
+    handler!(
+      makeDropEvent({
+        type: 'drop',
+        paths: ['/music/alt-take.wav'],
+        position: new PhysicalPosition(60, 120),
+      }),
+    );
+    expect(onDrop).toHaveBeenCalledWith(['/music/alt-take.wav'], {
+      kind: 'song',
+      songId: 'song-9',
     });
   });
 

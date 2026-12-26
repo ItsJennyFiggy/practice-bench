@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import type { Checkpoint } from '../api';
   import { formatTimecode, isImeConfirmKey, parseTimecodeMs } from '../format';
   import { TapTempoTracker } from '../tap-tempo';
@@ -48,6 +48,7 @@
 
   let expandedId = $state<string | null>(null);
   let nameDraft = $state('');
+  let bpmScrubberContainer = $state<HTMLElement | null>(null);
   let previousExpandedId: string | null = null;
   let previousActiveId: string | null = null;
   let suppressNameBlur = false;
@@ -346,7 +347,10 @@
                 <div class="editor-field">
                   <span class="editor-label">BPM</span>
                   <div class="bpm-row">
-                    <div class="editor-scrubber is-flex">
+                    <div
+                      class="editor-scrubber is-flex"
+                      bind:this={bpmScrubberContainer}
+                    >
                       {#key cp.id}
                         <NumericScrubber
                           label="Checkpoint BPM"
@@ -370,6 +374,26 @@
                         />
                       {/key}
                     </div>
+                    {#if cp.bpm_override !== null}
+                      <button
+                        type="button"
+                        class="editor-clear-btn"
+                        aria-label="Clear BPM override"
+                        title="Reset to track default BPM"
+                        onclick={() => {
+                          submitPatch(cp, { bpmOverride: null });
+                          void tick().then(() => {
+                            bpmScrubberContainer
+                              ?.querySelector<HTMLButtonElement>(
+                                'button[role="spinbutton"]',
+                              )
+                              ?.focus();
+                          });
+                        }}
+                      >
+                        ×
+                      </button>
+                    {/if}
                     <button
                       type="button"
                       class="editor-tap-btn"
@@ -699,6 +723,38 @@
   .editor-scrubber.is-flex {
     flex: 1;
     min-width: 0;
+  }
+
+  .bpm-row .editor-scrubber :global(.scrubber),
+  .bpm-row .editor-scrubber :global(.scrubber-input) {
+    min-inline-size: 0;
+    padding: 0 var(--space-xs);
+  }
+
+  .editor-clear-btn {
+    width: 24px;
+    height: 28px;
+    padding: 0;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border-subtle);
+    background: var(--color-surface-elevated);
+    color: var(--color-ink-muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-timecode-compact-size);
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    cursor: pointer;
+    transition:
+      background-color var(--motion-state-change),
+      color var(--motion-state-change);
+  }
+
+  .editor-clear-btn:hover {
+    background: var(--color-surface-hover);
+    color: var(--color-ink-primary);
   }
 
   .editor-scrubber :global(.scrubber-wrap),

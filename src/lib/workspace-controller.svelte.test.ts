@@ -147,6 +147,7 @@ describe('WorkspaceController', () => {
   afterEach(() => {
     controller?.dispose();
     controller = null;
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -369,6 +370,77 @@ describe('WorkspaceController', () => {
 
     await ctrl.handleDeleteSong('s1');
     expect(onBeforeSongChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('when adding a version to a non-selected song, syncs its track list and clears the temporary highlight after 1800ms', async () => {
+    vi.useFakeTimers();
+    const s1 = makeSong('s1', 'Alicia', 't1');
+    const s2 = makeSong('s2', 'Clair de Lune', 't2');
+    const t1 = makeTrack('t1', 's1', 'Master');
+    const s2Tracks = [makeTrack('t2', 's2', 'Original')];
+
+    mocks.libraryApi.listSongs.mockResolvedValue([s1, s2]);
+    mocks.libraryApi.listTracks.mockImplementation(async (songId) =>
+      songId === 's1' ? [t1] : [...s2Tracks],
+    );
+    mocks.libraryApi.addVersion.mockImplementation(async ({ songId }) => {
+      const added = makeTrack('t2-live', songId, 'Live');
+      s2Tracks.push(added);
+      return added;
+    });
+
+    const { controller: ctrl } = setupHarness();
+    await ctrl.refreshWorkspace('s1');
+    flushSync();
+    mocks.libraryApi.listSongs.mockClear();
+
+    await ctrl.handleFileDrop(['/music/live.wav'], {
+      kind: 'song',
+      songId: 's2',
+    });
+
+    expect(mocks.libraryApi.listSongs).not.toHaveBeenCalled();
+    expect(ctrl.songs.map((song) => song.id)).toEqual(['s1', 's2']);
+    expect(ctrl.activeSong?.id).toBe('s1');
+    expect(ctrl.tracksBySongId['s2']?.map((track) => track.id)).toEqual([
+      't2',
+      't2-live',
+    ]);
+    expect(ctrl.recentlyUpdatedSongId).toBe('s2');
+
+    vi.advanceTimersByTime(1799);
+    expect(ctrl.recentlyUpdatedSongId).toBe('s2');
+
+    vi.advanceTimersByTime(1);
+    expect(ctrl.recentlyUpdatedSongId).toBeNull();
+  });
+
+  it('does not set the temporary highlight when adding a version to the active song', async () => {
+    const s1 = makeSong('s1', 'Alicia', 't1');
+    const s1Tracks = [makeTrack('t1', 's1', 'Master')];
+
+    mocks.libraryApi.listSongs.mockResolvedValue([s1]);
+    mocks.libraryApi.listTracks.mockImplementation(async () => [...s1Tracks]);
+    mocks.libraryApi.addVersion.mockImplementation(async ({ songId }) => {
+      const added = makeTrack('t1-live', songId, 'Live');
+      s1Tracks.push(added);
+      return added;
+    });
+
+    const { controller: ctrl } = setupHarness();
+    await ctrl.refreshWorkspace('s1');
+    flushSync();
+
+    await ctrl.handleFileDrop(['/music/live.wav'], {
+      kind: 'song',
+      songId: 's1',
+    });
+
+    expect(ctrl.tracksBySongId['s1']?.map((track) => track.id)).toEqual([
+      't1',
+      't1-live',
+    ]);
+    expect(ctrl.recentlyUpdatedSongId).toBeNull();
   });
 
   it('returns preview fixture results for library export and import without calling dialog or library IPC', async () => {

@@ -350,7 +350,15 @@ export class LibraryStore {
   ): Promise<Track> {
     return this.#run(async () => {
       const track = await this.#api.addVersion(params);
-      await this.#syncLibraryState(this.activeSongId);
+      if (params.songId === this.activeSongId) {
+        await this.#syncLibraryState(this.activeSongId);
+      } else {
+        this.#patchSong(params.songId, (song) =>
+          song.active_track_id === null
+            ? { ...song, active_track_id: track.id }
+            : song,
+        );
+      }
       return track;
     });
   }
