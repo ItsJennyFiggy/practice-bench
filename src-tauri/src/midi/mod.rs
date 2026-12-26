@@ -5,7 +5,9 @@ pub mod runtime;
 
 pub use bridge::{
     DEFAULT_LIVE_MONITOR_CAPACITY, LiveMidiSession, MidiBridgeError, MidiBridgeState,
-    MidiConnectionState, PortReconcileAction, list_midi_input_ports, open_midi_input,
+    MidiConnectionState, PortReconcileAction, list_midi_input_ports,
+    list_midi_input_ports_cancellable, open_midi_input, open_midi_input_cancellable,
+    retry_midi_init,
 };
 pub use matcher::{
     BindingResolver, DEFAULT_CC_THRESHOLD, DEFAULT_CHORD_WINDOW_MS, InvalidChordWindow,

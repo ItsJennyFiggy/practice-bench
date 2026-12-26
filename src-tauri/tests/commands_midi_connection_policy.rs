@@ -75,3 +75,14 @@ fn explicit_selection_after_disconnect_reconnects_on_reconcile() {
         PortReconcileAction::Connect("KeyLab 61".to_string())
     );
 }
+
+#[test]
+fn explicit_port_selection_clears_a_pending_disconnect_cancellation_request() {
+    let state = AppState::in_memory().expect("in-memory state");
+    state.request_midi_disconnect();
+    assert!(state.is_midi_disconnect_requested());
+
+    select_midi_port_state(&state, Some("KeyLab 61".to_string())).expect("explicit selection");
+
+    assert!(!state.is_midi_disconnect_requested());
+}

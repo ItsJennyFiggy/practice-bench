@@ -1,4 +1,10 @@
-use practice_bench_lib::midi::{MidiBridgeState, MidiConnectionState, PortReconcileAction};
+use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use practice_bench_lib::midi::{
+    MidiBridgeError, MidiBridgeState, MidiConnectionState, PortReconcileAction, retry_midi_init,
+};
 
 #[test]
 fn reconcile_ports_connects_preferred_port_when_present() {
@@ -174,4 +180,80 @@ fn reconnects_the_preferred_port_on_hot_plug_return_after_an_unplug_disconnect()
         bridge.reconcile_ports(&["IAC Driver Bus 1".to_string(), "Roland FP-60X".to_string()]),
         PortReconcileAction::Connect("Roland FP-60X".to_string())
     );
+}
+
+#[test]
+fn midi_init_succeeds_after_a_transient_failure_on_retry() {
+    let attempts = Cell::new(0);
+    let sleeps = Cell::new(0);
+
+    let result = retry_midi_init(
+        3,
+        Duration::from_millis(100),
+        || false,
+        || {
+            let n = attempts.get() + 1;
+            attempts.set(n);
+            if n < 2 {
+                Err("temporary backend busy".to_string())
+            } else {
+                Ok("midi-client")
+            }
+        },
+        |_| sleeps.set(sleeps.get() + 1),
+    );
+
+    assert_eq!(result.expect("should succeed on retry"), "midi-client");
+    assert_eq!(attempts.get(), 2);
+    assert_eq!(sleeps.get(), 1);
+}
+
+#[test]
+fn midi_init_returns_init_error_after_exhausting_all_retry_attempts() {
+    let attempts = Cell::new(0);
+    let sleeps = Cell::new(0);
+
+    let err = retry_midi_init::<(), _, _>(
+        3,
+        Duration::from_millis(100),
+        || false,
+        || {
+            let n = attempts.get() + 1;
+            attempts.set(n);
+            Err(format!("failure {n}"))
+        },
+        |_| sleeps.set(sleeps.get() + 1),
+    )
+    .expect_err("should fail after exhausting attempts");
+
+    assert_eq!(attempts.get(), 3);
+    assert_eq!(sleeps.get(), 2);
+    match err {
+        MidiBridgeError::Init(msg) => assert_eq!(msg, "failure 3"),
+        other => panic!("expected MidiBridgeError::Init, got {other:?}"),
+    }
+}
+
+#[test]
+fn midi_init_aborts_immediately_without_sleeping_when_disconnect_is_requested_mid_retry() {
+    let cancelled = AtomicBool::new(false);
+    let attempts = Cell::new(0);
+    let sleeps = Cell::new(0);
+
+    let err = retry_midi_init::<(), _, _>(
+        3,
+        Duration::from_millis(100),
+        || cancelled.load(Ordering::Acquire),
+        || {
+            attempts.set(attempts.get() + 1);
+            cancelled.store(true, Ordering::Release);
+            Err("transient error".to_string())
+        },
+        |_| sleeps.set(sleeps.get() + 1),
+    )
+    .expect_err("should abort when cancelled");
+
+    assert_eq!(attempts.get(), 1);
+    assert_eq!(sleeps.get(), 0);
+    assert!(matches!(err, MidiBridgeError::Init(_)));
 }

@@ -303,10 +303,27 @@ fn spawn_file_manager(target: &Path) -> Result<(), AppError> {
         c
     };
 
-    cmd.spawn().map(|_| ()).map_err(|err| AppError {
+    cmd.spawn().map(reap_spawned_child).map_err(|err| AppError {
         code: AppErrorCode::Io,
         message: format!("failed to reveal file: {err}"),
     })
+}
+
+fn reap_spawned_child(child: std::process::Child) {
+    #[cfg(unix)]
+    {
+        let mut child = child;
+        let _ = std::thread::Builder::new()
+            .name("reveal-reaper".to_string())
+            .spawn(move || {
+                let _ = child.wait();
+            });
+    }
+
+    #[cfg(not(unix))]
+    {
+        drop(child);
+    }
 }
 
 #[cfg(test)]
@@ -337,5 +354,48 @@ mod tests {
             validate_reveal_path(&existing.to_string_lossy()).expect("existing file should pass");
         assert!(resolved.is_absolute());
         assert_eq!(resolved, std::path::absolute(&existing).expect("absolute"));
+    }
+
+    #[cfg(unix)]
+    fn is_process_entry_present(pid: u32) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            return std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok();
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            match Command::new("ps")
+                .args(["-p", &pid.to_string(), "-o", "stat="])
+                .output()
+            {
+                Ok(output) => {
+                    output.status.success()
+                        && !String::from_utf8_lossy(&output.stdout).trim().is_empty()
+                }
+                Err(err) => panic!("failed to check process state with ps: {err}"),
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reaps_exited_child_process_without_leaving_a_zombie() {
+        let child = Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .expect("spawn short-lived child");
+        let pid = child.id();
+
+        reap_spawned_child(child);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while is_process_entry_present(pid) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        assert!(
+            !is_process_entry_present(pid),
+            "expected child process {pid} to be reaped cleanly"
+        );
     }
 }
