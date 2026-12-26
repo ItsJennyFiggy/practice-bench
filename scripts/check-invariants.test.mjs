@@ -40,7 +40,7 @@ describe('checkInvariants', () => {
     withTempRepo(
       {
         'src/lib/Row.svelte':
-          '<!-- avoids draggable -->\n<div draggable="true"></div>\n<button onclick={() => fn(a > b)} draggable>x</button>',
+          '<!-- avoids draggable -->\n<p title="the draggable attribute">ok</p>\n<div draggable="true"></div>\n<button onclick={() => fn(a > b)} draggable>x</button>',
         'src/lib/drag.ts':
           "// Intentionally avoids HTML5 draggable.\nel.setAttribute('draggable', 'true');",
       },
@@ -51,8 +51,8 @@ describe('checkInvariants', () => {
           hits.map((h) => [h.file, h.line, h.rule]),
           [
             ['src/lib/drag.ts', 2, 'no-html5-draggable'],
-            ['src/lib/Row.svelte', 2, 'no-html5-draggable'],
             ['src/lib/Row.svelte', 3, 'no-html5-draggable'],
+            ['src/lib/Row.svelte', 4, 'no-html5-draggable'],
           ],
         );
         assert.match(formatViolation(hits[0]), /Pointer Events/);
@@ -64,21 +64,30 @@ describe('checkInvariants', () => {
     withTempRepo(
       {
         'src/lib/Btn.svelte': '<button class="focus:ring-0">Save</button>',
+        'src/styles/btn.css':
+          '/* focus:ring-0 */\n.btn { color: inherit; }\n/* ok */ .focus:ring-0 {}',
+        'src/lib/btn.ts': "export const cls = 'focus:ring-0';",
       },
       (dir) => {
         const hits = checkInvariants(dir);
-        assert.equal(hits.length, 1);
-        assert.equal(hits[0].rule, 'no-focus-ring-zero');
+        assert.deepEqual(
+          hits.map((h) => [h.file, h.line, h.rule]),
+          [
+            ['src/lib/Btn.svelte', 1, 'no-focus-ring-zero'],
+            ['src/lib/btn.ts', 1, 'no-focus-ring-zero'],
+            ['src/styles/btn.css', 3, 'no-focus-ring-zero'],
+          ],
+        );
         assert.match(formatViolation(hits[0]), /:focus-visible/);
       },
     );
   });
 
-  it('flags pure #000000 and #000 while allowing rgba shadows', () => {
+  it('flags pure #000000, #000000ff, and #000 while allowing rgba shadows', () => {
     withTempRepo(
       {
         'src/styles/bad.css':
-          '.a { color: #000000; }\n.b { color: #000; }\n.c { box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45); }\n.d { color: #00000f; }',
+          '.a { color: #000000; }\n.b { color: #000; }\n.c { box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45); }\n.d { color: #00000f; }\n.e { color: #000000ff; }',
       },
       (dir) => {
         const hits = checkInvariants(dir);
@@ -87,6 +96,7 @@ describe('checkInvariants', () => {
           [
             [1, 'no-pure-black-ink'],
             [2, 'no-pure-black-ink'],
+            [5, 'no-pure-black-ink'],
           ],
         );
         assert.match(formatViolation(hits[0]), /tokens\.css/);
@@ -188,12 +198,17 @@ describe('checkInvariants', () => {
           'const t = Date.now();\nsaveMock.mockReturnValueOnce(first);',
         'src/lib/bad.test.ts':
           "vi.spyOn(Date, 'now').mockReturnValueOnce(100).mockReturnValueOnce(200);",
+        'src/lib/bad.spec.ts':
+          "vi.spyOn(Date, 'now').mockReturnValueOnce(300);",
       },
       (dir) => {
         const hits = checkInvariants(dir);
         assert.deepEqual(
           hits.map((h) => [h.file, h.line, h.rule]),
-          [['src/lib/bad.test.ts', 1, 'no-date-now-mock-chain']],
+          [
+            ['src/lib/bad.spec.ts', 1, 'no-date-now-mock-chain'],
+            ['src/lib/bad.test.ts', 1, 'no-date-now-mock-chain'],
+          ],
         );
         assert.match(formatViolation(hits[0]), /vi\.useFakeTimers/);
       },

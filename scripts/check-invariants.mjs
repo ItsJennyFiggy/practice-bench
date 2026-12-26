@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 /**
  * Strip comments while keeping line numbers identical by replacing removed
- * characters with spaces (preserving `\n`).
+ * characters with spaces (preserving `\n`). Does not lex JS regex literals.
  */
 function blankOut(text) {
   return text.replace(/[^\n]/g, ' ');
@@ -158,7 +158,8 @@ function findHtmlDraggableAttributes(templateOnly) {
     }
 
     const tag = templateOnly.slice(tagStart, i);
-    const attrMatch = tag.match(/[\s/]draggable(?:\s*=|\s|\/?>)/);
+    const attrZone = tag.replace(/(["'])(?:\\.|(?!\1)[\s\S])*\1/g, blankOut);
+    const attrMatch = attrZone.match(/[\s/]draggable(?:\s*=|\s|\/?>)/);
     if (attrMatch) {
       hits.push(tagStart + (attrMatch.index ?? 0));
     }
@@ -260,7 +261,7 @@ export function checkInvariants(rootDir) {
         violations,
         rel,
         code,
-        /#000000\b|#000(?![0-9a-fA-F])/,
+        /#000000(?:ff)?\b|#000(?![0-9a-fA-F])/i,
         'no-pure-black-ink',
         'Pure #000000 / #000 color literal is forbidden',
         'use ink tokens from src/styles/tokens.css (for example var(--color-accent-on-primary) or var(--color-ink-primary))',
@@ -300,6 +301,16 @@ export function checkInvariants(rootDir) {
       }
     }
 
+    addRegexViolations(
+      violations,
+      rel,
+      code,
+      /focus:ring-0/,
+      'no-focus-ring-zero',
+      'Suppressing focus outlines with focus:ring-0 is forbidden',
+      'keep explicit 2px solid :focus-visible outlines from src/styles/tokens.css',
+    );
+
     if (isSvelte || isTs) {
       addRegexViolations(
         violations,
@@ -311,16 +322,6 @@ export function checkInvariants(rootDir) {
         'use Pointer Events (pointerdown/pointermove/elementsFromPoint/pointerup; see src/lib/track-drag.svelte.ts)',
       );
 
-      addRegexViolations(
-        violations,
-        rel,
-        code,
-        /focus:ring-0/,
-        'no-focus-ring-zero',
-        'Suppressing focus outlines with focus:ring-0 is forbidden',
-        'keep explicit 2px solid :focus-visible outlines from src/styles/tokens.css',
-      );
-
       if (!isTest && rel !== 'src/lib/api.ts') {
         addRegexViolations(
           violations,
@@ -328,7 +329,7 @@ export function checkInvariants(rootDir) {
           code,
           /(?:from\s+|import\(\s*)['"]@tauri-apps\/(?:api\/(?:core|event)|plugin-dialog)['"]/,
           'tauri-ipc-boundary',
-          'Direct Tauri IPC/dialog imports are forbidden outside src/lib/api.ts',
+          'Direct @tauri-apps/api/{core,event} or plugin-dialog imports are forbidden outside src/lib/api.ts',
           'route invoke, listen, and dialog calls through src/lib/api.ts',
         );
       }
@@ -346,7 +347,7 @@ export function checkInvariants(rootDir) {
       }
     }
 
-    if (isTs && rel.endsWith('.test.ts')) {
+    if (isTs && isTest) {
       addRegexViolations(
         violations,
         rel,

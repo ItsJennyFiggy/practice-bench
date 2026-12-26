@@ -65,15 +65,38 @@ function main() {
 
   ensureCargoMutantsInstalled();
 
-  const diff = execFileSync(
+  const dirty = execFileSync(
     'git',
-    ['diff', '--relative=src-tauri', `${base}..HEAD`],
-    {
-      cwd: repoRoot,
-      encoding: 'utf8',
-      maxBuffer: 64 * 1024 * 1024,
-    },
-  );
+    ['status', '--porcelain', '--', 'src-tauri'],
+    { cwd: repoRoot, encoding: 'utf8' },
+  ).trim();
+  if (dirty.length > 0) {
+    console.warn(
+      'Warning: uncommitted changes under src-tauri/ are excluded because this helper diffs committed HEAD.',
+    );
+  }
+
+  let diff;
+  try {
+    diff = execFileSync(
+      'git',
+      ['diff', '--relative=src-tauri', `${base}..HEAD`],
+      {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        maxBuffer: 64 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
+  } catch (err) {
+    console.error(
+      `Error: failed to diff src-tauri against base ref '${base}'.`,
+    );
+    if (err.stderr) {
+      console.error(String(err.stderr).trim());
+    }
+    process.exit(2);
+  }
 
   if (diff.trim().length === 0) {
     console.log(`No Rust changes in src-tauri relative to ${base}.`);
