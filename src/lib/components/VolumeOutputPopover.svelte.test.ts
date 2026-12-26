@@ -1,6 +1,17 @@
 import { flushSync, mount, unmount, type ComponentProps } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MixerSettings } from '../api';
 import VolumeOutputPopover from './VolumeOutputPopover.svelte';
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 describe('VolumeOutputPopover', () => {
   let target: HTMLElement;
@@ -329,5 +340,145 @@ describe('VolumeOutputPopover', () => {
     const patch = onUpdateMixer.mock.calls[0][0];
     expect(patch).not.toHaveProperty('track_muted');
     expect(patch).not.toHaveProperty('cue_muted');
+  });
+
+  it('disables Reset to defaults while Practice defaults are still loading', () => {
+    const props = $state({
+      triggerEl: triggerBtn as HTMLButtonElement | null,
+      mixer: {
+        track_volume: 0.25,
+        cue_volume: 0.15,
+        track_muted: false,
+        cue_muted: false,
+      },
+      defaultTrackVolume: 0.85,
+      defaultCueVolume: 0.6,
+      loadingDefaults: true,
+      clickSound: 'Woodblock' as const,
+      outputDevices: [
+        { name: 'MacBook Pro Speakers', is_default: true },
+        { name: 'Roland FP-60X (USB)', is_default: false },
+      ],
+      preferredDevice: null,
+      activeOutput: null,
+      onUpdateMixer: vi.fn(),
+      onSelectClickSound: vi.fn(),
+      onSelectOutputDevice: vi.fn(),
+      onClose: vi.fn(),
+    });
+    mounted = mount(VolumeOutputPopover, { target, props });
+    flushSync();
+
+    const resetBtn = target.querySelector<HTMLButtonElement>(
+      '.reset-defaults-btn',
+    )!;
+    expect(resetBtn.disabled).toBe(true);
+
+    // Positive control: once defaults finish loading, Reset to defaults enables.
+    props.loadingDefaults = false;
+    flushSync();
+    expect(resetBtn.disabled).toBe(false);
+  });
+
+  it('keeps a track volume edit made while Reset to defaults is still saving', async () => {
+    const saves: Array<ReturnType<typeof deferred<void>>> = [];
+    const onUpdateMixer = vi.fn<
+      (patch: Partial<MixerSettings>) => Promise<void>
+    >(() => {
+      const gate = deferred<void>();
+      saves.push(gate);
+      return gate.promise;
+    });
+    mountPopover({
+      mixer: {
+        track_volume: 0.25,
+        cue_volume: 0.15,
+        track_muted: false,
+        cue_muted: false,
+      },
+      defaultTrackVolume: 0.85,
+      defaultCueVolume: 0.6,
+      onUpdateMixer,
+    });
+
+    const resetBtn = target.querySelector<HTMLButtonElement>(
+      '.reset-defaults-btn',
+    )!;
+    const trackSlider = target.querySelector<HTMLInputElement>(
+      '#track-volume-slider',
+    )!;
+
+    resetBtn.click();
+    flushSync();
+    expect(trackSlider.getAttribute('aria-valuetext')).toBe('85%');
+
+    // User drags the track slider while the reset save is still pending.
+    trackSlider.value = '0.4';
+    trackSlider.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(trackSlider.getAttribute('aria-valuetext')).toBe('40%');
+
+    // Reset settles first; the newer slider edit must remain displayed.
+    saves[0].resolve();
+    await saves[0].promise;
+    flushSync();
+    expect(trackSlider.getAttribute('aria-valuetext')).toBe('40%');
+
+    // Positive control: once the newer slider save settles, it falls back to prop.
+    saves[1].resolve();
+    await saves[1].promise;
+    flushSync();
+    expect(trackSlider.getAttribute('aria-valuetext')).toBe('25%');
+  });
+
+  it('shows the reset volumes even if an earlier slider save resolves after Reset to defaults is clicked', async () => {
+    const saves: Array<ReturnType<typeof deferred<void>>> = [];
+    const onUpdateMixer = vi.fn<
+      (patch: Partial<MixerSettings>) => Promise<void>
+    >(() => {
+      const gate = deferred<void>();
+      saves.push(gate);
+      return gate.promise;
+    });
+    mountPopover({
+      mixer: {
+        track_volume: 0.25,
+        cue_volume: 0.15,
+        track_muted: false,
+        cue_muted: false,
+      },
+      defaultTrackVolume: 0.85,
+      defaultCueVolume: 0.6,
+      onUpdateMixer,
+    });
+
+    const resetBtn = target.querySelector<HTMLButtonElement>(
+      '.reset-defaults-btn',
+    )!;
+    const cueSlider = target.querySelector<HTMLInputElement>(
+      '#metronome-volume-slider',
+    )!;
+
+    // Start a cue slider save, then click Reset to defaults before it settles.
+    cueSlider.value = '0.3';
+    cueSlider.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(cueSlider.getAttribute('aria-valuetext')).toBe('30%');
+
+    resetBtn.click();
+    flushSync();
+    expect(cueSlider.getAttribute('aria-valuetext')).toBe('60%');
+
+    // Earlier slider save resolves first; reset value must stay displayed.
+    saves[0].resolve();
+    await saves[0].promise;
+    flushSync();
+    expect(cueSlider.getAttribute('aria-valuetext')).toBe('60%');
+
+    // Positive control: once the reset save settles, it falls back to prop.
+    saves[1].resolve();
+    await saves[1].promise;
+    flushSync();
+    expect(cueSlider.getAttribute('aria-valuetext')).toBe('15%');
   });
 });

@@ -473,4 +473,57 @@ describe('SettingsModal', () => {
     expect(modal.hasAttribute('open')).toBe(false);
     expect(callbacks.onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('marks only loading setting rows as busy while keeping all controls interactive', () => {
+    const { instance, callbacks } = mountModal({
+      settingsLoading: {
+        chordWindowMs: true,
+        preferredPort: false,
+        defaultTrackVolume: true,
+        defaultCueVolume: false,
+      },
+    });
+    instance.open();
+    flushSync();
+
+    // No modal-wide aria-busy flag.
+    expect(dialog().getAttribute('aria-busy')).toBeNull();
+
+    categoryButton('MIDI controller').click();
+    flushSync();
+    const portRow = target
+      .querySelector('#settings-midi-port-select')!
+      .closest('.row')!;
+    const chordRow = target.querySelector('.chord-window-row')!;
+    expect(portRow.getAttribute('aria-busy')).toBeNull();
+    expect(chordRow.getAttribute('aria-busy')).toBe('true');
+
+    const increaseBtn = chordRow.querySelector<HTMLButtonElement>(
+      'button[aria-label="Increase chord window"]',
+    )!;
+    expect(increaseBtn.disabled).toBe(false);
+    increaseBtn.click();
+    expect(callbacks.onChordWindowChange).toHaveBeenCalledWith(90);
+
+    categoryButton('Practice defaults').click();
+    flushSync();
+    const trackRow = target
+      .querySelector('#settings-track-volume')!
+      .closest('.row-line')!;
+    const cueRow = target
+      .querySelector('#settings-cue-volume')!
+      .closest('.row-line')!;
+    expect(trackRow.getAttribute('aria-busy')).toBe('true');
+    expect(cueRow.getAttribute('aria-busy')).toBeNull();
+
+    const trackSlider = target.querySelector<HTMLInputElement>(
+      '#settings-track-volume',
+    )!;
+    expect(trackSlider.disabled).toBe(false);
+    trackSlider.value = '0.5';
+    trackSlider.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(callbacks.onDefaultVolumeChange).toHaveBeenCalledWith({
+      track_volume: 0.5,
+    });
+  });
 });

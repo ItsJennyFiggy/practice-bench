@@ -44,6 +44,8 @@ export class AudioSettingsStore {
   #devicesToken = 0;
   #selectionSeq = 0;
   #pendingDeviceLoads = 0;
+  #trackVolumeEpoch = 0;
+  #cueVolumeEpoch = 0;
   #queues: Record<QueueLane, Promise<void>> = {
     mixer: Promise.resolve(),
     clickSound: Promise.resolve(),
@@ -116,6 +118,8 @@ export class AudioSettingsStore {
 
   setMixer(next: MixerSettings): Promise<MixerSettings> {
     const snapshot = { ...next };
+    this.#trackVolumeEpoch += 1;
+    this.#cueVolumeEpoch += 1;
     return this.#enqueue('mixer', () =>
       this.#run(async () => {
         await this.#api.setMixer(snapshot);
@@ -127,6 +131,12 @@ export class AudioSettingsStore {
 
   updateMixer(patch: Partial<MixerSettings>): Promise<MixerSettings> {
     const patchSnapshot = { ...patch };
+    if (patchSnapshot.track_volume !== undefined) {
+      this.#trackVolumeEpoch += 1;
+    }
+    if (patchSnapshot.cue_volume !== undefined) {
+      this.#cueVolumeEpoch += 1;
+    }
     return this.#enqueue('mixer', () =>
       this.#run(async () => {
         const next = { ...this.mixer, ...patchSnapshot };
@@ -150,21 +160,35 @@ export class AudioSettingsStore {
   /**
    * Applies the persisted default volumes read from settings at startup.
    * Best-effort and last-known-good, mirroring
-   * `MidiStore.applyHydratedChordWindow`: a rejected update leaves the
-   * current mixer in place, resolves `false`, and stays out of the error
-   * strip so app start stays quiet.
+   * `MidiStore.applyHydratedChordWindow`: skips any volume channel the user
+   * already adjusted interactively, resolves `false` when nothing applies or
+   * the update rejects, and stays out of the error strip so app start stays
+   * quiet.
    */
   applyHydratedDefaultVolumes(
     trackVolume: number,
     cueVolume: number,
+    options?: { applyTrack?: boolean; applyCue?: boolean },
   ): Promise<boolean> {
+    const canApplyTrack = () =>
+      options?.applyTrack !== false && this.#trackVolumeEpoch === 0;
+    const canApplyCue = () =>
+      options?.applyCue !== false && this.#cueVolumeEpoch === 0;
+    if (!canApplyTrack() && !canApplyCue()) {
+      return Promise.resolve(false);
+    }
     return this.#enqueue('mixer', () =>
       this.#run(
         async () => {
-          const next = {
+          const shouldApplyTrack = canApplyTrack();
+          const shouldApplyCue = canApplyCue();
+          if (!shouldApplyTrack && !shouldApplyCue) {
+            return false;
+          }
+          const next: MixerSettings = {
             ...this.mixer,
-            track_volume: trackVolume,
-            cue_volume: cueVolume,
+            ...(shouldApplyTrack ? { track_volume: trackVolume } : {}),
+            ...(shouldApplyCue ? { cue_volume: cueVolume } : {}),
           };
           await this.#api.setMixer(next);
           this.mixer = next;

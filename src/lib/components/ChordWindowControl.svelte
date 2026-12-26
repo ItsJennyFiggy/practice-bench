@@ -10,10 +10,11 @@
 
   interface Props {
     value: number;
+    loading?: boolean;
     onChange: (windowMs: number) => Promise<void> | void;
   }
 
-  let { value, onChange }: Props = $props();
+  let { value, loading = false, onChange }: Props = $props();
 
   let draftWindowMs = $state<number | null>(null);
   let effectiveWindowMs = $derived(draftWindowMs ?? value);
@@ -49,7 +50,7 @@
   }
 </script>
 
-<div class="row chord-window-row">
+<div class="row chord-window-row" aria-busy={loading || undefined}>
   <div class="row-label-stack">
     <span class="row-label" id="settings-chord-window-label">
       Chord window

@@ -23,6 +23,7 @@
     mixer: MixerSettings;
     defaultTrackVolume?: number;
     defaultCueVolume?: number;
+    loadingDefaults?: boolean;
     clickSound: ClickSound;
     outputDevices: AudioOutputDeviceInfo[];
     preferredDevice: string | null;
@@ -64,6 +65,7 @@
     mixer,
     defaultTrackVolume = DEFAULT_TRACK_VOLUME,
     defaultCueVolume = DEFAULT_CUE_VOLUME,
+    loadingDefaults = false,
     clickSound,
     outputDevices,
     preferredDevice,
@@ -485,6 +487,7 @@
       {mixer}
       {defaultTrackVolume}
       {defaultCueVolume}
+      {loadingDefaults}
       {clickSound}
       {outputDevices}
       {preferredDevice}

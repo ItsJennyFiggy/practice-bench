@@ -7,6 +7,10 @@
     MixerSettings,
   } from '../api';
   import type { ThemeMode } from '../theme';
+  import {
+    DEFAULT_SETTINGS_LOADING,
+    type SettingFieldMap,
+  } from '../stores/settings.svelte';
   import AppearanceSection from './AppearanceSection.svelte';
   import AudioOutputSection from './AudioOutputSection.svelte';
   import LibrarySection from './LibrarySection.svelte';
@@ -37,6 +41,7 @@
     loadingMidiPorts?: boolean;
     defaultTrackVolume: number;
     defaultCueVolume: number;
+    settingsLoading?: Readonly<SettingFieldMap<boolean>>;
     theme: ThemeMode;
     onDefaultVolumeChange: (
       patch: Partial<Pick<MixerSettings, 'track_volume' | 'cue_volume'>>,
@@ -67,6 +72,7 @@
     loadingMidiPorts = false,
     defaultTrackVolume,
     defaultCueVolume,
+    settingsLoading = DEFAULT_SETTINGS_LOADING,
     theme,
     onDefaultVolumeChange,
     onSelectClickSound,
@@ -218,6 +224,8 @@
           preferredPort={midiPreferredPort}
           {chordWindowMs}
           loadingPorts={loadingMidiPorts}
+          loadingPreferredPort={settingsLoading.preferredPort}
+          loadingChordWindow={settingsLoading.chordWindowMs}
           onSelectPort={onSelectMidiPort}
           onDisconnectPort={onDisconnectMidiPort}
           onRefreshPorts={onRefreshMidiPorts}
@@ -227,6 +235,8 @@
         <PracticeDefaultsSection
           {defaultTrackVolume}
           {defaultCueVolume}
+          loadingTrackVolume={settingsLoading.defaultTrackVolume}
+          loadingCueVolume={settingsLoading.defaultCueVolume}
           {onDefaultVolumeChange}
         />
       {:else if activeCategory === 'appearance'}
