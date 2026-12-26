@@ -9,7 +9,8 @@ use uuid::Uuid;
 use super::checkpoints::prepare_checkpoint_input;
 use super::models::LibraryError;
 use super::store::{
-    LibraryStore, next_song_timestamp, normalize_non_empty, validate_bpm, validate_volume_override,
+    LibraryStore, next_song_timestamp, normalize_non_empty, normalize_volume_override,
+    validate_bpm, validate_volume_override,
 };
 
 /// Version of the portable library JSON format; bump on breaking layout changes.
@@ -288,9 +289,7 @@ fn validate_exported_track(track: &ExportedTrack) -> Result<ValidatedTrack, Libr
         .map_err(map_export_validation)?;
     validate_bpm(track.default_bpm).map_err(map_export_validation)?;
     validate_volume_override(track.volume_override).map_err(map_export_validation)?;
-    let volume_override = track
-        .volume_override
-        .map(|level| if level == 0.0 { 0.0 } else { level });
+    let volume_override = normalize_volume_override(track.volume_override);
     let file_size_i64 = i64::try_from(track.file_size).map_err(|_| {
         LibraryError::InvalidExport("file size exceeds SQLite integer range".to_string())
     })?;

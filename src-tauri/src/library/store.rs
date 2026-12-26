@@ -188,12 +188,12 @@ impl LibraryStore {
         volume_override: Option<f64>,
     ) -> Result<Track, LibraryError> {
         validate_volume_override(volume_override)?;
-        let normalized = volume_override.map(|level| if level == 0.0 { 0.0 } else { level });
+        let normalized = normalize_volume_override(volume_override);
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut track = query_track(&tx, track_id)?;
-        let updated_at = now_unix_ms().max(track.updated_at.saturating_add(1));
+        let updated_at = next_song_timestamp(&tx, track.updated_at)?;
 
         tx.execute(
             "UPDATE tracks SET volume_override = ?1, updated_at = ?2 WHERE id = ?3",
@@ -558,6 +558,10 @@ pub(super) fn validate_volume_override(volume: Option<f64>) -> Result<(), Librar
         ));
     }
     Ok(())
+}
+
+pub(super) fn normalize_volume_override(volume: Option<f64>) -> Option<f64> {
+    volume.map(|level| if level == 0.0 { 0.0 } else { level })
 }
 
 fn now_unix_ms() -> i64 {

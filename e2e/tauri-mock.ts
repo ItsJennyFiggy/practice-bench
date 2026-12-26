@@ -334,11 +334,25 @@ export async function installTauriMock(
           return { ...track };
         }
         case 'set_track_volume_override': {
+          const raw = args.volumeOverride;
+          let normalized: number | null;
+          if (raw === null || raw === undefined) {
+            normalized = null;
+          } else if (
+            typeof raw !== 'number' ||
+            !Number.isFinite(raw) ||
+            raw < 0 ||
+            raw > 1
+          ) {
+            throw {
+              code: 'invalid_input',
+              message: 'volume override must be between 0.0 and 1.0',
+            };
+          } else {
+            normalized = Object.is(raw, -0) ? 0 : raw;
+          }
           const track = requireTrack(String(args.trackId));
-          track.volume_override =
-            typeof args.volumeOverride === 'number'
-              ? args.volumeOverride
-              : null;
+          track.volume_override = normalized;
           track.updated_at = Date.now();
           return { ...track };
         }
