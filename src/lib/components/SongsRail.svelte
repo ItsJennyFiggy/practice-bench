@@ -12,6 +12,8 @@
     activeTrackId: string | null;
     offlineTrackIds?: ReadonlySet<string>;
     externalDropSongId?: string | null;
+    isLibraryDropTarget?: boolean;
+    recentlyUpdatedSongId?: string | null;
     onSelectSong: (songId: string) => void;
     onSelectTrack: (trackId: string) => void;
     onRenameSong: (songId: string, title: string) => Promise<void> | void;
@@ -34,6 +36,8 @@
     activeTrackId,
     offlineTrackIds = new Set<string>(),
     externalDropSongId = null,
+    isLibraryDropTarget = false,
+    recentlyUpdatedSongId = null,
     onSelectSong,
     onSelectTrack,
     onRenameSong,
@@ -313,6 +317,8 @@
 <aside
   class="songs-rail"
   class:is-dragging={trackDrag.state?.active ?? false}
+  class:is-library-drop-target={isLibraryDropTarget}
+  data-drop-library
   aria-label={songs.length === 0 ? 'Songs' : 'Songs and Versions'}
 >
   <div class="rail-search-wrap">
@@ -395,6 +401,7 @@
             trackDrag.state?.active === true &&
             trackDrag.state.targetSongId === song.id}
           {@const isExternalDropTarget = externalDropSongId === song.id}
+          {@const isRecentlyUpdated = recentlyUpdatedSongId === song.id}
           {@const songHasOffline = songTracks.some((track) =>
             offlineTrackIds.has(track.id),
           )}
@@ -402,6 +409,7 @@
           <li
             class="song-group"
             class:is-drop-target={isPointerDropTarget || isExternalDropTarget}
+            class:is-recently-updated={isRecentlyUpdated}
             data-drop-song-id={song.id}
           >
             <div
@@ -810,6 +818,16 @@
     -webkit-user-select: none;
   }
 
+  .songs-rail.is-library-drop-target {
+    background: color-mix(
+      in srgb,
+      var(--color-accent-primary) 6%,
+      var(--color-surface-panel)
+    );
+    outline: 1px dashed var(--color-accent-primary);
+    outline-offset: -2px;
+  }
+
   .rail-search-wrap {
     padding: var(--space-sm);
     border-bottom: 1px solid var(--color-border-subtle);
@@ -930,6 +948,44 @@
     background: var(--color-surface-hover);
     outline: 1px dashed var(--color-accent-primary);
     outline-offset: -1px;
+  }
+
+  .song-group.is-recently-updated > .song-row {
+    background: color-mix(
+      in srgb,
+      var(--color-accent-primary) 12%,
+      var(--color-surface-panel)
+    );
+    box-shadow: inset 2px 0 0 var(--color-accent-primary);
+    animation: song-version-flash 1.8s ease-out forwards;
+  }
+
+  .song-group.is-recently-updated > .song-row .song-count {
+    color: var(--color-accent-primary);
+    font-weight: 600;
+  }
+
+  @keyframes song-version-flash {
+    0% {
+      background: color-mix(
+        in srgb,
+        var(--color-accent-primary) 22%,
+        var(--color-surface-panel)
+      );
+    }
+    100% {
+      background: color-mix(
+        in srgb,
+        var(--color-accent-primary) 8%,
+        var(--color-surface-panel)
+      );
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .song-group.is-recently-updated > .song-row {
+      animation: none;
+    }
   }
 
   .song-row,

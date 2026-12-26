@@ -572,6 +572,31 @@ describe('CheckpointsPanel', () => {
     });
   });
 
+  it('shows the clear BPM override button only when a checkpoint has a BPM override', () => {
+    const { onUpdateCheckpoint } = mountPanel();
+
+    const clearBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Clear BPM override"]',
+    );
+    expect(clearBtn).not.toBeNull();
+
+    clearBtn!.click();
+    expect(onUpdateCheckpoint).toHaveBeenCalledWith('cp2', {
+      name: 'Theme A',
+      timestampMs: 34_200,
+      bpmOverride: null,
+      countInBeats: 4,
+      cueDuringPlayback: true,
+    });
+
+    unmount(mounted!);
+    mounted = null;
+    mountPanel({ activeCheckpointId: 'cp1' });
+    expect(
+      target.querySelector('button[aria-label="Clear BPM override"]'),
+    ).toBeNull();
+  });
+
   it.each(['0', '0.0', '-0'])(
     'clears the checkpoint BPM override when %s is typed and confirmed',
     async (rawZero) => {

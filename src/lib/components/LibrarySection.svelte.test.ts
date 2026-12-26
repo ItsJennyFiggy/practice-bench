@@ -1,4 +1,4 @@
-import { flushSync, mount, unmount, type ComponentProps } from 'svelte';
+import { flushSync, mount, tick, unmount, type ComponentProps } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LibraryImportSummary } from '../api';
 import LibrarySection from './LibrarySection.svelte';
@@ -56,6 +56,7 @@ describe('LibrarySection', () => {
       mounted = null;
     }
     target.remove();
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -252,6 +253,93 @@ describe('LibrarySection', () => {
 
     gate.resolve(null);
     await gate.promise;
+    flushSync();
+    expect(status()).toBeNull();
+  });
+
+  it('auto-dismisses backup confirmations after 5 seconds', async () => {
+    vi.useFakeTimers();
+    const gate = deferred<string | null>();
+    const { callbacks } = mountSection();
+    callbacks.onExportLibrary.mockReturnValue(gate.promise);
+
+    button('Export library JSON…').click();
+    gate.resolve('library.json');
+    await gate.promise;
+    await tick();
+    flushSync();
+    expect(status()?.textContent?.trim()).toBe('Exported to library.json');
+
+    vi.advanceTimersByTime(4999);
+    flushSync();
+    expect(status()?.textContent?.trim()).toBe('Exported to library.json');
+
+    vi.advanceTimersByTime(1);
+    flushSync();
+    expect(status()).toBeNull();
+  });
+
+  it('keeps backup error messages visible past 5 seconds until a new action starts', async () => {
+    vi.useFakeTimers();
+    const importGate = deferred<LibraryImportSummary | null>();
+    const exportGate = deferred<string | null>();
+    const { callbacks } = mountSection();
+    callbacks.onImportLibrary.mockReturnValue(importGate.promise);
+
+    button('Import…').click();
+    importGate.reject({
+      code: 'io',
+      message: 'read failed',
+    });
+    await importGate.promise.catch(() => {});
+    await tick();
+    flushSync();
+    expect(status()?.textContent?.trim()).toBe('Import failed: read failed');
+
+    vi.advanceTimersByTime(10_000);
+    flushSync();
+    expect(status()?.textContent?.trim()).toBe('Import failed: read failed');
+
+    callbacks.onExportLibrary.mockReturnValue(exportGate.promise);
+    button('Export library JSON…').click();
+    flushSync();
+    expect(status()).toBeNull();
+
+    exportGate.resolve(null);
+    await exportGate.promise;
+  });
+
+  it('resets the confirmation auto-dismiss timer when a new backup action completes', async () => {
+    vi.useFakeTimers();
+    const importGate = deferred<LibraryImportSummary | null>();
+    const exportGate = deferred<string | null>();
+    const { callbacks } = mountSection();
+    callbacks.onImportLibrary.mockReturnValue(importGate.promise);
+    callbacks.onExportLibrary.mockReturnValue(exportGate.promise);
+
+    button('Import…').click();
+    importGate.resolve({
+      songs_imported: 1,
+      songs_skipped: 0,
+    });
+    await importGate.promise;
+    await tick();
+    flushSync();
+    expect(status()?.textContent?.trim()).toBe('Imported 1 song');
+
+    vi.advanceTimersByTime(3000);
+    button('Export library JSON…').click();
+    exportGate.resolve('backup.json');
+    await exportGate.promise;
+    await tick();
+    flushSync();
+    expect(status()?.textContent?.trim()).toBe('Exported to backup.json');
+
+    vi.advanceTimersByTime(2500);
+    flushSync();
+    expect(status()?.textContent?.trim()).toBe('Exported to backup.json');
+
+    vi.advanceTimersByTime(2500);
     flushSync();
     expect(status()).toBeNull();
   });

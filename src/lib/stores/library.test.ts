@@ -377,6 +377,36 @@ describe('LibraryStore', () => {
     expect(store.tracks.map((t) => t.id)).toEqual(['t1', 't2']);
   });
 
+  it('when adding a version to a non-selected song, keeps the song order and active song without reloading songs', async () => {
+    const listSongs = vi.fn(async () => [
+      makeSong('s1', 't1'),
+      makeSong('s2', null),
+    ]);
+    const listTracks = vi.fn(async (songId: string) =>
+      songId === 's1' ? [makeTrack('t1', 's1', 0)] : [],
+    );
+    const store = createLibraryStore(
+      createFakeApi({
+        listSongs,
+        listTracks,
+        addVersion: async () => makeTrack('t-new', 's2', 0),
+      }),
+    );
+
+    await store.refresh('s1');
+    listSongs.mockClear();
+
+    await store.addVersion({ songId: 's2', path: '/audio/other.wav' });
+
+    expect(listSongs).not.toHaveBeenCalled();
+    expect(store.songs.map((song) => song.id)).toEqual(['s1', 's2']);
+    expect(store.activeSongId).toBe('s1');
+    expect(store.tracks.map((track) => track.id)).toEqual(['t1']);
+    expect(store.songs.find((song) => song.id === 's2')?.active_track_id).toBe(
+      't-new',
+    );
+  });
+
   it('renames a song in place without altering other songs', async () => {
     const store = createLibraryStore(
       createFakeApi({

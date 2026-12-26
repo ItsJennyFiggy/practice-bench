@@ -2,16 +2,29 @@ import type { DropTarget } from './drop-routing';
 
 export interface NativeFileDropOptions {
   getActiveSongId: () => string | null;
-  onHoverChange: (state: { songId: string | null; overStage: boolean }) => void;
+  onHoverChange: (state: {
+    songId: string | null;
+    overStage: boolean;
+    overLibraryRail: boolean;
+  }) => void;
   onDrop: (paths: string[], target: DropTarget) => void;
 }
 
-function findDropSongId(x: number, y: number): string | null {
+function findDropHit(
+  x: number,
+  y: number,
+): { songId: string | null; overLibraryRail: boolean } {
   const elements = document.elementsFromPoint(x, y);
   const songEl = elements
     .map((el) => el.closest<HTMLElement>('[data-drop-song-id]'))
     .find((el) => el !== null);
-  return songEl?.dataset.dropSongId ?? null;
+  if (songEl?.dataset.dropSongId) {
+    return { songId: songEl.dataset.dropSongId, overLibraryRail: false };
+  }
+  const overLibraryRail = elements.some(
+    (el) => el.closest('[data-drop-library]') !== null,
+  );
+  return { songId: null, overLibraryRail };
 }
 
 /**
@@ -37,19 +50,39 @@ export function installNativeFileDrop(
         }
         const payload = event.payload;
         if (payload.type === 'over') {
-          const songId = findDropSongId(payload.position.x, payload.position.y);
-          options.onHoverChange({ songId, overStage: songId === null });
+          const { songId, overLibraryRail } = findDropHit(
+            payload.position.x,
+            payload.position.y,
+          );
+          options.onHoverChange({
+            songId,
+            overStage: songId === null && !overLibraryRail,
+            overLibraryRail,
+          });
         } else if (payload.type === 'leave') {
-          options.onHoverChange({ songId: null, overStage: false });
+          options.onHoverChange({
+            songId: null,
+            overStage: false,
+            overLibraryRail: false,
+          });
         } else if (payload.type === 'drop') {
-          const songId = findDropSongId(payload.position.x, payload.position.y);
+          const { songId, overLibraryRail } = findDropHit(
+            payload.position.x,
+            payload.position.y,
+          );
           const activeSongId = options.getActiveSongId();
           const target: DropTarget = songId
             ? { kind: 'song', songId }
-            : activeSongId
-              ? { kind: 'song', songId: activeSongId }
-              : { kind: 'library' };
-          options.onHoverChange({ songId: null, overStage: false });
+            : overLibraryRail
+              ? { kind: 'library' }
+              : activeSongId
+                ? { kind: 'song', songId: activeSongId }
+                : { kind: 'library' };
+          options.onHoverChange({
+            songId: null,
+            overStage: false,
+            overLibraryRail: false,
+          });
           options.onDrop(payload.paths, target);
         }
       });

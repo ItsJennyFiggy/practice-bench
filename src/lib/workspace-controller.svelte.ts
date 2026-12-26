@@ -60,12 +60,14 @@ export class WorkspaceController {
 
   #tracksSyncSeq = 0;
   #trackSelectSeq = 0;
+  #recentSongTimer: ReturnType<typeof setTimeout> | null = null;
   #disposed = false;
   #stopEffects: (() => void) | null = null;
 
   liveTracksBySongId = $state<Record<string, Track[]>>({});
   siblingRelinks = $state<SiblingRelinkBatch | null>(null);
   confirmation = $state<PendingConfirmation | null>(null);
+  recentlyUpdatedSongId = $state<string | null>(null);
 
   songs = $derived.by((): Song[] =>
     this.#preview ? this.#preview.songs : [...this.#library.songs],
@@ -146,10 +148,29 @@ export class WorkspaceController {
     return () => this.dispose();
   }
 
+  #clearRecentSongTimer(): void {
+    if (this.#recentSongTimer !== null) {
+      clearTimeout(this.#recentSongTimer);
+      this.#recentSongTimer = null;
+    }
+  }
+
+  #flashUpdatedSong(songId: string): void {
+    this.#clearRecentSongTimer();
+    this.recentlyUpdatedSongId = songId;
+    this.#recentSongTimer = setTimeout(() => {
+      this.#recentSongTimer = null;
+      if (!this.#disposed && this.recentlyUpdatedSongId === songId) {
+        this.recentlyUpdatedSongId = null;
+      }
+    }, 1800);
+  }
+
   dispose(): void {
     this.#disposed = true;
     this.#tracksSyncSeq += 1;
     this.#trackSelectSeq += 1;
+    this.#clearRecentSongTimer();
     if (this.#stopEffects) {
       this.#stopEffects();
       this.#stopEffects = null;
@@ -198,19 +219,27 @@ export class WorkspaceController {
       return;
     }
     this.#clearAllErrors();
+    let addedToOtherSong: string | null = null;
     try {
       if (plan.kind === 'import-songs') {
         for (const path of plan.paths) {
           await this.#library.importSong({ path });
         }
       } else if (plan.kind === 'add-versions') {
+        const isNonSelectedSong = plan.songId !== (this.activeSong?.id ?? null);
         for (const path of plan.paths) {
           await this.#library.addVersion({ songId: plan.songId, path });
+          if (isNonSelectedSong) {
+            addedToOtherSong = plan.songId;
+          }
         }
       }
     } catch (error) {
       this.#recordUnexpectedError(error);
     } finally {
+      if (addedToOtherSong !== null && !this.#disposed) {
+        this.#flashUpdatedSong(addedToOtherSong);
+      }
       if (this.#preview) {
         return;
       }

@@ -18,9 +18,38 @@
 
   let { onExportLibrary, onImportLibrary }: Props = $props();
 
+  const CONFIRMATION_DISMISS_MS = 5000;
+
   let pending = $state<'export' | 'import' | null>(null);
   let statusKind = $state<'confirmation' | 'error' | null>(null);
   let statusText = $state('');
+  let dismissTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function clearDismissTimer(): void {
+    if (dismissTimer !== null) {
+      clearTimeout(dismissTimer);
+      dismissTimer = null;
+    }
+  }
+
+  function showConfirmation(message: string): void {
+    clearDismissTimer();
+    statusKind = 'confirmation';
+    statusText = message;
+    dismissTimer = setTimeout(() => {
+      dismissTimer = null;
+      if (statusKind === 'confirmation') {
+        statusKind = null;
+        statusText = '';
+      }
+    }, CONFIRMATION_DISMISS_MS);
+  }
+
+  $effect(() => {
+    return () => {
+      clearDismissTimer();
+    };
+  });
 
   function formatSummary(summary: LibraryImportSummary): string {
     const imported =
@@ -41,16 +70,17 @@
     if (pending !== null) {
       return;
     }
+    clearDismissTimer();
     pending = 'export';
     statusKind = null;
     statusText = '';
     try {
       const fileName = await onExportLibrary();
       if (fileName !== null) {
-        statusKind = 'confirmation';
-        statusText = `Exported to ${fileName}`;
+        showConfirmation(`Exported to ${fileName}`);
       }
     } catch (error) {
+      clearDismissTimer();
       statusKind = 'error';
       statusText = `Export failed: ${toAppError(error).message}`;
     } finally {
@@ -62,16 +92,17 @@
     if (pending !== null) {
       return;
     }
+    clearDismissTimer();
     pending = 'import';
     statusKind = null;
     statusText = '';
     try {
       const summary = await onImportLibrary();
       if (summary !== null) {
-        statusKind = 'confirmation';
-        statusText = formatSummary(summary);
+        showConfirmation(formatSummary(summary));
       }
     } catch (error) {
+      clearDismissTimer();
       statusKind = 'error';
       statusText = `Import failed: ${toAppError(error).message}`;
     } finally {
