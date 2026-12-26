@@ -107,6 +107,160 @@ fn set_track_default_bpm_returns_not_found_for_unknown_track_leaving_existing_un
 }
 
 #[test]
+fn set_track_volume_override_accepts_boundary_values_and_clears_override() {
+    let mut env = TestEnv::new();
+    let audio = env.audio("song.wav", b"audio");
+    let (_, track) = env
+        .store
+        .import_track_as_song(&audio, Some("Alicia"), None, None)
+        .expect("import");
+    assert_eq!(track.volume_override, None);
+
+    let mut last_updated_at = track.updated_at;
+    for candidate in [Some(0.0), Some(0.5), Some(1.0), None] {
+        let updated = env
+            .store
+            .set_track_volume_override(&track.id, candidate)
+            .expect("valid volume override should succeed");
+        assert_eq!(updated.volume_override, candidate);
+        assert!(updated.updated_at > last_updated_at);
+        last_updated_at = updated.updated_at;
+        assert_eq!(
+            env.store
+                .get_track(&track.id)
+                .expect("persisted track")
+                .volume_override,
+            candidate
+        );
+    }
+
+    let normalized = env
+        .store
+        .set_track_volume_override(&track.id, Some(-0.0))
+        .expect("negative zero should normalize to positive zero");
+    let level = normalized
+        .volume_override
+        .expect("normalized override present");
+    assert_eq!(level, 0.0);
+    assert!(level.is_sign_positive());
+    let persisted = env
+        .store
+        .get_track(&track.id)
+        .expect("persisted track")
+        .volume_override
+        .expect("persisted override present");
+    assert!(persisted.is_sign_positive());
+}
+
+#[test]
+fn set_track_volume_override_rejects_out_of_range_and_non_finite_values_without_mutating_track() {
+    let mut env = TestEnv::new();
+    let audio = env.audio("song.wav", b"audio");
+    let (_, track) = env
+        .store
+        .import_track_as_song(&audio, Some("Alicia"), None, None)
+        .expect("import");
+    env.store
+        .set_track_volume_override(&track.id, Some(0.75))
+        .expect("seed override");
+
+    for invalid in [-0.01, 1.01, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let err = env
+            .store
+            .set_track_volume_override(&track.id, Some(invalid))
+            .expect_err("invalid volume override must fail");
+        assert!(matches!(err, LibraryError::InvalidInput(_)));
+    }
+    assert_eq!(
+        env.store
+            .get_track(&track.id)
+            .expect("track")
+            .volume_override,
+        Some(0.75)
+    );
+}
+
+#[test]
+fn set_track_volume_override_returns_not_found_for_unknown_track_leaving_existing_unchanged() {
+    let mut env = TestEnv::new();
+    let audio = env.audio("song.wav", b"audio");
+    let (_, track) = env
+        .store
+        .import_track_as_song(&audio, Some("Alicia"), None, None)
+        .expect("import");
+    env.store
+        .set_track_volume_override(&track.id, Some(0.4))
+        .expect("seed override");
+
+    let err = env
+        .store
+        .set_track_volume_override("missing-track", Some(0.8))
+        .expect_err("unknown track must return NotFound");
+
+    assert!(matches!(
+        err,
+        LibraryError::NotFound {
+            entity: "track",
+            ..
+        }
+    ));
+    assert_eq!(
+        env.store
+            .get_track(&track.id)
+            .expect("track")
+            .volume_override,
+        Some(0.4)
+    );
+}
+
+#[test]
+fn set_track_volume_override_preserves_song_timestamp_and_list_order() {
+    let mut env = TestEnv::new();
+    let older_audio = env.audio("older.wav", b"older");
+    let newer_audio = env.audio("newer.wav", b"newer");
+    let (older_song, older_track) = env
+        .store
+        .import_track_as_song(&older_audio, Some("Older Song"), None, None)
+        .expect("import older");
+    let (newer_song, _) = env
+        .store
+        .import_track_as_song(&newer_audio, Some("Newer Song"), None, None)
+        .expect("import newer");
+
+    let before_order: Vec<String> = env
+        .store
+        .list_songs()
+        .expect("list songs")
+        .into_iter()
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(
+        before_order,
+        vec![newer_song.id.clone(), older_song.id.clone()]
+    );
+
+    env.store
+        .set_track_volume_override(&older_track.id, Some(0.6))
+        .expect("set volume override on older song");
+
+    assert_eq!(
+        env.store
+            .get_song(&older_song.id)
+            .expect("older song")
+            .updated_at,
+        older_song.updated_at
+    );
+    let after_order: Vec<String> = env
+        .store
+        .list_songs()
+        .expect("list songs")
+        .into_iter()
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(after_order, before_order);
+}
+
+#[test]
 fn delete_song_removes_tracks_checkpoints_and_song_bindings_without_touching_disk_file() {
     let mut env = TestEnv::new();
     let audio = env.audio("alicia.wav", b"keep me on disk");

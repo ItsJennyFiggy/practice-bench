@@ -11,6 +11,7 @@ function makeTrack(id: string, songId: string, label: string): Track {
     file_size: 1024,
     fingerprint: `fp-${id}`,
     default_bpm: null,
+    volume_override: null,
     sort_order: 0,
     created_at: 100,
     updated_at: 100,

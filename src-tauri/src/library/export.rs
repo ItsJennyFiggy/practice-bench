@@ -8,7 +8,10 @@ use uuid::Uuid;
 
 use super::checkpoints::prepare_checkpoint_input;
 use super::models::LibraryError;
-use super::store::{LibraryStore, next_song_timestamp, normalize_non_empty, validate_bpm};
+use super::store::{
+    LibraryStore, next_song_timestamp, normalize_non_empty, normalize_volume_override,
+    validate_bpm, validate_volume_override,
+};
 
 /// Version of the portable library JSON format; bump on breaking layout changes.
 pub const LIBRARY_EXPORT_FORMAT_VERSION: u32 = 1;
@@ -44,6 +47,8 @@ struct ExportedTrack {
     file_size: u64,
     fingerprint: String,
     default_bpm: Option<f64>,
+    #[serde(default)]
+    volume_override: Option<f64>,
     checkpoints: Vec<ExportedCheckpoint>,
 }
 
@@ -68,6 +73,7 @@ struct ValidatedTrack {
     file_size_i64: i64,
     fingerprint: String,
     default_bpm: Option<f64>,
+    volume_override: Option<f64>,
     checkpoints: Vec<ValidatedCheckpoint>,
 }
 
@@ -204,6 +210,7 @@ impl LibraryStore {
                     file_size: track.file_size,
                     fingerprint: track.fingerprint,
                     default_bpm: track.default_bpm,
+                    volume_override: track.volume_override,
                     checkpoints,
                 });
             }
@@ -281,6 +288,8 @@ fn validate_exported_track(track: &ExportedTrack) -> Result<ValidatedTrack, Libr
     let fingerprint = normalize_non_empty(&track.fingerprint, "track fingerprint cannot be empty")
         .map_err(map_export_validation)?;
     validate_bpm(track.default_bpm).map_err(map_export_validation)?;
+    validate_volume_override(track.volume_override).map_err(map_export_validation)?;
+    let volume_override = normalize_volume_override(track.volume_override);
     let file_size_i64 = i64::try_from(track.file_size).map_err(|_| {
         LibraryError::InvalidExport("file size exceeds SQLite integer range".to_string())
     })?;
@@ -309,6 +318,7 @@ fn validate_exported_track(track: &ExportedTrack) -> Result<ValidatedTrack, Libr
         file_size_i64,
         fingerprint,
         default_bpm: track.default_bpm,
+        volume_override,
         checkpoints,
     })
 }
@@ -361,8 +371,8 @@ fn insert_validated_track(
 ) -> Result<String, LibraryError> {
     let track_id = Uuid::new_v4().to_string();
     tx.execute(
-        "INSERT INTO tracks (id, song_id, label, file_path, file_size, fingerprint, default_bpm, sort_order, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        "INSERT INTO tracks (id, song_id, label, file_path, file_size, fingerprint, default_bpm, volume_override, sort_order, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             track_id,
             song_id,
@@ -371,6 +381,7 @@ fn insert_validated_track(
             track.file_size_i64,
             track.fingerprint,
             track.default_bpm,
+            track.volume_override,
             sort_index(sort_order)?,
             timestamp,
             timestamp,

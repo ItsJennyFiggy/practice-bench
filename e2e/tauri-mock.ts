@@ -278,6 +278,7 @@ export async function installTauriMock(
             fingerprint: `fp-${trackId}`,
             default_bpm:
               typeof args.defaultBpm === 'number' ? args.defaultBpm : null,
+            volume_override: null,
             sort_order: 0,
             created_at: now,
             updated_at: now,
@@ -304,6 +305,7 @@ export async function installTauriMock(
             fingerprint: `fp-${trackId}`,
             default_bpm:
               typeof args.defaultBpm === 'number' ? args.defaultBpm : null,
+            volume_override: null,
             sort_order: existing.length,
             created_at: now,
             updated_at: now,
@@ -328,6 +330,29 @@ export async function installTauriMock(
           const track = requireTrack(String(args.trackId));
           track.default_bpm =
             typeof args.defaultBpm === 'number' ? args.defaultBpm : null;
+          track.updated_at = Date.now();
+          return { ...track };
+        }
+        case 'set_track_volume_override': {
+          const raw = args.volumeOverride;
+          let normalized: number | null;
+          if (raw === null || raw === undefined) {
+            normalized = null;
+          } else if (
+            typeof raw !== 'number' ||
+            !Number.isFinite(raw) ||
+            raw < 0 ||
+            raw > 1
+          ) {
+            throw {
+              code: 'invalid_input',
+              message: 'volume override must be between 0.0 and 1.0',
+            };
+          } else {
+            normalized = Object.is(raw, -0) ? 0 : raw;
+          }
+          const track = requireTrack(String(args.trackId));
+          track.volume_override = normalized;
           track.updated_at = Date.now();
           return { ...track };
         }

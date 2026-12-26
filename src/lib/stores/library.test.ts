@@ -18,6 +18,7 @@ const makeTrack = (id: string, songId: string, sortOrder = 0): Track => ({
   file_size: 1024,
   fingerprint: `fp-${id}`,
   default_bpm: 112,
+  volume_override: null,
   sort_order: sortOrder,
   created_at: 100,
   updated_at: 100,

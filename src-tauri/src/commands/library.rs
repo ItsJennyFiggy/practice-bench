@@ -103,6 +103,15 @@ pub fn set_track_default_bpm(
 }
 
 #[tauri::command(async)]
+pub fn set_track_volume_override(
+    state: State<'_, AppState>,
+    track_id: String,
+    volume_override: Option<f64>,
+) -> Result<Track, AppError> {
+    state.with_library(|store| store.set_track_volume_override(&track_id, volume_override))
+}
+
+#[tauri::command(async)]
 pub fn set_active_track(
     state: State<'_, AppState>,
     song_id: String,
