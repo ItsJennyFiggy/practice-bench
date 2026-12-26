@@ -972,13 +972,11 @@
         var(--color-accent-primary) 22%,
         var(--color-surface-panel)
       );
+      box-shadow: inset 2px 0 0 var(--color-accent-primary);
     }
     100% {
-      background: color-mix(
-        in srgb,
-        var(--color-accent-primary) 8%,
-        var(--color-surface-panel)
-      );
+      background: transparent;
+      box-shadow: inset 2px 0 0 transparent;
     }
   }
 

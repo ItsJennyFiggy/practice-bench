@@ -344,7 +344,7 @@ describe('LibrarySection', () => {
     expect(status()).toBeNull();
   });
 
-  it('cancels an active confirmation auto-dismiss timer when unmounted', async () => {
+  it('keeps the backup confirmation hidden when unmounted mid-display', async () => {
     vi.useFakeTimers();
     const gate = deferred<string | null>();
     const { callbacks } = mountSection();
@@ -362,7 +362,7 @@ describe('LibrarySection', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('does not schedule a confirmation timer when an in-flight export resolves after unmount', async () => {
+  it('shows no confirmation when an in-flight export resolves after unmount', async () => {
     vi.useFakeTimers();
     const gate = deferred<string | null>();
     const { callbacks } = mountSection();

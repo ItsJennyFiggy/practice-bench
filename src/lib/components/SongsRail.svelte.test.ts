@@ -598,7 +598,7 @@ describe('SongsRail', () => {
     ).toBe(false);
   });
 
-  it('highlights only the folded song that recently received a new version', () => {
+  it('highlights only the song that recently received a new version', () => {
     mountRail({ recentlyUpdatedSongId: 's2' });
 
     const updated = target.querySelector('[data-drop-song-id="s2"]');
