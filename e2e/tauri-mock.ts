@@ -28,7 +28,6 @@ export interface TauriMockSeed {
 export interface PracticeBenchE2EHandle {
   queueOpenDialog: (result: string | string[] | null) => void;
   emitMidiInput: (payload: MidiIngestResult) => void;
-  emitMidiTopologyChanged: () => void;
   getCallCount: (cmd: string) => number;
 }
 
@@ -745,9 +744,6 @@ export async function installTauriMock(
           midiMonitorEntries.push(payload.monitor_entry);
         }
         emitEvent('midi://input', payload);
-      },
-      emitMidiTopologyChanged: () => {
-        emitEvent('midi://topology-changed', null);
       },
       getCallCount: (cmd) => callCounts.get(cmd) ?? 0,
     };

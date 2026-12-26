@@ -54,7 +54,7 @@ fn coalescer_drop_cancels_pending_debounce_without_waiting_or_firing() {
     let calls = Arc::new(AtomicUsize::new(0));
     let calls_cb = Arc::clone(&calls);
     let coalescer = TopologyCoalescer::new(
-        Duration::from_millis(60),
+        Duration::from_millis(300),
         Arc::new(move || {
             calls_cb.fetch_add(1, Ordering::AcqRel);
         }),
@@ -67,17 +67,17 @@ fn coalescer_drop_cancels_pending_debounce_without_waiting_or_firing() {
     drop(coalescer);
 
     assert!(
-        started.elapsed() < Duration::from_millis(50),
+        started.elapsed() < Duration::from_millis(150),
         "drop should wake and join immediately instead of waiting for debounce"
     );
     // Wait past the original debounce window to verify the worker actually stopped
     // rather than leaking and firing later.
-    thread::sleep(Duration::from_millis(120));
+    thread::sleep(Duration::from_millis(380));
     assert_eq!(calls.load(Ordering::Acquire), 0);
 
     // Late OS notifications arriving after drop must remain harmless no-ops.
     signal.trigger();
-    thread::sleep(Duration::from_millis(80));
+    thread::sleep(Duration::from_millis(120));
     assert_eq!(calls.load(Ordering::Acquire), 0);
 }
 

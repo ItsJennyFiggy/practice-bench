@@ -1830,6 +1830,82 @@ describe('App MIDI session, dispatch, startup, and hot-plug behavior', () => {
       expect(apiMocks.listMidiPorts).not.toHaveBeenCalled();
       expect(apiMocks.reconcileMidiPorts).not.toHaveBeenCalled();
       expect(apiMocks.getMidiStatus).not.toHaveBeenCalled();
+
+      // Positive control: a mounted session whose subscription resolves does
+      // refresh ports, reconcile, and update status when notified.
+      let liveEmit!: () => void;
+      apiMocks.onMidiTopologyChanged.mockImplementation(
+        async (handler: () => void) => {
+          liveEmit = handler;
+          return () => {};
+        },
+      );
+      mounted = mount(App, { target });
+      flushSync();
+      await vi.waitFor(() => {
+        expect(apiMocks.getMidiStatus).toHaveBeenCalledTimes(1);
+      });
+      apiMocks.listMidiPorts.mockClear();
+      apiMocks.reconcileMidiPorts.mockClear();
+      apiMocks.getMidiStatus.mockClear();
+
+      liveEmit();
+      await vi.waitFor(() => {
+        expect(apiMocks.listMidiPorts).toHaveBeenCalledTimes(1);
+        expect(apiMocks.reconcileMidiPorts).toHaveBeenCalledTimes(1);
+        expect(apiMocks.getMidiStatus).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it('when the window closes mid-refresh after a topology notification, skips the remaining reconcile and status calls', async () => {
+      let emitTopologyChange!: () => void;
+      apiMocks.onMidiTopologyChanged.mockImplementation(
+        async (handler: () => void) => {
+          emitTopologyChange = handler;
+          return () => {};
+        },
+      );
+
+      mounted = mount(App, { target });
+      flushSync();
+      await vi.waitFor(() => {
+        expect(apiMocks.onMidiTopologyChanged).toHaveBeenCalledTimes(1);
+        expect(apiMocks.getMidiStatus).toHaveBeenCalledTimes(1);
+      });
+
+      // Positive control: while mounted, a topology notification completes all
+      // three refresh steps (ports -> reconcile -> status).
+      apiMocks.listMidiPorts.mockClear();
+      apiMocks.reconcileMidiPorts.mockClear();
+      apiMocks.getMidiStatus.mockClear();
+      emitTopologyChange();
+      await vi.waitFor(() => {
+        expect(apiMocks.listMidiPorts).toHaveBeenCalledTimes(1);
+        expect(apiMocks.reconcileMidiPorts).toHaveBeenCalledTimes(1);
+        expect(apiMocks.getMidiStatus).toHaveBeenCalledTimes(1);
+      });
+
+      // Gate listMidiPorts so unmount happens mid-chain before reconcile/status.
+      const pendingPorts = deferred<string[]>();
+      apiMocks.listMidiPorts.mockClear();
+      apiMocks.reconcileMidiPorts.mockClear();
+      apiMocks.getMidiStatus.mockClear();
+      apiMocks.listMidiPorts.mockReturnValueOnce(pendingPorts.promise);
+
+      emitTopologyChange();
+      await vi.waitFor(() => {
+        expect(apiMocks.listMidiPorts).toHaveBeenCalledTimes(1);
+      });
+
+      if (mounted) {
+        unmount(mounted);
+        mounted = null;
+      }
+
+      pendingPorts.resolve(['Roland FP-60X']);
+      await waitOutMidiHazardWindow();
+      expect(apiMocks.reconcileMidiPorts).not.toHaveBeenCalled();
+      expect(apiMocks.getMidiStatus).not.toHaveBeenCalled();
     });
   });
 });

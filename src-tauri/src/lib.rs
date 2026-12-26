@@ -22,6 +22,12 @@ pub fn run() {
                     commands::midi::handle_midi_topology_change(&midi_app_handle, &state);
                 }
             }))
+            .inspect_err(|err| {
+                #[allow(clippy::print_stderr)]
+                {
+                    eprintln!("MIDI device watcher unavailable (falling back to polling): {err}");
+                }
+            })
             .ok();
             app.manage(midi_watcher);
 
