@@ -40,6 +40,7 @@ fn envelope_gain(idx: usize, sample_count: usize, sr: f32, env: &ClickEnvelope) 
 }
 
 fn synthesize_woodblock(sample_rate: u32, accent: bool) -> Vec<f32> {
+    // 38 ms stays well under one beat at the 300 BPM UI cap (overlap begins near ~1579 BPM).
     let env = ClickEnvelope {
         duration_secs: 0.038,
         attack_secs: 0.0006,
@@ -65,6 +66,7 @@ fn synthesize_woodblock(sample_rate: u32, accent: bool) -> Vec<f32> {
 }
 
 fn synthesize_soft(sample_rate: u32, accent: bool) -> Vec<f32> {
+    // 45 ms stays well under one beat at the 300 BPM UI cap (overlap begins near ~1333 BPM).
     let env = ClickEnvelope {
         duration_secs: 0.045,
         attack_secs: 0.0018,
@@ -84,6 +86,7 @@ fn synthesize_soft(sample_rate: u32, accent: bool) -> Vec<f32> {
 }
 
 fn synthesize_digital(sample_rate: u32, accent: bool) -> Vec<f32> {
+    // 22 ms stays well under one beat at the 300 BPM UI cap (overlap begins near ~2727 BPM).
     let env = ClickEnvelope {
         duration_secs: 0.022,
         attack_secs: 0.00025,

@@ -151,7 +151,7 @@ fn zero_crossing_rate(samples: &[f32]) -> f32 {
 }
 
 #[test]
-fn procedural_click_synthesis_is_bounded_smooth_and_dc_balanced_across_timbres_and_rates() {
+fn procedural_click_synthesis_is_bounded_smooth_dc_balanced_and_decays_across_timbres_and_rates() {
     for sample_rate in SUPPORTED_SAMPLE_RATES {
         for sound in ALL_CLICK_SOUNDS {
             for accent in [true, false] {
@@ -220,10 +220,7 @@ fn woodblock_soft_and_digital_produce_distinct_timbres_and_envelopes() {
         let soft = synthesize_click(ClickSound::Soft, sample_rate, true);
         let digital = synthesize_click(ClickSound::Digital, sample_rate, true);
 
-        // Distinct durations reflect woodblock (~38ms), soft (~45ms), and digital (~22ms).
-        assert_ne!(woodblock.len(), soft.len());
-        assert_ne!(woodblock.len(), digital.len());
-        assert_ne!(soft.len(), digital.len());
+        // Distinct durations reflect digital (~22ms) < woodblock (~38ms) < soft (~45ms).
         assert!(digital.len() < woodblock.len() && woodblock.len() < soft.len());
 
         // Distinct pitch profiles: soft < woodblock < digital.

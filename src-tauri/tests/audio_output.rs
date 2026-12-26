@@ -1,5 +1,5 @@
 use practice_bench_lib::audio::{
-    ClickSound, DecodedAudio, MixerSettings, PlaybackRenderer, ScheduledClick,
+    ClickSound, DecodedAudio, MixerSettings, PlaybackRenderer, ScheduledClick, synthesize_click,
 };
 
 fn track_with(sample_rate: u32, channels: u16, samples: Vec<f32>) -> DecodedAudio {
@@ -86,13 +86,14 @@ fn renderer_with_click_at_zero(track_muted: bool, cue_muted: bool) -> PlaybackRe
 #[test]
 fn renderer_track_mute_leaves_only_cue_clicks_audible() {
     let mut renderer = renderer_with_click_at_zero(true, false);
+    let click_len = synthesize_click(ClickSound::Woodblock, 1_000, true).len();
 
-    let mut out = vec![0.0_f32; 50];
+    let mut out = vec![0.0_f32; click_len + 12];
     renderer.render_interleaved(&mut out);
 
-    assert!(out[..38].iter().any(|&sample| sample.abs() > 0.05));
-    // The 38 ms default woodblock click has ended, so an unmuted track would read 0.3 here.
-    assert_eq!(&out[38..], &[0.0; 12]);
+    assert!(out[..click_len].iter().any(|&sample| sample.abs() > 0.05));
+    // Once the default woodblock click has ended, an unmuted track would read 0.3 here.
+    assert_eq!(&out[click_len..], &[0.0; 12]);
 }
 
 #[test]
