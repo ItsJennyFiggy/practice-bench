@@ -473,20 +473,38 @@ fn import_rejects_checkpoint_with_count_in_beats_above_maximum_without_changes()
 #[test]
 fn export_then_import_round_trips_track_volume_overrides_and_nulls() {
     let mut source = TestEnv::new();
+    let silent = source.audio("silent.wav", b"silent mastering");
     let loud = source.audio("loud.wav", b"loud mastering");
+    let full = source.audio("full.wav", b"full mastering");
     let quiet = source.audio("quiet.wav", b"quiet mastering");
-    let (song, loud_track) = source
+    let (song, silent_track) = source
         .store
-        .import_track_as_song(&loud, Some("Nocturne"), Some("Loud"), None)
-        .expect("import loud");
+        .import_track_as_song(&silent, Some("Nocturne"), Some("Silent"), None)
+        .expect("import silent");
+    let loud_track = source
+        .store
+        .add_version(&song.id, &loud, Some("Loud"), None)
+        .expect("add loud");
+    let full_track = source
+        .store
+        .add_version(&song.id, &full, Some("Full"), None)
+        .expect("add full");
     let quiet_track = source
         .store
         .add_version(&song.id, &quiet, Some("Quiet"), None)
         .expect("add quiet");
     source
         .store
+        .set_track_volume_override(&silent_track.id, Some(0.0))
+        .expect("set silent override");
+    source
+        .store
         .set_track_volume_override(&loud_track.id, Some(0.42))
         .expect("set loud override");
+    source
+        .store
+        .set_track_volume_override(&full_track.id, Some(1.0))
+        .expect("set full override");
     assert_eq!(
         source
             .store
@@ -509,9 +527,11 @@ fn export_then_import_round_trips_track_volume_overrides_and_nulls() {
 
     let imported_song = &target.list_songs().expect("songs")[0];
     let imported_tracks = target.list_tracks(&imported_song.id).expect("tracks");
-    assert_eq!(imported_tracks.len(), 2);
-    assert_eq!(imported_tracks[0].volume_override, Some(0.42));
-    assert_eq!(imported_tracks[1].volume_override, None);
+    assert_eq!(imported_tracks.len(), 4);
+    assert_eq!(imported_tracks[0].volume_override, Some(0.0));
+    assert_eq!(imported_tracks[1].volume_override, Some(0.42));
+    assert_eq!(imported_tracks[2].volume_override, Some(1.0));
+    assert_eq!(imported_tracks[3].volume_override, None);
 }
 
 #[test]
@@ -560,7 +580,11 @@ fn import_rejects_out_of_range_and_non_finite_volume_override_without_changes() 
         assert!(matches!(err, LibraryError::InvalidExport(_)));
     }
 
-    for (name, raw_literal) in [("nan.json", "NaN"), ("inf.json", "Infinity")] {
+    for (name, raw_literal) in [
+        ("nan.json", "NaN"),
+        ("inf.json", "Infinity"),
+        ("neg-inf.json", "-Infinity"),
+    ] {
         let raw = format!(
             r#"{{"format_version":1,"songs":[{{"title":"Bad","active_track_index":0,"tracks":[{{"label":"Orig","file_path":"/music/bad.flac","file_size":10,"fingerprint":"bad-nf","default_bpm":null,"volume_override":{raw_literal},"checkpoints":[]}}]}}]}}"#
         );

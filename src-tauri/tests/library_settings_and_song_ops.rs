@@ -133,6 +133,23 @@ fn set_track_volume_override_accepts_boundary_values_and_clears_override() {
             candidate
         );
     }
+
+    let normalized = env
+        .store
+        .set_track_volume_override(&track.id, Some(-0.0))
+        .expect("negative zero should normalize to positive zero");
+    let level = normalized
+        .volume_override
+        .expect("normalized override present");
+    assert_eq!(level, 0.0);
+    assert!(level.is_sign_positive());
+    let persisted = env
+        .store
+        .get_track(&track.id)
+        .expect("persisted track")
+        .volume_override
+        .expect("persisted override present");
+    assert!(persisted.is_sign_positive());
 }
 
 #[test]
