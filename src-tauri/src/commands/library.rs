@@ -303,10 +303,35 @@ fn spawn_file_manager(target: &Path) -> Result<(), AppError> {
         c
     };
 
-    cmd.spawn().map(|_| ()).map_err(|err| AppError {
+    spawn_and_reap(&mut cmd)
+}
+
+fn spawn_and_reap(cmd: &mut Command) -> Result<(), AppError> {
+    cmd.spawn().map(reap_spawned_child).map_err(|err| AppError {
         code: AppErrorCode::Io,
         message: format!("failed to reveal file: {err}"),
     })
+}
+
+fn reap_spawned_child(child: std::process::Child) {
+    #[cfg(unix)]
+    {
+        let mut child = child;
+        // File manager launch already succeeded; if spawning the lightweight
+        // reaper thread fails under extreme resource exhaustion, fall back to
+        // dropping the handle rather than failing the user-visible reveal.
+        let _ = std::thread::Builder::new()
+            .name("reveal-reaper".to_string())
+            .stack_size(64 * 1024)
+            .spawn(move || {
+                let _ = child.wait();
+            });
+    }
+
+    #[cfg(not(unix))]
+    {
+        drop(child);
+    }
 }
 
 #[cfg(test)]
@@ -337,5 +362,71 @@ mod tests {
             validate_reveal_path(&existing.to_string_lossy()).expect("existing file should pass");
         assert!(resolved.is_absolute());
         assert_eq!(resolved, std::path::absolute(&existing).expect("absolute"));
+    }
+
+    #[cfg(unix)]
+    fn is_process_entry_present(pid: u32) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            match Command::new("ps")
+                .args(["-p", &pid.to_string(), "-o", "stat="])
+                .output()
+            {
+                Ok(output) => {
+                    if !output.status.success() {
+                        let stderr = String::from_utf8_lossy(&output.stderr);
+                        if stderr.trim().is_empty() {
+                            return false;
+                        }
+                        panic!("ps failed checking pid {pid}: {stderr}");
+                    }
+                    !String::from_utf8_lossy(&output.stdout).trim().is_empty()
+                }
+                Err(err) => panic!("failed to check process state with ps: {err}"),
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reaps_exited_child_process_without_leaving_a_zombie() {
+        let dir = tempfile::tempdir().expect("create tempdir");
+        let pid_file = dir.path().join("child.pid");
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "echo $$ > \"$1\"; sleep 0.05", "sh"])
+            .arg(&pid_file);
+
+        spawn_and_reap(&mut cmd).expect("spawn and reap child");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let pid: u32 = loop {
+            if let Ok(text) = std::fs::read_to_string(&pid_file)
+                && let Ok(parsed) = text.trim().parse::<u32>()
+            {
+                break parsed;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for child pid file"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert!(
+            is_process_entry_present(pid),
+            "expected spawned child process {pid} to appear before reaping"
+        );
+
+        while is_process_entry_present(pid) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        assert!(
+            !is_process_entry_present(pid),
+            "expected child process {pid} to be reaped cleanly"
+        );
     }
 }

@@ -109,7 +109,7 @@ impl MidiBridgeState {
     /// Reconciles active/preferred MIDI ports for hot-plug handling.
     ///
     /// Transitions to `Disconnected` immediately on `Disconnect`; `Connect(port)` is a proposal
-    /// that expects the caller to call `mark_connected(port)` once `open_midi_input` succeeds.
+    /// that expects the caller to call `mark_connected(port)` once `open_midi_input_cancellable` succeeds.
     /// While a user-initiated disconnect is latched, every reconcile stays
     /// `Stay` — refreshes, mounts, and hot-plug returns must not silently
     /// re-connect the port the user just disconnected.
@@ -188,15 +188,37 @@ impl fmt::Debug for LiveMidiSession {
     }
 }
 
-fn create_midi_input(client_name: &str) -> Result<MidiInput, MidiBridgeError> {
+fn cancelled_init_error() -> MidiBridgeError {
+    MidiBridgeError::Init("MIDI initialization cancelled by disconnect".to_string())
+}
+
+/// Retries MIDI input creation up to `attempts` times, aborting promptly
+/// without sleeping further when `is_cancelled` returns true.
+pub fn retry_midi_init<T, F, S>(
+    attempts: usize,
+    delay: Duration,
+    is_cancelled: impl Fn() -> bool,
+    mut create_fn: F,
+    mut sleep_fn: S,
+) -> Result<T, MidiBridgeError>
+where
+    F: FnMut() -> Result<T, String>,
+    S: FnMut(Duration),
+{
     let mut last_err = None;
-    for attempt in 0..MIDI_INIT_MAX_ATTEMPTS {
-        match MidiInput::new(client_name) {
-            Ok(midi_in) => return Ok(midi_in),
+    for attempt in 0..attempts {
+        if is_cancelled() {
+            return Err(cancelled_init_error());
+        }
+        match create_fn() {
+            Ok(value) => return Ok(value),
             Err(err) => {
-                last_err = Some(err.to_string());
-                if attempt + 1 < MIDI_INIT_MAX_ATTEMPTS {
-                    thread::sleep(MIDI_INIT_RETRY_DELAY);
+                last_err = Some(err);
+                if attempt + 1 < attempts {
+                    if is_cancelled() {
+                        return Err(cancelled_init_error());
+                    }
+                    sleep_fn(delay);
                 }
             }
         }
@@ -206,9 +228,42 @@ fn create_midi_input(client_name: &str) -> Result<MidiInput, MidiBridgeError> {
     })))
 }
 
+/// Sleeps up to `total` in short slices, returning early once `is_cancelled`
+/// reports true.
+pub fn sleep_cancellable(total: Duration, is_cancelled: &impl Fn() -> bool) {
+    const SLICE: Duration = Duration::from_millis(10);
+    let mut remaining = total;
+    while !remaining.is_zero() && !is_cancelled() {
+        let step = remaining.min(SLICE);
+        thread::sleep(step);
+        remaining = remaining.saturating_sub(step);
+    }
+}
+
+fn create_midi_input_cancellable(
+    client_name: &str,
+    is_cancelled: &impl Fn() -> bool,
+) -> Result<MidiInput, MidiBridgeError> {
+    retry_midi_init(
+        MIDI_INIT_MAX_ATTEMPTS,
+        MIDI_INIT_RETRY_DELAY,
+        is_cancelled,
+        || MidiInput::new(client_name).map_err(|err| err.to_string()),
+        |delay| sleep_cancellable(delay, is_cancelled),
+    )
+}
+
 /// Enumerates currently visible OS MIDI input port names cleanly.
 pub fn list_midi_input_ports() -> Result<Vec<String>, MidiBridgeError> {
-    let midi_in = create_midi_input("practice-bench-probe")?;
+    list_midi_input_ports_cancellable(|| false)
+}
+
+/// Enumerates currently visible OS MIDI input port names, aborting startup
+/// retries promptly when `is_cancelled` returns true.
+pub fn list_midi_input_ports_cancellable(
+    is_cancelled: impl Fn() -> bool,
+) -> Result<Vec<String>, MidiBridgeError> {
+    let midi_in = create_midi_input_cancellable("practice-bench-probe", &is_cancelled)?;
     Ok(midi_in
         .ports()
         .iter()
@@ -216,15 +271,20 @@ pub fn list_midi_input_ports() -> Result<Vec<String>, MidiBridgeError> {
         .collect())
 }
 
-/// Opens a live OS MIDI input stream for `port_name`, forwarding raw packets to `on_message`.
-pub fn open_midi_input<F>(
+/// Opens a live OS MIDI input stream for `port_name`, aborting startup retries
+/// promptly when `is_cancelled` returns true.
+pub fn open_midi_input_cancellable<F>(
     port_name: &str,
+    is_cancelled: impl Fn() -> bool,
     mut on_message: F,
 ) -> Result<LiveMidiSession, MidiBridgeError>
 where
     F: FnMut(&[u8]) + Send + 'static,
 {
-    let mut midi_in = create_midi_input("practice-bench-input")?;
+    let mut midi_in = create_midi_input_cancellable("practice-bench-input", &is_cancelled)?;
+    if is_cancelled() {
+        return Err(cancelled_init_error());
+    }
     midi_in.ignore(Ignore::None);
 
     let port = midi_in

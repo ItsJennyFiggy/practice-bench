@@ -6,7 +6,7 @@ pub mod preferences;
 use std::fmt;
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
@@ -158,6 +158,7 @@ pub struct AppState {
     midi_runtime: Arc<Mutex<MidiRuntime>>,
     midi_session: Mutex<Option<LiveMidiSession>>,
     midi_lifecycle: Mutex<()>,
+    midi_disconnect_requested: Arc<AtomicBool>,
     midi_epoch: Instant,
 }
 
@@ -187,6 +188,7 @@ impl AppState {
             midi_runtime: Arc::new(Mutex::new(MidiRuntime::new())),
             midi_session: Mutex::new(None),
             midi_lifecycle: Mutex::new(()),
+            midi_disconnect_requested: Arc::new(AtomicBool::new(false)),
             midi_epoch: Instant::now(),
         })
     }
@@ -248,6 +250,24 @@ impl AppState {
             code: AppErrorCode::Internal,
             message: "midi lifecycle lock poisoned".to_string(),
         })
+    }
+
+    pub fn request_midi_disconnect(&self) {
+        self.midi_disconnect_requested
+            .store(true, Ordering::Release);
+    }
+
+    pub fn clear_midi_disconnect_request(&self) {
+        self.midi_disconnect_requested
+            .store(false, Ordering::Release);
+    }
+
+    pub fn is_midi_disconnect_requested(&self) -> bool {
+        self.midi_disconnect_requested.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn midi_disconnect_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.midi_disconnect_requested)
     }
 
     // Drop any previous OS MIDI connection after releasing `midi_session` lock to avoid callback deadlock.

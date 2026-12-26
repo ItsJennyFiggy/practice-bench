@@ -1,3 +1,4 @@
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -7,8 +8,8 @@ use crate::commands::{AppError, AppState};
 use crate::library::MidiBindingRecord;
 use crate::midi::{
     BindingSpecRow, MidiConnectionState, MidiRuntime, MidiStatusSnapshot, PortReconcileAction,
-    PracticeAction, list_midi_input_ports, open_midi_input, resolve_binding_specs,
-    validate_chord_window_ms,
+    PracticeAction, list_midi_input_ports, list_midi_input_ports_cancellable,
+    open_midi_input_cancellable, resolve_binding_specs, validate_chord_window_ms,
 };
 
 fn to_binding_spec(record: MidiBindingRecord) -> BindingSpecRow {
@@ -24,28 +25,53 @@ fn spawn_midi_connection(
     app: AppHandle,
     port_name: &str,
     runtime: Arc<Mutex<MidiRuntime>>,
+    disconnect_flag: Arc<std::sync::atomic::AtomicBool>,
     epoch: Instant,
 ) -> Result<crate::midi::LiveMidiSession, AppError> {
-    open_midi_input(port_name, move |bytes| {
-        let now_ms = u64::try_from(epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let result = {
-            let Ok(mut guard) = runtime.lock() else {
-                return;
+    open_midi_input_cancellable(
+        port_name,
+        move || disconnect_flag.load(Ordering::Acquire),
+        move |bytes| {
+            let now_ms = u64::try_from(epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
+            let result = {
+                let Ok(mut guard) = runtime.lock() else {
+                    return;
+                };
+                guard.ingest_raw_bytes(bytes, now_ms)
             };
-            guard.ingest_raw_bytes(bytes, now_ms)
-        };
-        if result.event.is_some() || !result.triggered_actions.is_empty() {
-            let _ = app.emit("midi://input", &result);
-        }
-    })
+            if result.event.is_some() || !result.triggered_actions.is_empty() {
+                let _ = app.emit("midi://input", &result);
+            }
+        },
+    )
     .map_err(Into::into)
 }
 
-fn reconcile_live_connection(
-    app: &AppHandle,
+/// Testable decision flow for MIDI port reconciliation: aborts cleanly and
+/// suppresses transient probe/open errors whenever disconnect is requested on
+/// `state`, and never installs a stale session after disconnect cancellation.
+pub fn reconcile_live_connection_with<S>(
     state: &AppState,
+    list_ports: impl FnOnce(&Arc<std::sync::atomic::AtomicBool>) -> Result<Vec<String>, AppError>,
+    spawn_session: impl FnOnce(&str, &Arc<std::sync::atomic::AtomicBool>) -> Result<S, AppError>,
+    install_session: impl FnOnce(S) -> Result<(), AppError>,
 ) -> Result<MidiConnectionState, AppError> {
-    let ports = list_midi_input_ports()?;
+    let disconnect_flag = state.midi_disconnect_flag();
+    if disconnect_flag.load(Ordering::Acquire) {
+        return state.with_midi_runtime(|rt| Ok(rt.status()));
+    }
+    let ports = match list_ports(&disconnect_flag) {
+        Ok(ports) => ports,
+        Err(err) => {
+            if disconnect_flag.load(Ordering::Acquire) {
+                return state.with_midi_runtime(|rt| Ok(rt.status()));
+            }
+            return Err(err);
+        }
+    };
+    if disconnect_flag.load(Ordering::Acquire) {
+        return state.with_midi_runtime(|rt| Ok(rt.status()));
+    }
     let action = state.with_midi_runtime(|rt| Ok(rt.reconcile_ports(&ports)))?;
     match action {
         PortReconcileAction::Stay => {}
@@ -58,13 +84,23 @@ fn reconcile_live_connection(
                 rt.mark_disconnected();
                 Ok(())
             })?;
-            let session = spawn_midi_connection(
-                app.clone(),
-                &port,
-                state.midi_runtime_arc(),
-                state.midi_epoch(),
-            )?;
-            state.replace_midi_session(Some(session))?;
+            if disconnect_flag.load(Ordering::Acquire) {
+                return state.with_midi_runtime(|rt| Ok(rt.status()));
+            }
+            let session = match spawn_session(&port, &disconnect_flag) {
+                Ok(session) => session,
+                Err(err) => {
+                    if disconnect_flag.load(Ordering::Acquire) {
+                        return state.with_midi_runtime(|rt| Ok(rt.status()));
+                    }
+                    return Err(err);
+                }
+            };
+            if disconnect_flag.load(Ordering::Acquire) {
+                drop(session);
+                return state.with_midi_runtime(|rt| Ok(rt.status()));
+            }
+            install_session(session)?;
             state.with_midi_runtime(|rt| {
                 rt.mark_connected(port);
                 Ok(())
@@ -72,6 +108,28 @@ fn reconcile_live_connection(
         }
     }
     state.with_midi_runtime(|rt| Ok(rt.status()))
+}
+
+fn reconcile_live_connection(
+    app: &AppHandle,
+    state: &AppState,
+) -> Result<MidiConnectionState, AppError> {
+    reconcile_live_connection_with(
+        state,
+        |flag| {
+            list_midi_input_ports_cancellable(|| flag.load(Ordering::Acquire)).map_err(Into::into)
+        },
+        |port, flag| {
+            spawn_midi_connection(
+                app.clone(),
+                port,
+                state.midi_runtime_arc(),
+                Arc::clone(flag),
+                state.midi_epoch(),
+            )
+        },
+        |session| state.replace_midi_session(Some(session)),
+    )
 }
 
 #[tauri::command(async)]
@@ -99,6 +157,7 @@ pub fn select_midi_port(
 /// testing: an explicit selection clears any user-disconnect latch (so the
 /// subsequent reconcile may connect again) and updates the preferred port.
 pub fn select_midi_port_state(state: &AppState, port_name: Option<String>) -> Result<(), AppError> {
+    state.clear_midi_disconnect_request();
     state.with_midi_runtime(|rt| {
         rt.clear_reconnect_suppression();
         rt.set_preferred_port(port_name);
@@ -117,6 +176,9 @@ pub fn reconcile_midi_ports(
 
 #[tauri::command(async)]
 pub fn disconnect_midi_port(state: State<'_, AppState>) -> Result<MidiConnectionState, AppError> {
+    // Signal cancellation before waiting on the lifecycle lock so any in-flight
+    // startup retry loop exits promptly instead of delaying user Disconnect.
+    state.request_midi_disconnect();
     let _lifecycle = state.lock_midi_lifecycle()?;
     disconnect_midi_port_state(&state)
 }
@@ -128,6 +190,7 @@ pub fn disconnect_midi_port(state: State<'_, AppState>) -> Result<MidiConnection
 /// so a later status refresh cannot resurrect the stale pin in the UI. An
 /// explicit port selection clears the latch and sets a fresh pin.
 pub fn disconnect_midi_port_state(state: &AppState) -> Result<MidiConnectionState, AppError> {
+    state.request_midi_disconnect();
     state.replace_midi_session(None)?;
     state.with_midi_runtime(|rt| {
         rt.mark_user_disconnected();
