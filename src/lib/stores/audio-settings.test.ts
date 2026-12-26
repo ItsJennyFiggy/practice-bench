@@ -593,4 +593,110 @@ describe('AudioSettingsStore', () => {
       cue_muted: false,
     });
   });
+
+  it('keeps the newer track level when an earlier volume save is still waiting', async () => {
+    const muteGate = deferred<void>();
+    const payloads: MixerSettings[] = [];
+    const store = createAudioSettingsStore(
+      createFakeApi({
+        setMixer: async (mixer) => {
+          payloads.push(mixer);
+          if (payloads.length === 1) {
+            await muteGate.promise;
+          }
+        },
+      }),
+    );
+
+    let stillCurrent = true;
+    const muteOp = store.updateMixer({ track_muted: true });
+    const supersededSync = store.applyTrackVolume(0.4, () => stillCurrent);
+    stillCurrent = false;
+
+    muteGate.resolve();
+    const [applied] = await Promise.all([supersededSync, muteOp]);
+
+    expect(applied).toBe(false);
+    expect(payloads).toHaveLength(1);
+    expect(store.mixer.track_volume).toBe(DEFAULT_MIXER_SETTINGS.track_volume);
+
+    // Positive control: a non-superseded sync applies through setMixer.
+    expect(await store.applyTrackVolume(0.4, () => true)).toBe(true);
+    expect(store.mixer.track_volume).toBe(0.4);
+  });
+
+  it('stays quiet when syncing a track volume fails and still lets startup defaults apply afterward', async () => {
+    let shouldFail = true;
+    const store = createAudioSettingsStore(
+      createFakeApi({
+        setMixer: async () => {
+          if (shouldFail) {
+            throw { code: 'audio_output', message: 'stream busy' };
+          }
+        },
+      }),
+    );
+
+    const synced = await store.applyTrackVolume(0.45);
+    expect(synced).toBe(false);
+    expect(store.error).toBeNull();
+    expect(store.mixer).toEqual(DEFAULT_MIXER_SETTINGS);
+
+    // Track-sync does not count as an interactive edit, so startup defaults still apply.
+    shouldFail = false;
+    expect(await store.applyHydratedDefaultVolumes(0.7, 0.35)).toBe(true);
+    expect(store.mixer.track_volume).toBe(0.7);
+    expect(store.mixer.cue_volume).toBe(0.35);
+  });
+
+  it('skips the mixer write when the track level is already effectively unchanged', async () => {
+    const setMixer = vi
+      .fn<AudioSettingsApi['setMixer']>()
+      .mockResolvedValue(undefined);
+    const store = createAudioSettingsStore(createFakeApi({ setMixer }));
+
+    expect(await store.applyTrackVolume(1 - 1e-10)).toBe(false);
+    expect(setMixer).not.toHaveBeenCalled();
+
+    // Positive control: a meaningfully different level sends setMixer.
+    expect(await store.applyTrackVolume(0.5)).toBe(true);
+    expect(setMixer).toHaveBeenCalledWith(
+      expect.objectContaining({ track_volume: 0.5 }),
+    );
+  });
+
+  it('applies the startup default track volume only while the active track has no saved level', async () => {
+    const muteGate = deferred<void>();
+    const payloads: MixerSettings[] = [];
+    const store = createAudioSettingsStore(
+      createFakeApi({
+        setMixer: async (mixer) => {
+          payloads.push(mixer);
+          if (payloads.length === 1) {
+            await muteGate.promise;
+          }
+        },
+      }),
+    );
+
+    let trackHasNoOverride = true;
+    const muteOp = store.updateMixer({ track_muted: true });
+    const startupApply = store.applyHydratedDefaultVolumes(0.7, 0.35, {
+      applyTrack: () => trackHasNoOverride,
+      applyCue: true,
+    });
+    // Track with an override becomes active before the queued startup apply runs.
+    trackHasNoOverride = false;
+
+    muteGate.resolve();
+    const [applied] = await Promise.all([startupApply, muteOp]);
+
+    expect(applied).toBe(true);
+    expect(payloads[1]).toEqual<MixerSettings>({
+      track_volume: DEFAULT_MIXER_SETTINGS.track_volume,
+      cue_volume: 0.35,
+      track_muted: true,
+      cue_muted: false,
+    });
+  });
 });

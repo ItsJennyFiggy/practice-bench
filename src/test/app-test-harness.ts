@@ -9,6 +9,7 @@ export function createAppApiMocks() {
     listOfflineTracks: vi.fn<() => Promise<Track[]>>(),
     importTrackAsSong: vi.fn(),
     renameTrack: vi.fn(),
+    setTrackVolumeOverride: vi.fn(),
     deleteTrack: vi.fn(),
     moveTrack: vi.fn(),
     setActiveTrack: vi.fn(),
@@ -178,6 +179,9 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
   });
   apiMocks.setMixer.mockResolvedValue(undefined);
   apiMocks.setClickSound.mockResolvedValue(undefined);
+  apiMocks.setTrackVolumeOverride.mockRejectedValue(
+    new Error('setTrackVolumeOverride mock not configured'),
+  );
   apiMocks.listMidiPorts.mockResolvedValue([]);
   apiMocks.getMidiStatus.mockResolvedValue({
     status: 'Disconnected',

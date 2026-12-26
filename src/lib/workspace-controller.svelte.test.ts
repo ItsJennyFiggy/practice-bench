@@ -77,6 +77,7 @@ function createMocks() {
     renameSong: vi.fn<LibraryApi['renameSong']>(),
     renameTrack: vi.fn<LibraryApi['renameTrack']>(),
     setTrackDefaultBpm: vi.fn<LibraryApi['setTrackDefaultBpm']>(),
+    setTrackVolumeOverride: vi.fn<LibraryApi['setTrackVolumeOverride']>(),
     setActiveTrack: vi.fn<LibraryApi['setActiveTrack']>(),
     moveTrack: vi.fn<LibraryApi['moveTrack']>(),
     deleteTrack: vi.fn<LibraryApi['deleteTrack']>(),
@@ -459,5 +460,49 @@ describe('WorkspaceController', () => {
     expect(mocks.dialogApi.pickJsonOpenPath).not.toHaveBeenCalled();
     expect(mocks.libraryApi.exportLibraryToFile).not.toHaveBeenCalled();
     expect(mocks.libraryApi.importLibraryFromFile).not.toHaveBeenCalled();
+  });
+
+  it('preserves a newer track volume override in cached song tracks even when an overlapping track sync returns older data', async () => {
+    const s1 = makeSong('s1', 'Alicia', 't1');
+    const s2 = makeSong('s2', 'Clair de Lune', 't2');
+    const staleT1: Track = {
+      ...makeTrack('t1', 's1'),
+      volume_override: null,
+      updated_at: 100,
+    };
+    const updatedT1: Track = {
+      ...staleT1,
+      volume_override: 0.45,
+      updated_at: 200,
+    };
+    const t2 = makeTrack('t2', 's2');
+
+    mocks.libraryApi.listSongs.mockResolvedValue([s1, s2]);
+    const slowSyncS1 = deferred<Track[]>();
+    let s1ListCalls = 0;
+    mocks.libraryApi.listTracks.mockImplementation(async (songId) => {
+      if (songId === 's2') {
+        return [t2];
+      }
+      s1ListCalls += 1;
+      return s1ListCalls === 1 ? [staleT1] : slowSyncS1.promise;
+    });
+    mocks.libraryApi.setTrackVolumeOverride.mockResolvedValue(updatedT1);
+
+    const { controller: ctrl } = setupHarness();
+    await ctrl.refreshWorkspace('s2');
+    flushSync();
+
+    // Start syncing all song tracks (s1 returns stale data slowly), then
+    // settle a newer override on s1 while the sync is still in flight.
+    const syncing = ctrl.syncAllSongTracks();
+    await ctrl.handleSetTrackVolumeOverride('t1', 0.45);
+    expect(ctrl.liveTracksBySongId.s1[0].volume_override).toBe(0.45);
+
+    slowSyncS1.resolve([staleT1]);
+    await syncing;
+
+    expect(ctrl.liveTracksBySongId.s1[0].volume_override).toBe(0.45);
+    expect(ctrl.liveTracksBySongId.s1[0].updated_at).toBe(200);
   });
 });

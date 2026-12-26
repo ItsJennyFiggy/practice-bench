@@ -350,11 +350,18 @@ export class PreviewSession {
   selectSong(songId: string): void {
     const song = this.#state.songs.find((s) => s.id === songId);
     const tracks = this.#state.tracksBySongId[songId] ?? [];
+    const nextTrackId = song?.active_track_id ?? tracks[0]?.id ?? null;
+    const nextTrack = tracks.find((t) => t.id === nextTrackId) ?? null;
     const songChanged = songId !== this.#state.activeSongId;
     this.#state = {
       ...this.#state,
       activeSongId: songId,
-      activeTrackId: song?.active_track_id ?? tracks[0]?.id ?? null,
+      activeTrackId: nextTrackId,
+      mixer: {
+        ...this.#state.mixer,
+        track_volume:
+          nextTrack?.volume_override ?? this.#state.defaultTrackVolume,
+      },
       // Product decision: armed bindings cancel immediately on song switch.
       midiMap:
         songChanged && this.#state.midiMap
@@ -364,7 +371,35 @@ export class PreviewSession {
   }
 
   selectTrack(trackId: string): void {
-    this.#state = { ...this.#state, activeTrackId: trackId };
+    let nextTrack: Track | null = null;
+    for (const list of Object.values(this.#state.tracksBySongId)) {
+      const found = list.find((t) => t.id === trackId);
+      if (found) {
+        nextTrack = found;
+        break;
+      }
+    }
+    this.#state = {
+      ...this.#state,
+      activeTrackId: trackId,
+      mixer: {
+        ...this.#state.mixer,
+        track_volume:
+          nextTrack?.volume_override ?? this.#state.defaultTrackVolume,
+      },
+    };
+  }
+
+  setTrackVolumeOverride(trackId: string, volumeOverride: number | null): void {
+    const nextMap: Record<string, Track[]> = {};
+    for (const [songId, list] of Object.entries(this.#state.tracksBySongId)) {
+      nextMap[songId] = list.map((track) =>
+        track.id === trackId
+          ? { ...track, volume_override: volumeOverride }
+          : track,
+      );
+    }
+    this.#state = { ...this.#state, tracksBySongId: nextMap };
   }
 
   renameSong(id: string, title: string): void {

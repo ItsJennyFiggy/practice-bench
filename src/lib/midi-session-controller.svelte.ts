@@ -1,5 +1,5 @@
 import { untrack } from 'svelte';
-import type { PracticeAction } from './api';
+import type { PracticeAction, Track } from './api';
 import {
   createDispatchFeedbackStore,
   formatDispatchEcho,
@@ -43,6 +43,7 @@ export interface MidiSessionControllerOptions {
   audioSettings: AudioSettingsStore;
   preview: PreviewSession | null;
   getActiveSongId: () => string | null;
+  getActiveTrack: () => Track | null;
   isTrackReady: () => boolean;
   hasCheckpoints: () => boolean;
   isDispatchBlocked: () => boolean;
@@ -64,6 +65,7 @@ export class MidiSessionController {
   readonly #audioSettings: AudioSettingsStore;
   readonly #preview: PreviewSession | null;
   readonly #getActiveSongId: () => string | null;
+  readonly #getActiveTrack: () => Track | null;
   readonly #isTrackReady: () => boolean;
   readonly #hasCheckpoints: () => boolean;
   readonly #isDispatchBlocked: () => boolean;
@@ -156,6 +158,7 @@ export class MidiSessionController {
     this.#audioSettings = options.audioSettings;
     this.#preview = options.preview;
     this.#getActiveSongId = options.getActiveSongId;
+    this.#getActiveTrack = options.getActiveTrack;
     this.#isTrackReady = options.isTrackReady;
     this.#hasCheckpoints = options.hasCheckpoints;
     this.#isDispatchBlocked = options.isDispatchBlocked;
@@ -335,12 +338,15 @@ export class MidiSessionController {
         }
         if (applied.defaultTrackVolume || applied.defaultCueVolume) {
           // Persisted practice defaults apply over the factory mixer at
-          // startup, best-effort like the chord window above.
+          // startup, best-effort like the chord window above, without
+          // overwriting an active track's persisted volume override.
           await this.#audioSettings.applyHydratedDefaultVolumes(
             defaultTrackVolume,
             defaultCueVolume,
             {
-              applyTrack: applied.defaultTrackVolume,
+              applyTrack: () =>
+                applied.defaultTrackVolume &&
+                (this.#getActiveTrack()?.volume_override ?? null) === null,
               applyCue: applied.defaultCueVolume,
             },
           );
