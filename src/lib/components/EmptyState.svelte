@@ -89,7 +89,7 @@
     </div>
 
     <h1 class="empty-title">Drop audio files to start</h1>
-    <p class="empty-subtitle">FLAC, MP3, or WAV</p>
+    <p class="empty-subtitle">FLAC, MP3, WAV, or OGG</p>
 
     <div class="empty-actions">
       <button type="button" class="import-primary-btn" onclick={onImportAudio}>

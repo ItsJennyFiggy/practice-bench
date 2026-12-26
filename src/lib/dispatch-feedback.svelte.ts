@@ -1,11 +1,13 @@
 import type { PracticeAction } from './api';
 
 /**
- * Active MIDI Trigger feedback window (DESIGN.md — Motion & Micro-interaction /
- * Interaction State Contracts): the violet pulse on the invoked control, the
- * bottom MIDI status-dot flash, and the action-bar echo all decay after 180ms.
+ * Active MIDI Trigger feedback windows (DESIGN.md — Motion & Micro-interaction /
+ * Interaction State Contracts): the violet pulse on the invoked control and the
+ * bottom MIDI status-dot flash decay after 180ms, while the action-bar echo
+ * dwells for 1200ms so musicians can read what fired after glancing down.
  */
 export const MIDI_DISPATCH_FEEDBACK_MS = 180;
+export const MIDI_DISPATCH_ECHO_MS = 1200;
 
 /**
  * Renderable transient state for one normal-mode MIDI dispatch. The sequence
@@ -51,26 +53,39 @@ export function formatDispatchEcho(
 
 /**
  * Transient dispatch-feedback state with epoch-guarded decay. Every fire
- * advances the sequence and starts its own decay timer; each timer captures
- * its sequence and clears the state only when it still owns it, so a
- * retriggered pulse is never cut short by a stale timer.
+ * advances the sequence and starts independent decay timers for the dock
+ * pulse (`current`) and the bottom-bar echo (`echo`); each timer captures its
+ * sequence and clears only the state it still owns, so a retriggered pulse or
+ * echo is never cut short by a stale timer.
  */
 export class DispatchFeedbackStore {
   #seq = 0;
   #timers = new Set<ReturnType<typeof setTimeout>>();
 
   current = $state<DispatchFeedbackState | null>(null);
+  echo = $state<DispatchFeedbackState | null>(null);
 
   fire(action: PracticeAction, triggerLabel: string | null): void {
     const seq = ++this.#seq;
-    this.current = { seq, action, triggerLabel };
-    const timer = setTimeout(() => {
-      this.#timers.delete(timer);
+    const state: DispatchFeedbackState = { seq, action, triggerLabel };
+    this.current = state;
+    this.echo = state;
+
+    const pulseTimer = setTimeout(() => {
+      this.#timers.delete(pulseTimer);
       if (this.current?.seq === seq) {
         this.current = null;
       }
     }, MIDI_DISPATCH_FEEDBACK_MS);
-    this.#timers.add(timer);
+    this.#timers.add(pulseTimer);
+
+    const echoTimer = setTimeout(() => {
+      this.#timers.delete(echoTimer);
+      if (this.echo?.seq === seq) {
+        this.echo = null;
+      }
+    }, MIDI_DISPATCH_ECHO_MS);
+    this.#timers.add(echoTimer);
   }
 
   dispose(): void {
@@ -79,6 +94,7 @@ export class DispatchFeedbackStore {
     }
     this.#timers.clear();
     this.current = null;
+    this.echo = null;
   }
 }
 
