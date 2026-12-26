@@ -171,6 +171,7 @@ export class WorkspaceController {
     this.#tracksSyncSeq += 1;
     this.#trackSelectSeq += 1;
     this.#clearRecentSongTimer();
+    this.recentlyUpdatedSongId = null;
     if (this.#stopEffects) {
       this.#stopEffects();
       this.#stopEffects = null;
@@ -237,7 +238,12 @@ export class WorkspaceController {
     } catch (error) {
       this.#recordUnexpectedError(error);
     } finally {
-      if (addedToOtherSong !== null && !this.#disposed) {
+      if (
+        !this.#preview &&
+        !this.#disposed &&
+        addedToOtherSong !== null &&
+        addedToOtherSong !== (this.activeSong?.id ?? null)
+      ) {
         this.#flashUpdatedSong(addedToOtherSong);
       }
       if (this.#preview) {

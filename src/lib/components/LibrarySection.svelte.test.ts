@@ -279,7 +279,7 @@ describe('LibrarySection', () => {
     expect(status()).toBeNull();
   });
 
-  it('keeps backup error messages visible past 5 seconds until a new action starts', async () => {
+  it('keeps backup error messages shown past 5 seconds until a new action starts', async () => {
     vi.useFakeTimers();
     const importGate = deferred<LibraryImportSummary | null>();
     const exportGate = deferred<string | null>();
@@ -342,5 +342,40 @@ describe('LibrarySection', () => {
     vi.advanceTimersByTime(2500);
     flushSync();
     expect(status()).toBeNull();
+  });
+
+  it('cancels an active confirmation auto-dismiss timer when unmounted', async () => {
+    vi.useFakeTimers();
+    const gate = deferred<string | null>();
+    const { callbacks } = mountSection();
+    callbacks.onExportLibrary.mockReturnValue(gate.promise);
+
+    button('Export library JSON…').click();
+    gate.resolve('library.json');
+    await gate.promise;
+    await tick();
+    flushSync();
+    expect(vi.getTimerCount()).toBe(1);
+
+    unmount(mounted!);
+    mounted = null;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not schedule a confirmation timer when an in-flight export resolves after unmount', async () => {
+    vi.useFakeTimers();
+    const gate = deferred<string | null>();
+    const { callbacks } = mountSection();
+    callbacks.onExportLibrary.mockReturnValue(gate.promise);
+
+    button('Export library JSON…').click();
+    unmount(mounted!);
+    mounted = null;
+
+    gate.resolve('library.json');
+    await gate.promise;
+    await tick();
+    flushSync();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

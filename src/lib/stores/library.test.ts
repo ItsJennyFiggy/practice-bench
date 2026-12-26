@@ -377,7 +377,7 @@ describe('LibraryStore', () => {
     expect(store.tracks.map((t) => t.id)).toEqual(['t1', 't2']);
   });
 
-  it('when adding a version to a non-selected song, keeps the song order and active song without reloading songs', async () => {
+  it('when adding a version to a non-selected song, keeps song order and active song without reloading songs and fills in a missing active track', async () => {
     const listSongs = vi.fn(async () => [
       makeSong('s1', 't1'),
       makeSong('s2', null),

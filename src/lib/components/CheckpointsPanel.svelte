@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import type { Checkpoint } from '../api';
   import { formatTimecode, isImeConfirmKey, parseTimecodeMs } from '../format';
   import { TapTempoTracker } from '../tap-tempo';
@@ -48,6 +48,7 @@
 
   let expandedId = $state<string | null>(null);
   let nameDraft = $state('');
+  let bpmScrubberContainer = $state<HTMLElement | null>(null);
   let previousExpandedId: string | null = null;
   let previousActiveId: string | null = null;
   let suppressNameBlur = false;
@@ -346,7 +347,10 @@
                 <div class="editor-field">
                   <span class="editor-label">BPM</span>
                   <div class="bpm-row">
-                    <div class="editor-scrubber is-flex">
+                    <div
+                      class="editor-scrubber is-flex"
+                      bind:this={bpmScrubberContainer}
+                    >
                       {#key cp.id}
                         <NumericScrubber
                           label="Checkpoint BPM"
@@ -376,7 +380,16 @@
                         class="editor-clear-btn"
                         aria-label="Clear BPM override"
                         title="Reset to track default BPM"
-                        onclick={() => submitPatch(cp, { bpmOverride: null })}
+                        onclick={() => {
+                          submitPatch(cp, { bpmOverride: null });
+                          void tick().then(() => {
+                            bpmScrubberContainer
+                              ?.querySelector<HTMLButtonElement>(
+                                'button[role="spinbutton"]',
+                              )
+                              ?.focus();
+                          });
+                        }}
                       >
                         ×
                       </button>
@@ -715,10 +728,11 @@
   .bpm-row .editor-scrubber :global(.scrubber),
   .bpm-row .editor-scrubber :global(.scrubber-input) {
     min-inline-size: 0;
+    padding: 0 var(--space-xs);
   }
 
   .editor-clear-btn {
-    width: 22px;
+    width: 24px;
     height: 28px;
     padding: 0;
     border-radius: var(--radius-sm);

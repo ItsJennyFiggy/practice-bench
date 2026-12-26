@@ -581,7 +581,7 @@ describe('SongsRail', () => {
     expect(document.activeElement).toBe(menuBtn);
   });
 
-  it('marks the songs rail as a library drop zone when hovering empty rail space', () => {
+  it('marks the songs rail as a library drop zone when targeted for library drop', () => {
     mountRail({ isLibraryDropTarget: true });
 
     const rail = target.querySelector<HTMLElement>('aside[data-drop-library]');

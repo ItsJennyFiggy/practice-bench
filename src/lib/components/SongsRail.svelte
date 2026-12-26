@@ -961,7 +961,7 @@
   }
 
   .song-group.is-recently-updated > .song-row .song-count {
-    color: var(--color-accent-primary);
+    color: var(--color-ink-primary);
     font-weight: 600;
   }
 

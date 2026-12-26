@@ -24,6 +24,7 @@
   let statusKind = $state<'confirmation' | 'error' | null>(null);
   let statusText = $state('');
   let dismissTimer: ReturnType<typeof setTimeout> | null = null;
+  let destroyed = false;
 
   function clearDismissTimer(): void {
     if (dismissTimer !== null) {
@@ -33,12 +34,15 @@
   }
 
   function showConfirmation(message: string): void {
+    if (destroyed) {
+      return;
+    }
     clearDismissTimer();
     statusKind = 'confirmation';
     statusText = message;
     dismissTimer = setTimeout(() => {
       dismissTimer = null;
-      if (statusKind === 'confirmation') {
+      if (!destroyed && statusKind === 'confirmation') {
         statusKind = null;
         statusText = '';
       }
@@ -47,6 +51,7 @@
 
   $effect(() => {
     return () => {
+      destroyed = true;
       clearDismissTimer();
     };
   });
@@ -76,13 +81,15 @@
     statusText = '';
     try {
       const fileName = await onExportLibrary();
-      if (fileName !== null) {
+      if (!destroyed && fileName !== null) {
         showConfirmation(`Exported to ${fileName}`);
       }
     } catch (error) {
-      clearDismissTimer();
-      statusKind = 'error';
-      statusText = `Export failed: ${toAppError(error).message}`;
+      if (!destroyed) {
+        clearDismissTimer();
+        statusKind = 'error';
+        statusText = `Export failed: ${toAppError(error).message}`;
+      }
     } finally {
       pending = null;
     }
@@ -98,13 +105,15 @@
     statusText = '';
     try {
       const summary = await onImportLibrary();
-      if (summary !== null) {
+      if (!destroyed && summary !== null) {
         showConfirmation(formatSummary(summary));
       }
     } catch (error) {
-      clearDismissTimer();
-      statusKind = 'error';
-      statusText = `Import failed: ${toAppError(error).message}`;
+      if (!destroyed) {
+        clearDismissTimer();
+        statusKind = 'error';
+        statusText = `Import failed: ${toAppError(error).message}`;
+      }
     } finally {
       pending = null;
     }
