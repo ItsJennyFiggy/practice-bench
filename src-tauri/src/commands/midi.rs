@@ -55,7 +55,16 @@ fn reconcile_live_connection(
     if disconnect_flag.load(Ordering::Acquire) {
         return state.with_midi_runtime(|rt| Ok(rt.status()));
     }
-    let ports = list_midi_input_ports_cancellable(|| disconnect_flag.load(Ordering::Acquire))?;
+    let ports = match list_midi_input_ports_cancellable(|| disconnect_flag.load(Ordering::Acquire))
+    {
+        Ok(ports) => ports,
+        Err(err) => {
+            if disconnect_flag.load(Ordering::Acquire) {
+                return state.with_midi_runtime(|rt| Ok(rt.status()));
+            }
+            return Err(err.into());
+        }
+    };
     if disconnect_flag.load(Ordering::Acquire) {
         return state.with_midi_runtime(|rt| Ok(rt.status()));
     }
@@ -74,13 +83,21 @@ fn reconcile_live_connection(
             if disconnect_flag.load(Ordering::Acquire) {
                 return state.with_midi_runtime(|rt| Ok(rt.status()));
             }
-            let session = spawn_midi_connection(
+            let session = match spawn_midi_connection(
                 app.clone(),
                 &port,
                 state.midi_runtime_arc(),
-                disconnect_flag,
+                Arc::clone(&disconnect_flag),
                 state.midi_epoch(),
-            )?;
+            ) {
+                Ok(session) => session,
+                Err(err) => {
+                    if disconnect_flag.load(Ordering::Acquire) {
+                        return state.with_midi_runtime(|rt| Ok(rt.status()));
+                    }
+                    return Err(err);
+                }
+            };
             if state.is_midi_disconnect_requested() {
                 drop(session);
                 return state.with_midi_runtime(|rt| Ok(rt.status()));
@@ -153,6 +170,7 @@ pub fn disconnect_midi_port(state: State<'_, AppState>) -> Result<MidiConnection
 /// so a later status refresh cannot resurrect the stale pin in the UI. An
 /// explicit port selection clears the latch and sets a fresh pin.
 pub fn disconnect_midi_port_state(state: &AppState) -> Result<MidiConnectionState, AppError> {
+    state.request_midi_disconnect();
     state.replace_midi_session(None)?;
     state.with_midi_runtime(|rt| {
         rt.mark_user_disconnected();

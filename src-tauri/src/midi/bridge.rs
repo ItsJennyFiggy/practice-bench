@@ -228,7 +228,9 @@ where
     })))
 }
 
-fn sleep_cancellable(total: Duration, is_cancelled: &impl Fn() -> bool) {
+/// Sleeps up to `total` in short slices, returning early once `is_cancelled`
+/// reports true.
+pub fn sleep_cancellable(total: Duration, is_cancelled: &impl Fn() -> bool) {
     const SLICE: Duration = Duration::from_millis(10);
     let mut remaining = total;
     while !remaining.is_zero() && !is_cancelled() {

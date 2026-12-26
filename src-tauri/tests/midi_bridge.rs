@@ -1,9 +1,11 @@
 use std::cell::Cell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use practice_bench_lib::midi::{
     MidiBridgeError, MidiBridgeState, MidiConnectionState, PortReconcileAction, retry_midi_init,
+    sleep_cancellable,
 };
 
 #[test]
@@ -256,4 +258,75 @@ fn midi_init_aborts_immediately_without_sleeping_when_disconnect_is_requested_mi
     assert_eq!(attempts.get(), 1);
     assert_eq!(sleeps.get(), 0);
     assert!(matches!(err, MidiBridgeError::Init(_)));
+}
+
+#[test]
+fn midi_init_aborts_before_first_attempt_when_disconnect_is_already_requested() {
+    let attempts = Cell::new(0);
+    let sleeps = Cell::new(0);
+
+    let err = retry_midi_init::<(), _, _>(
+        3,
+        Duration::from_millis(100),
+        || true,
+        || {
+            attempts.set(attempts.get() + 1);
+            Ok(())
+        },
+        |_| sleeps.set(sleeps.get() + 1),
+    )
+    .expect_err("should abort immediately when pre-cancelled");
+
+    assert_eq!(attempts.get(), 0);
+    assert_eq!(sleeps.get(), 0);
+    assert!(matches!(err, MidiBridgeError::Init(_)));
+}
+
+#[test]
+fn midi_init_aborts_before_next_attempt_when_disconnect_is_requested_during_sleep() {
+    let cancelled = AtomicBool::new(false);
+    let attempts = Cell::new(0);
+    let sleeps = Cell::new(0);
+
+    let err = retry_midi_init::<(), _, _>(
+        3,
+        Duration::from_millis(100),
+        || cancelled.load(Ordering::Acquire),
+        || {
+            attempts.set(attempts.get() + 1);
+            Err("transient error".to_string())
+        },
+        |_| {
+            sleeps.set(sleeps.get() + 1);
+            cancelled.store(true, Ordering::Release);
+        },
+    )
+    .expect_err("should abort before the next retry attempt");
+
+    assert_eq!(attempts.get(), 1);
+    assert_eq!(sleeps.get(), 1);
+    assert!(matches!(err, MidiBridgeError::Init(_)));
+}
+
+#[test]
+fn cancellable_sleep_exits_promptly_when_cancelled_from_another_thread() {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let signal = Arc::clone(&cancelled);
+    let start = Instant::now();
+
+    let handle = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(25));
+        signal.store(true, Ordering::Release);
+    });
+
+    sleep_cancellable(Duration::from_secs(5), &|| {
+        cancelled.load(Ordering::Acquire)
+    });
+    let elapsed = start.elapsed();
+    handle.join().expect("join canceller thread");
+
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "expected cancellable sleep to exit well under 1s, took {elapsed:?}"
+    );
 }

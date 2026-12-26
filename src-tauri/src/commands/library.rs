@@ -313,8 +313,12 @@ fn reap_spawned_child(child: std::process::Child) {
     #[cfg(unix)]
     {
         let mut child = child;
+        // File manager launch already succeeded; if spawning the lightweight
+        // reaper thread fails under extreme resource exhaustion, fall back to
+        // dropping the handle rather than failing the user-visible reveal.
         let _ = std::thread::Builder::new()
             .name("reveal-reaper".to_string())
+            .stack_size(64 * 1024)
             .spawn(move || {
                 let _ = child.wait();
             });
@@ -369,8 +373,14 @@ mod tests {
                 .output()
             {
                 Ok(output) => {
-                    output.status.success()
-                        && !String::from_utf8_lossy(&output.stdout).trim().is_empty()
+                    if !output.status.success() {
+                        let stderr = String::from_utf8_lossy(&output.stderr);
+                        if stderr.trim().is_empty() {
+                            return false;
+                        }
+                        panic!("ps failed checking pid {pid}: {stderr}");
+                    }
+                    !String::from_utf8_lossy(&output.stdout).trim().is_empty()
                 }
                 Err(err) => panic!("failed to check process state with ps: {err}"),
             }
@@ -385,6 +395,10 @@ mod tests {
             .spawn()
             .expect("spawn short-lived child");
         let pid = child.id();
+        assert!(
+            is_process_entry_present(pid),
+            "expected spawned child process {pid} to appear before reaping"
+        );
 
         reap_spawned_child(child);
 
