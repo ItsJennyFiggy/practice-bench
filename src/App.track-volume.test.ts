@@ -160,6 +160,10 @@ describe('App per-track volume overrides', () => {
       expect(target.querySelector('.track-override-reset-btn')).toBeNull();
       expect(trackSliderText()).toBe('75%');
     });
+    await tick();
+    expect(apiMocks.setMixer).not.toHaveBeenCalledWith(
+      expect.objectContaining({ track_volume: 0.35 }),
+    );
   });
 
   it('when switching to a track with a saved volume override, applies that override and shows the override indicator', async () => {
@@ -228,8 +232,9 @@ describe('App per-track volume overrides', () => {
       expect(target.querySelector('.track-override-badge')?.textContent).toBe(
         'Override',
       );
-      expect(apiMocks.setSetting).not.toHaveBeenCalled();
     });
+    await tick();
+    expect(apiMocks.setSetting).not.toHaveBeenCalled();
 
     // Switch to another song and back to verify cross-song state stays synced.
     apiMocks.setMixer.mockClear();
@@ -340,10 +345,12 @@ describe('App per-track volume overrides', () => {
     setSlider('#track-volume-slider', '0.25');
     clickButtonByText('button[role="tab"]', 'Take B');
     slowOverride.resolve({ ...t1, volume_override: 0.25 });
+    await slowOverride.promise;
 
     await vi.waitFor(() => {
       expect(trackSliderText()).toBe('50%');
     });
+    await tick();
     expect(apiMocks.setMixer.mock.calls.at(-1)?.[0]).toMatchObject({
       track_volume: 0.5,
     });
@@ -352,6 +359,226 @@ describe('App per-track volume overrides', () => {
       't2',
       expect.anything(),
     );
+  });
+
+  it('when switching away and back to a track whose volume override is still saving, restores the pending override instead of stale default volume', async () => {
+    const t1 = makeTrack('t1', 's1', 'Take A');
+    const t2: Track = {
+      ...makeTrack('t2', 's1', 'Take B'),
+      volume_override: 0.5,
+      sort_order: 1,
+    };
+    const { trackState } = mountLibrary(
+      [makeSong('s1', 'Sonata', 't1')],
+      [t1, t2],
+      { 'practice.defaultTrackVolume': '0.9' },
+    );
+
+    await vi.waitFor(() => {
+      expect(apiMocks.setMixer).toHaveBeenCalledWith(
+        expect.objectContaining({ track_volume: 0.9 }),
+      );
+    });
+
+    await openVolumePopover();
+    const slowOverride = deferred<Track>();
+    apiMocks.setTrackVolumeOverride.mockImplementationOnce(
+      async (trackId: string, volumeOverride: number | null) => {
+        const updated = {
+          ...trackState.get(trackId)!,
+          volume_override: volumeOverride,
+        };
+        await slowOverride.promise;
+        trackState.set(trackId, updated);
+        return updated;
+      },
+    );
+
+    // Drag Take A to 25% (stalled in flight), switch to Take B, then bounce back to Take A before the save resolves.
+    setSlider('#track-volume-slider', '0.25');
+    clickButtonByText('button[role="tab"]', 'Take B');
+    await vi.waitFor(() => {
+      expect(apiMocks.setMixer).toHaveBeenCalledWith(
+        expect.objectContaining({ track_volume: 0.5 }),
+      );
+    });
+
+    apiMocks.setMixer.mockClear();
+    clickButtonByText('button[role="tab"]', 'Take A');
+
+    await vi.waitFor(() => {
+      expect(apiMocks.setMixer).toHaveBeenCalledWith(
+        expect.objectContaining({ track_volume: 0.25 }),
+      );
+    });
+    await tick();
+    expect(apiMocks.setMixer).not.toHaveBeenCalledWith(
+      expect.objectContaining({ track_volume: 0.9 }),
+    );
+
+    slowOverride.resolve({ ...t1, volume_override: 0.25 });
+    await slowOverride.promise;
+    await vi.waitFor(() => {
+      expect(target.querySelector('.track-override-badge')?.textContent).toBe(
+        'Override',
+      );
+    });
+  });
+
+  it('when a newer track switch arrives while an earlier track switch is still waiting on the mixer, skips the stale track volume update', async () => {
+    const t1 = makeTrack('t1', 's1', 'Take A');
+    const t2: Track = {
+      ...makeTrack('t2', 's1', 'Take B'),
+      volume_override: 0.3,
+      sort_order: 1,
+    };
+    const t3: Track = {
+      ...makeTrack('t3', 's1', 'Take C'),
+      volume_override: 0.7,
+      sort_order: 2,
+    };
+    mountLibrary([makeSong('s1', 'Sonata', 't1')], [t1, t2, t3], {
+      'practice.defaultTrackVolume': '0.9',
+    });
+
+    await vi.waitFor(() => {
+      expect(apiMocks.setMixer).toHaveBeenCalledWith(
+        expect.objectContaining({ track_volume: 0.9 }),
+      );
+    });
+
+    await openVolumePopover();
+    // Stall the mixer queue on a mute toggle so the queued switch to Take B waits.
+    const muteGate = deferred<void>();
+    apiMocks.setMixer.mockImplementationOnce(() => muteGate.promise);
+    target
+      .querySelector<HTMLButtonElement>('button[aria-label="Mute track"]')!
+      .click();
+    flushSync();
+
+    apiMocks.setMixer.mockClear();
+    clickButtonByText('button[role="tab"]', 'Take B');
+    await vi.waitFor(() => {
+      expect(apiMocks.setActiveTrack).toHaveBeenCalledWith('s1', 't2');
+    });
+    clickButtonByText('button[role="tab"]', 'Take C');
+    await vi.waitFor(() => {
+      expect(apiMocks.setActiveTrack).toHaveBeenCalledWith('s1', 't3');
+    });
+
+    muteGate.resolve();
+    await vi.waitFor(() => {
+      expect(apiMocks.setMixer).toHaveBeenCalledWith(
+        expect.objectContaining({ track_volume: 0.7 }),
+      );
+    });
+    await tick();
+    expect(apiMocks.setMixer).not.toHaveBeenCalledWith(
+      expect.objectContaining({ track_volume: 0.3 }),
+    );
+  });
+
+  it('when Reset to defaults is clicked before a new slider override finishes saving, clears the override once the pending save settles and leaves the override badge hidden', async () => {
+    const t1 = makeTrack('t1', 's1', 'Studio');
+    const { trackState } = mountLibrary(
+      [makeSong('s1', 'Ballade', 't1')],
+      [t1],
+      {
+        'practice.defaultTrackVolume': '0.85',
+        'practice.defaultCueVolume': '0.55',
+      },
+    );
+
+    await vi.waitFor(() => {
+      expect(apiMocks.setMixer).toHaveBeenCalledWith(
+        expect.objectContaining({ track_volume: 0.85, cue_volume: 0.55 }),
+      );
+    });
+
+    await openVolumePopover();
+    const firstSaveGate = deferred<Track>();
+    const overrideCalls: Array<[string, number | null]> = [];
+    apiMocks.setTrackVolumeOverride.mockImplementation(
+      async (trackId: string, volumeOverride: number | null) => {
+        overrideCalls.push([trackId, volumeOverride]);
+        if (overrideCalls.length === 1) {
+          return await firstSaveGate.promise;
+        }
+        const updated = {
+          ...trackState.get(trackId)!,
+          volume_override: volumeOverride,
+        };
+        trackState.set(trackId, updated);
+        return updated;
+      },
+    );
+
+    // Track starts with volume_override: null. Drag slider (stalled), then click Reset to defaults.
+    setSlider('#track-volume-slider', '0.3');
+    target.querySelector<HTMLButtonElement>('.reset-defaults-btn')!.click();
+    flushSync();
+
+    firstSaveGate.resolve({ ...t1, volume_override: 0.3 });
+
+    await vi.waitFor(() => {
+      expect(overrideCalls).toEqual([
+        ['t1', 0.3],
+        ['t1', null],
+      ]);
+    });
+    await tick();
+    expect(target.querySelector('.track-override-badge')).toBeNull();
+    expect(apiMocks.setMixer.mock.calls.at(-1)?.[0]).toMatchObject({
+      track_volume: 0.85,
+      cue_volume: 0.55,
+    });
+  });
+
+  it('when dragging the Track slider rapidly while a save is already in flight, coalesces intermediate edits and persists the final level', async () => {
+    const t1 = makeTrack('t1', 's1', 'Studio');
+    const { trackState } = mountLibrary([makeSong('s1', 'Etude', 't1')], [t1], {
+      'practice.defaultTrackVolume': '0.8',
+    });
+
+    await vi.waitFor(() => {
+      expect(apiMocks.setMixer).toHaveBeenCalledWith(
+        expect.objectContaining({ track_volume: 0.8 }),
+      );
+    });
+
+    await openVolumePopover();
+    const firstSaveGate = deferred<Track>();
+    const overrideCalls: Array<[string, number | null]> = [];
+    apiMocks.setTrackVolumeOverride.mockImplementation(
+      async (trackId: string, volumeOverride: number | null) => {
+        overrideCalls.push([trackId, volumeOverride]);
+        if (overrideCalls.length === 1) {
+          return await firstSaveGate.promise;
+        }
+        const updated = {
+          ...trackState.get(trackId)!,
+          volume_override: volumeOverride,
+        };
+        trackState.set(trackId, updated);
+        return updated;
+      },
+    );
+
+    setSlider('#track-volume-slider', '0.7');
+    setSlider('#track-volume-slider', '0.6');
+    setSlider('#track-volume-slider', '0.5');
+    setSlider('#track-volume-slider', '0.4');
+    setSlider('#track-volume-slider', '0.3');
+
+    firstSaveGate.resolve({ ...t1, volume_override: 0.7 });
+
+    await vi.waitFor(() => {
+      expect(overrideCalls).toEqual([
+        ['t1', 0.7],
+        ['t1', 0.3],
+      ]);
+      expect(trackSliderText()).toBe('30%');
+    });
   });
 
   it('when startup settings finish loading after a track with a volume override is already active, preserves the track override while applying the saved cue default', async () => {

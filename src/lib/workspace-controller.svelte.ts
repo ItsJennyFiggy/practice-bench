@@ -205,6 +205,25 @@ export class WorkspaceController {
       }),
     );
     if (!this.#disposed && seq === this.#tracksSyncSeq) {
+      const latestMap = this.liveTracksBySongId;
+      for (const [songId, fetchedTracks] of Object.entries(nextMap)) {
+        const currentList = latestMap[songId];
+        if (!currentList) {
+          continue;
+        }
+        const currentById = new Map(
+          currentList.map((track) => [track.id, track]),
+        );
+        nextMap[songId] = fetchedTracks.map((track) => {
+          const current = currentById.get(track.id);
+          return current && current.updated_at > track.updated_at
+            ? current
+            : track;
+        });
+      }
+      if (this.#library.activeSongId) {
+        nextMap[this.#library.activeSongId] = [...this.#library.tracks];
+      }
       this.liveTracksBySongId = nextMap;
     }
   }

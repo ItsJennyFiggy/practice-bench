@@ -301,7 +301,7 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
         file_size: 18_400_000,
         fingerprint: 'fp-t2',
         default_bpm: 112,
-        volume_override: null,
+        volume_override: mode === 'popover' ? 0.68 : null,
         sort_order: 1,
         created_at: 100,
         updated_at: 200,
@@ -521,7 +521,7 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
     initialVolumeOpen: mode === 'popover',
     initialSettingsOpen: mode === 'settings',
     mixer: {
-      track_volume: 0.82,
+      track_volume: mode === 'popover' ? 0.68 : 0.82,
       cue_volume: 0.65,
       track_muted: false,
       cue_muted: false,

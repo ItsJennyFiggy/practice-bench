@@ -470,10 +470,6 @@
       border-color var(--motion-state-change);
   }
 
-  .track-override-reset-btn {
-    height: 20px;
-  }
-
   .reset-defaults-btn:hover:not(:disabled),
   .track-override-reset-btn:hover:not(:disabled) {
     background: var(--color-surface-hover);

@@ -247,26 +247,82 @@
     settingsModalEl?.open();
   }
 
+  interface PendingTrackOverride {
+    desired: number | null;
+    inFlight: boolean;
+    hasQueued: boolean;
+    queuedValue: number | null;
+    promise: Promise<Track | null>;
+  }
+
   let lastSyncedTrackId: string | null = null;
   let trackVolumeSyncSeq = 0;
-  const pendingTrackOverrideWrites = new Map<string, number>();
+  const pendingTrackOverrideWrites = new Map<string, PendingTrackOverride>();
 
+  function effectiveTrackVolume(track: Track | null): number {
+    if (!track) {
+      return settings.defaultTrackVolume;
+    }
+    const pending = pendingTrackOverrideWrites.get(track.id);
+    const override = pending ? pending.desired : track.volume_override;
+    return override ?? settings.defaultTrackVolume;
+  }
+
+  /**
+   * Persists a track's volume override while coalescing rapid in-flight slider
+   * edits: the first write starts immediately and any newer values arriving
+   * while it is in flight overwrite a single pending slot drained once the
+   * current write settles. Keeping `desired` updated synchronously also lets
+   * `t1 -> t2 -> t1` switches apply the pending override instead of stale state.
+   */
   function persistTrackVolumeOverride(
     trackId: string,
     volumeOverride: number | null,
   ): Promise<Track | null> {
-    const prevCount = pendingTrackOverrideWrites.get(trackId) ?? 0;
-    pendingTrackOverrideWrites.set(trackId, prevCount + 1);
-    return workspace
-      .handleSetTrackVolumeOverride(trackId, volumeOverride)
-      .finally(() => {
-        const remaining = (pendingTrackOverrideWrites.get(trackId) ?? 1) - 1;
-        if (remaining <= 0) {
-          pendingTrackOverrideWrites.delete(trackId);
-        } else {
-          pendingTrackOverrideWrites.set(trackId, remaining);
+    const existing = pendingTrackOverrideWrites.get(trackId);
+    if (existing?.inFlight) {
+      existing.desired = volumeOverride;
+      existing.hasQueued = true;
+      existing.queuedValue = volumeOverride;
+      return existing.promise;
+    }
+    const entry: PendingTrackOverride = {
+      desired: volumeOverride,
+      inFlight: true,
+      hasQueued: false,
+      queuedValue: null,
+      promise: Promise.resolve(null),
+    };
+    pendingTrackOverrideWrites.set(trackId, entry);
+    entry.promise = (async () => {
+      let nextToSend = volumeOverride;
+      let lastResult: Track | null = null;
+      try {
+        while (true) {
+          try {
+            lastResult = await workspace.handleSetTrackVolumeOverride(
+              trackId,
+              nextToSend,
+            );
+          } catch (error) {
+            if (!entry.hasQueued) {
+              throw error;
+            }
+          }
+          if (!entry.hasQueued) {
+            return lastResult;
+          }
+          nextToSend = entry.queuedValue;
+          entry.hasQueued = false;
         }
-      });
+      } finally {
+        entry.inFlight = false;
+        if (pendingTrackOverrideWrites.get(trackId) === entry) {
+          pendingTrackOverrideWrites.delete(trackId);
+        }
+      }
+    })();
+    return entry.promise;
   }
 
   // Whenever the active track changes, synchronize live track gain to
@@ -289,10 +345,9 @@
       void audioSettings.applyTrackVolume(
         () => {
           const current = activeTrack;
-          if (current && current.id === nextTrackId) {
-            return current.volume_override ?? settings.defaultTrackVolume;
-          }
-          return track?.volume_override ?? settings.defaultTrackVolume;
+          const target =
+            current && current.id === nextTrackId ? current : track;
+          return effectiveTrackVolume(target);
         },
         () => seq === trackVolumeSyncSeq,
       );
@@ -362,7 +417,7 @@
     const shouldClearOverride =
       targetTrack !== null &&
       (targetTrack.volume_override !== null ||
-        (pendingTrackOverrideWrites.get(targetTrack.id) ?? 0) > 0);
+        pendingTrackOverrideWrites.has(targetTrack.id));
     trackVolumeSyncSeq += 1;
     const ops: Promise<unknown>[] = [
       audioSettings.updateMixer({
