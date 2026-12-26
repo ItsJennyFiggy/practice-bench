@@ -50,7 +50,7 @@ describe('DispatchFeedbackStore', () => {
     expect(store.echo).toBeNull();
   });
 
-  it('when the same action retriggers within either window, restarts both windows without letting earlier timers clear the newer feedback', () => {
+  it('when the same action retriggers within the pulse window, restarts both windows without letting earlier timers clear the newer feedback', () => {
     const store = createDispatchFeedbackStore();
     store.fire('PlayPause', 'Sostenuto (CC66)');
 
@@ -78,6 +78,43 @@ describe('DispatchFeedbackStore', () => {
 
     vi.advanceTimersByTime(99);
     expect(store.echo).not.toBeNull();
+
+    vi.advanceTimersByTime(1);
+    expect(store.echo).toBeNull();
+  });
+
+  it('when the same action retriggers during the echo-only window, re-fires the pulse and restarts the echo dwell without the stale echo timer clearing it', () => {
+    const store = createDispatchFeedbackStore();
+    store.fire('PlayPause', 'Sostenuto (CC66)');
+
+    vi.advanceTimersByTime(200);
+    expect(store.current).toBeNull();
+    expect(store.echo?.seq).toBe(1);
+
+    store.fire('PlayPause', 'Sostenuto (CC66)');
+    expect(store.current).toEqual({
+      seq: 2,
+      action: 'PlayPause',
+      triggerLabel: 'Sostenuto (CC66)',
+    });
+    expect(store.echo).toEqual({
+      seq: 2,
+      action: 'PlayPause',
+      triggerLabel: 'Sostenuto (CC66)',
+    });
+
+    vi.advanceTimersByTime(MIDI_DISPATCH_FEEDBACK_MS);
+    expect(store.current).toBeNull();
+    expect(store.echo?.seq).toBe(2);
+
+    // The first fire's echo timer (at 1200ms total) must not clear the newer echo.
+    vi.advanceTimersByTime(
+      MIDI_DISPATCH_ECHO_MS - 200 - MIDI_DISPATCH_FEEDBACK_MS,
+    );
+    expect(store.echo?.seq).toBe(2);
+
+    vi.advanceTimersByTime(199);
+    expect(store.echo?.seq).toBe(2);
 
     vi.advanceTimersByTime(1);
     expect(store.echo).toBeNull();
