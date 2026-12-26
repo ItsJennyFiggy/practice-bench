@@ -39,7 +39,7 @@ describe('EmptyState', () => {
     mountEmptyState();
 
     expect(target.textContent).toContain('Drop audio files to start');
-    expect(target.textContent).toContain('FLAC, MP3, or WAV');
+    expect(target.textContent).toContain('FLAC, MP3, WAV, or OGG');
     expect(target.textContent).not.toContain('read-only in place');
   });
 

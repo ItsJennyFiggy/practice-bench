@@ -119,13 +119,13 @@ export class MidiSessionController {
 
   // Action-bar echo text for the active dispatch feedback (DESIGN.md — Active MIDI Trigger):
   // the bottom bar's left slot momentarily shows the trigger instead of the
-  // cursor readout, then reverts when the pulse decays.
+  // cursor readout, then reverts when the echo dwell expires.
   dispatchEchoText = $derived.by((): string | null =>
-    this.dispatchFeedback.current === null
+    this.dispatchFeedback.echo === null
       ? null
       : formatDispatchEcho(
-          this.dispatchFeedback.current.action,
-          this.dispatchFeedback.current.triggerLabel,
+          this.dispatchFeedback.echo.action,
+          this.dispatchFeedback.echo.triggerLabel,
         ),
   );
 

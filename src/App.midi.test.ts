@@ -707,22 +707,25 @@ describe('App MIDI session, dispatch, startup, and hot-plug behavior', () => {
       ).not.toBeNull();
     });
 
-    it('when a bound trigger fires in normal mode, echoes the trigger and action in the action bar', async () => {
+    it('when a bound trigger fires in normal mode, echoes the trigger and action in the action bar without aria-live', async () => {
       await mountWithReadyTrackAndMidi();
 
       emitActions(['PlayPause']);
       flushSync();
 
+      const echoEl = target.querySelector('.bottom-left .cursor-readout');
+      expect(echoEl?.textContent?.trim()).toBe(
+        'Sostenuto (CC66) → Play / Pause',
+      );
+      expect(echoEl?.hasAttribute('aria-live')).toBe(false);
       expect(
-        target
-          .querySelector('.bottom-left .cursor-readout')
-          ?.textContent?.trim(),
-      ).toBe('Sostenuto (CC66) → Play / Pause');
-      // The echo occupies the cursor readout's slot for the pulse window.
+        target.querySelector('.bottom-left')?.hasAttribute('aria-live'),
+      ).toBe(false);
+      // The echo occupies the cursor readout's slot for the dwell window.
       expect(target.querySelector('#bottom-cursor-readout')).toBeNull();
     });
 
-    it('when the same trigger retriggers within the pulse window, re-fires the pulse instead of letting the earlier decay clear it', async () => {
+    it('when the same trigger retriggers within the pulse window, re-fires the pulse and restarts the echo dwell without earlier timers clearing them', async () => {
       await mountWithReadyTrackAndMidi();
       vi.useFakeTimers();
       try {
@@ -749,7 +752,7 @@ describe('App MIDI session, dispatch, startup, and hot-plug behavior', () => {
         expect(secondDot).not.toBeNull();
         expect(secondDot).not.toBe(firstDot);
 
-        // The first fire's decay must not clear the retriggered pulse.
+        // The first fire's pulse timer must not clear the retriggered pulse.
         vi.advanceTimersByTime(80);
         flushSync();
         expect(pulseOverlay('PlayPause')).not.toBeNull();
@@ -757,12 +760,32 @@ describe('App MIDI session, dispatch, startup, and hot-plug behavior', () => {
         vi.advanceTimersByTime(100);
         flushSync();
         expect(pulseOverlay('PlayPause')).toBeNull();
+        expect(
+          target
+            .querySelector('.bottom-left .cursor-readout')
+            ?.textContent?.trim(),
+        ).toBe('Sostenuto (CC66) → Play / Pause');
+
+        // The first fire's echo timer (at 1200ms total) must not clear the newer echo.
+        vi.advanceTimersByTime(920);
+        flushSync();
+        expect(
+          target
+            .querySelector('.bottom-left .cursor-readout')
+            ?.textContent?.trim(),
+        ).toBe('Sostenuto (CC66) → Play / Pause');
+
+        vi.advanceTimersByTime(100);
+        flushSync();
+        expect(
+          target.querySelector('#bottom-cursor-readout')?.textContent,
+        ).toContain('Cursor');
       } finally {
         vi.useRealTimers();
       }
     });
 
-    it('when the window is closed mid-pulse, clears the pending feedback decay so nothing fires after teardown', async () => {
+    it('when the window is closed mid-feedback, clears the pending pulse and echo timers so nothing fires after teardown', async () => {
       vi.useFakeTimers();
       try {
         await mountWithReadyTrackAndMidi();
@@ -780,14 +803,14 @@ describe('App MIDI session, dispatch, startup, and hot-plug behavior', () => {
 
         // Teardown disposes the feedback store and clears the poll timer.
         expect(vi.getTimerCount()).toBe(0);
-        vi.advanceTimersByTime(1000);
+        vi.advanceTimersByTime(2000);
         expect(vi.getTimerCount()).toBe(0);
       } finally {
         vi.useRealTimers();
       }
     });
 
-    it('when the pulse window elapses, clears the feedback and restores the cursor readout', async () => {
+    it('when the pulse window elapses, clears the dock pulse and dot flash while keeping the echo until 1200ms', async () => {
       await mountWithReadyTrackAndMidi();
       vi.useFakeTimers();
       try {
@@ -811,6 +834,23 @@ describe('App MIDI session, dispatch, startup, and hot-plug behavior', () => {
         expect(
           target.querySelector('.bottom-output-dot.is-dispatch-pulsing'),
         ).toBeNull();
+        expect(
+          target
+            .querySelector('.bottom-left .cursor-readout')
+            ?.textContent?.trim(),
+        ).toBe('Sostenuto (CC66) → Play / Pause');
+        expect(target.querySelector('#bottom-cursor-readout')).toBeNull();
+
+        vi.advanceTimersByTime(1019);
+        flushSync();
+        expect(
+          target
+            .querySelector('.bottom-left .cursor-readout')
+            ?.textContent?.trim(),
+        ).toBe('Sostenuto (CC66) → Play / Pause');
+
+        vi.advanceTimersByTime(1);
+        flushSync();
         const readout = target.querySelector('#bottom-cursor-readout');
         expect(readout).not.toBeNull();
         expect(readout?.textContent).toContain('Cursor');
@@ -1031,6 +1071,17 @@ describe('App MIDI session, dispatch, startup, and hot-plug behavior', () => {
         vi.advanceTimersByTime(180);
         flushSync();
         expect(target.querySelector('.midi-dispatch-pulse')).toBeNull();
+        expect(
+          target
+            .querySelector('.bottom-left .cursor-readout')
+            ?.textContent?.trim(),
+        ).toBe('Sostenuto (CC66) → Play / Pause');
+
+        vi.advanceTimersByTime(1020);
+        flushSync();
+        expect(
+          target.querySelector('#bottom-cursor-readout')?.textContent,
+        ).toContain('Cursor');
       } finally {
         vi.useRealTimers();
         window.history.replaceState({}, '', '/');
