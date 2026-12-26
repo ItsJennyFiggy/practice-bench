@@ -28,6 +28,7 @@ function makeTrack(
     file_size: 1024,
     fingerprint: `fp-${id}`,
     default_bpm: null,
+    volume_override: null,
     sort_order: sortOrder,
     created_at: 100,
     updated_at: 100,

@@ -45,6 +45,7 @@ export interface Track {
   file_size: number;
   fingerprint: string;
   default_bpm: number | null;
+  volume_override: number | null;
   sort_order: number;
   created_at: number;
   updated_at: number;
@@ -205,7 +206,7 @@ export function toAppError(error: unknown): AppError {
   return { code: 'internal', message: 'Unexpected error' };
 }
 
-// Library commands (24)
+// Library commands (25)
 
 export async function pickAudioFiles(
   options: { multiple?: boolean; title?: string } = {},
@@ -313,6 +314,13 @@ export function setTrackDefaultBpm(
   defaultBpm: number | null,
 ): Promise<Track> {
   return invoke('set_track_default_bpm', { trackId, defaultBpm });
+}
+
+export function setTrackVolumeOverride(
+  trackId: string,
+  volumeOverride: number | null,
+): Promise<Track> {
+  return invoke('set_track_volume_override', { trackId, volumeOverride });
 }
 
 export function setActiveTrack(songId: string, trackId: string): Promise<Song> {

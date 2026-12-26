@@ -69,6 +69,11 @@ pub fn apply(conn: &mut Connection) -> Result<(), LibraryError> {
         tx.execute_batch(SCHEMA_V1)?;
         tx.execute_batch("PRAGMA user_version = 1;")?;
     }
+    if version < 2 {
+        tx.execute_batch(
+            "ALTER TABLE tracks ADD COLUMN volume_override REAL; PRAGMA user_version = 2;",
+        )?;
+    }
     tx.commit()?;
     Ok(())
 }

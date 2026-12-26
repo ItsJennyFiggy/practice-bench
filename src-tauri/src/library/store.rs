@@ -181,6 +181,31 @@ impl LibraryStore {
         Ok(track)
     }
 
+    /// Updates or clears a track's volume override in SQLite without changing song ordering.
+    pub fn set_track_volume_override(
+        &mut self,
+        track_id: &str,
+        volume_override: Option<f64>,
+    ) -> Result<Track, LibraryError> {
+        validate_volume_override(volume_override)?;
+        let normalized = volume_override.map(|level| if level == 0.0 { 0.0 } else { level });
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut track = query_track(&tx, track_id)?;
+        let updated_at = now_unix_ms().max(track.updated_at.saturating_add(1));
+
+        tx.execute(
+            "UPDATE tracks SET volume_override = ?1, updated_at = ?2 WHERE id = ?3",
+            params![normalized, updated_at, track_id],
+        )?;
+        tx.commit()?;
+
+        track.volume_override = normalized;
+        track.updated_at = updated_at;
+        Ok(track)
+    }
+
     /// Deletes a song and cascades its tracks, checkpoints, and song MIDI overrides without touching disk files.
     pub fn delete_song(&mut self, song_id: &str) -> Result<(), LibraryError> {
         let tx = self
@@ -348,7 +373,7 @@ impl LibraryStore {
     pub fn list_tracks(&self, song_id: &str) -> Result<Vec<Track>, LibraryError> {
         query_song(&self.conn, song_id)?;
         let mut stmt = self.conn.prepare(
-            "SELECT id, song_id, label, file_path, file_size, fingerprint, default_bpm, sort_order, created_at, updated_at
+            "SELECT id, song_id, label, file_path, file_size, fingerprint, default_bpm, volume_override, sort_order, created_at, updated_at
              FROM tracks WHERE song_id = ?1 ORDER BY sort_order ASC, created_at ASC",
         )?;
         let rows = stmt.query_map(params![song_id], row_to_track)?;
@@ -399,8 +424,8 @@ fn insert_track(
 ) -> Result<Track, LibraryError> {
     let id = Uuid::new_v4().to_string();
     tx.execute(
-        "INSERT INTO tracks (id, song_id, label, file_path, file_size, fingerprint, default_bpm, sort_order, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        "INSERT INTO tracks (id, song_id, label, file_path, file_size, fingerprint, default_bpm, volume_override, sort_order, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9, ?10)",
         params![
             id,
             song_id,
@@ -423,6 +448,7 @@ fn insert_track(
         file_size: prepared.fingerprint.file_size,
         fingerprint: prepared.fingerprint.hash.clone(),
         default_bpm: prepared.default_bpm,
+        volume_override: None,
         sort_order,
         created_at: timestamp,
         updated_at: timestamp,
@@ -454,7 +480,7 @@ fn row_to_song(row: &Row<'_>) -> rusqlite::Result<Song> {
 
 pub(super) fn query_track(conn: &Connection, track_id: &str) -> Result<Track, LibraryError> {
     conn.query_row(
-        "SELECT id, song_id, label, file_path, file_size, fingerprint, default_bpm, sort_order, created_at, updated_at
+        "SELECT id, song_id, label, file_path, file_size, fingerprint, default_bpm, volume_override, sort_order, created_at, updated_at
          FROM tracks WHERE id = ?1",
         params![track_id],
         row_to_track,
@@ -483,9 +509,10 @@ pub(super) fn row_to_track(row: &Row<'_>) -> rusqlite::Result<Track> {
         file_size,
         fingerprint: row.get(5)?,
         default_bpm: row.get(6)?,
-        sort_order: row.get(7)?,
-        created_at: row.get(8)?,
-        updated_at: row.get(9)?,
+        volume_override: row.get(7)?,
+        sort_order: row.get(8)?,
+        created_at: row.get(9)?,
+        updated_at: row.get(10)?,
     })
 }
 
@@ -517,6 +544,17 @@ pub(super) fn validate_bpm(default_bpm: Option<f64>) -> Result<(), LibraryError>
     {
         return Err(LibraryError::InvalidInput(
             "BPM must be positive and finite",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_volume_override(volume: Option<f64>) -> Result<(), LibraryError> {
+    if let Some(level) = volume
+        && (!level.is_finite() || !(0.0..=1.0).contains(&level))
+    {
+        return Err(LibraryError::InvalidInput(
+            "volume override must be between 0.0 and 1.0",
         ));
     }
     Ok(())

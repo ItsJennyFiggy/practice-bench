@@ -23,6 +23,7 @@ function seedSongWithTrack(overrides?: {
     file_size: 2_048_000,
     fingerprint: 'fp-seed-1',
     default_bpm: 120,
+    volume_override: null,
     sort_order: 0,
     created_at: now,
     updated_at: now,

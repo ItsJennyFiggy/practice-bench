@@ -82,6 +82,7 @@ export function makeTrack(id: string, songId: string, label: string): Track {
     file_size: 2048,
     fingerprint: `fp-${id}-0123456789abcdef`,
     default_bpm: 112,
+    volume_override: null,
     sort_order: 0,
     created_at: 100,
     updated_at: 100,

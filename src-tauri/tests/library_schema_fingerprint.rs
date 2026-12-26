@@ -84,7 +84,7 @@ fn open_file_applies_schema_idempotently_and_enforces_foreign_key_cascades() {
 
     {
         let store = LibraryStore::open_file(&db_path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 1);
+        assert_eq!(store.schema_version().unwrap(), 2);
 
         let conn = store.connection();
         conn.execute(
@@ -115,7 +115,7 @@ fn open_file_applies_schema_idempotently_and_enforces_foreign_key_cascades() {
     }
 
     let reopened = LibraryStore::open_file(&db_path).unwrap();
-    assert_eq!(reopened.schema_version().unwrap(), 1);
+    assert_eq!(reopened.schema_version().unwrap(), 2);
     let conn = reopened.connection();
 
     conn.execute("DELETE FROM tracks WHERE id = 't1'", [])
@@ -137,4 +137,77 @@ fn open_file_applies_schema_idempotently_and_enforces_foreign_key_cascades() {
 
     assert_eq!(active_after_track_delete, None);
     assert_eq!(checkpoints_after_delete, 0);
+}
+
+#[test]
+fn open_file_upgrades_v1_database_preserving_existing_tracks_with_null_volume_override() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("legacy-v1.sqlite");
+
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            r#"
+            CREATE TABLE songs (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                active_track_id TEXT REFERENCES tracks(id) ON DELETE SET NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE tracks (
+                id TEXT PRIMARY KEY,
+                song_id TEXT NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+                label TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                file_size INTEGER NOT NULL,
+                fingerprint TEXT NOT NULL,
+                default_bpm REAL,
+                sort_order INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE checkpoints (
+                id TEXT PRIMARY KEY,
+                track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                timestamp_ms INTEGER NOT NULL,
+                bpm_override REAL,
+                count_in_beats INTEGER NOT NULL DEFAULT 0,
+                cue_during_playback INTEGER NOT NULL DEFAULT 0 CHECK (cue_during_playback IN (0, 1)),
+                sort_order INTEGER NOT NULL
+            );
+            CREATE TABLE midi_bindings (
+                id TEXT PRIMARY KEY,
+                song_id TEXT REFERENCES songs(id) ON DELETE CASCADE,
+                action TEXT NOT NULL,
+                trigger_spec TEXT,
+                disabled INTEGER NOT NULL DEFAULT 0 CHECK (disabled IN (0, 1))
+            );
+            CREATE TABLE app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+            INSERT INTO songs (id, title, active_track_id, created_at, updated_at)
+            VALUES ('s1', 'Legacy Piece', NULL, 10, 20);
+            INSERT INTO tracks (id, song_id, label, file_path, file_size, fingerprint, default_bpm, sort_order, created_at, updated_at)
+            VALUES ('t1', 's1', 'Original', '/tmp/legacy.flac', 4096, '4096:beef', 96.0, 0, 10, 20);
+            UPDATE songs SET active_track_id = 't1' WHERE id = 's1';
+            PRAGMA user_version = 1;
+            "#,
+        )
+        .unwrap();
+    }
+
+    let mut store = LibraryStore::open_file(&db_path).unwrap();
+    assert_eq!(store.schema_version().unwrap(), 2);
+
+    let track = store.get_track("t1").unwrap();
+    assert_eq!(track.label, "Original");
+    assert_eq!(track.default_bpm, Some(96.0));
+    assert_eq!(track.volume_override, None);
+
+    let updated = store.set_track_volume_override("t1", Some(0.65)).unwrap();
+    assert_eq!(updated.volume_override, Some(0.65));
+    assert_eq!(store.get_track("t1").unwrap().volume_override, Some(0.65));
 }

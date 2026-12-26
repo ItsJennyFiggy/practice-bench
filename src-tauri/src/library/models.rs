@@ -42,6 +42,7 @@ pub struct Track {
     pub file_size: u64,
     pub fingerprint: String,
     pub default_bpm: Option<f64>,
+    pub volume_override: Option<f64>,
     pub sort_order: i64,
     pub created_at: i64,
     pub updated_at: i64,

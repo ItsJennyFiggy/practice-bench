@@ -469,3 +469,110 @@ fn import_rejects_checkpoint_with_count_in_beats_above_maximum_without_changes()
     assert!(matches!(err, LibraryError::InvalidExport(_)));
     assert_eq!(env.store.list_songs().expect("songs"), [existing_song]);
 }
+
+#[test]
+fn export_then_import_round_trips_track_volume_overrides_and_nulls() {
+    let mut source = TestEnv::new();
+    let loud = source.audio("loud.wav", b"loud mastering");
+    let quiet = source.audio("quiet.wav", b"quiet mastering");
+    let (song, loud_track) = source
+        .store
+        .import_track_as_song(&loud, Some("Nocturne"), Some("Loud"), None)
+        .expect("import loud");
+    let quiet_track = source
+        .store
+        .add_version(&song.id, &quiet, Some("Quiet"), None)
+        .expect("add quiet");
+    source
+        .store
+        .set_track_volume_override(&loud_track.id, Some(0.42))
+        .expect("set loud override");
+    assert_eq!(
+        source
+            .store
+            .get_track(&quiet_track.id)
+            .expect("quiet")
+            .volume_override,
+        None
+    );
+
+    let export_path = source.dir.path().join("library.json");
+    source
+        .store
+        .export_library_to_file(&export_path)
+        .expect("export");
+
+    let mut target = LibraryStore::open_in_memory().expect("target");
+    target
+        .import_library_from_file(&export_path)
+        .expect("import");
+
+    let imported_song = &target.list_songs().expect("songs")[0];
+    let imported_tracks = target.list_tracks(&imported_song.id).expect("tracks");
+    assert_eq!(imported_tracks.len(), 2);
+    assert_eq!(imported_tracks[0].volume_override, Some(0.42));
+    assert_eq!(imported_tracks[1].volume_override, None);
+}
+
+#[test]
+fn import_defaults_missing_volume_override_in_legacy_v1_export_to_none() {
+    let mut env = TestEnv::new();
+    let legacy_export = single_song_export("Legacy V1", "/music/legacy.flac", "legacy-fp");
+    assert!(
+        legacy_export["songs"][0]["tracks"][0]
+            .get("volume_override")
+            .is_none()
+    );
+    let path = env.export_file("legacy-v1.json", &legacy_export);
+
+    let summary = env
+        .store
+        .import_library_from_file(&path)
+        .expect("legacy v1 export without volume_override should import cleanly");
+    assert_eq!(summary.songs_imported, 1);
+
+    let song = &env.store.list_songs().expect("songs")[0];
+    let tracks = env.store.list_tracks(&song.id).expect("tracks");
+    assert_eq!(tracks[0].volume_override, None);
+}
+
+#[test]
+fn import_rejects_out_of_range_and_non_finite_volume_override_without_changes() {
+    let mut env = TestEnv::new();
+    let existing_audio = env.audio("existing.wav", b"existing audio");
+    let (existing_song, _) = env
+        .store
+        .import_track_as_song(&existing_audio, Some("Existing"), None, None)
+        .expect("seed existing song");
+
+    for (name, invalid_value) in [
+        ("negative.json", json!(-0.01)),
+        ("above-one.json", json!(1.01)),
+    ] {
+        let mut export = single_song_export("Invalid Volume", "/music/invalid.flac", "bad-vol");
+        export["songs"][0]["tracks"][0]["volume_override"] = invalid_value;
+        let path = env.export_file(name, &export);
+
+        let err = env
+            .store
+            .import_library_from_file(&path)
+            .expect_err("out-of-range volume_override must fail import");
+        assert!(matches!(err, LibraryError::InvalidExport(_)));
+    }
+
+    for (name, raw_literal) in [("nan.json", "NaN"), ("inf.json", "Infinity")] {
+        let raw = format!(
+            r#"{{"format_version":1,"songs":[{{"title":"Bad","active_track_index":0,"tracks":[{{"label":"Orig","file_path":"/music/bad.flac","file_size":10,"fingerprint":"bad-nf","default_bpm":null,"volume_override":{raw_literal},"checkpoints":[]}}]}}]}}"#
+        );
+        let path = env.dir.path().join(name);
+        fs::write(&path, raw).expect("write non-finite fixture");
+
+        let err = env
+            .store
+            .import_library_from_file(&path)
+            .expect_err("non-finite volume_override must fail import");
+        assert!(matches!(err, LibraryError::InvalidExport(_)));
+    }
+
+    assert_eq!(env.store.list_songs().expect("songs"), [existing_song]);
+}
