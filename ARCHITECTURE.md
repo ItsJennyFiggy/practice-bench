@@ -23,7 +23,7 @@ src/
 ├── styles/                     # Canonical DESIGN.md tokens (tokens.css) and shared row utilities (rows.css)
 ├── test/                       # Shared App shell test harness (used across App*.test.ts)
 └── lib/
-    ├── api.ts                  # Typed IPC bridge (57 commands, 3 dialog helpers, midi://input event stream)
+    ├── api.ts                  # Typed IPC bridge (57 commands, 3 dialog helpers, MIDI & audio event streams)
     ├── *-controller.svelte.ts  # Svelte 5 domain controllers (playback, workspace, midi-session)
     ├── stores/                 # Svelte 5 rune stores (library, transport, audio-settings, midi, midi-bindings, settings)
     ├── components/             # Studio UI components (including VolumeOutputPopover, ActionMenu, ConfirmDialog) styled strictly from DESIGN.md tokens

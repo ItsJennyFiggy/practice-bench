@@ -1,11 +1,13 @@
-import { mount, tick, unmount } from 'svelte';
+import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as waveformMath from './lib/waveform-math';
 import {
+  deferred,
   makeCheckpoint,
   makeSong,
   makeTrack,
   resetAppApiMocks,
+  waitOutMidiHazardWindow,
 } from './test/app-test-harness';
 
 const apiMocks = await vi.hoisted(async () => {
@@ -486,5 +488,141 @@ describe('App playback and transport behavior', () => {
     expect(target.querySelector('.ruler-tick:last-child')?.textContent).toBe(
       '01:30.0',
     );
+  });
+
+  describe('audio output change notifications', () => {
+    it('when an audio output change notification arrives, immediately refreshes devices and updates active output readout without reopening', async () => {
+      let emitOutputChanged!: (
+        info: import('./lib/api').AudioStreamInfo | null,
+      ) => void;
+      apiMocks.onAudioOutputChanged.mockImplementation(
+        async (
+          handler: (info: import('./lib/api').AudioStreamInfo | null) => void,
+        ) => {
+          emitOutputChanged = handler;
+          return () => {};
+        },
+      );
+
+      mounted = mount(App, { target });
+      flushSync();
+      await vi.waitFor(() => {
+        expect(apiMocks.onAudioOutputChanged).toHaveBeenCalledTimes(1);
+        expect(apiMocks.listAudioOutputDevices).toHaveBeenCalledTimes(1);
+        expect(apiMocks.selectAudioOutputDevice).toHaveBeenCalledTimes(1);
+        expect(target.textContent).toContain('Default');
+      });
+
+      apiMocks.listAudioOutputDevices.mockClear();
+      apiMocks.selectAudioOutputDevice.mockClear();
+      apiMocks.listAudioOutputDevices.mockResolvedValue([
+        { name: 'Built-in Output', is_default: false },
+        { name: 'AirPods Pro', is_default: true },
+      ]);
+
+      emitOutputChanged({
+        device_name: 'AirPods Pro',
+        sample_rate: 44_100,
+        channels: 2,
+      });
+
+      await vi.waitFor(() => {
+        expect(apiMocks.listAudioOutputDevices).toHaveBeenCalledTimes(1);
+        expect(target.textContent).toContain('AirPods Pro');
+        expect(target.textContent).toContain('44,100 Hz');
+      });
+      expect(apiMocks.selectAudioOutputDevice).not.toHaveBeenCalled();
+    });
+
+    it('when the window closes, unsubscribes from audio output change notifications and ignores late events', async () => {
+      let emitOutputChanged!: (
+        info: import('./lib/api').AudioStreamInfo | null,
+      ) => void;
+      const unlisten = vi.fn();
+      apiMocks.onAudioOutputChanged.mockImplementation(
+        async (
+          handler: (info: import('./lib/api').AudioStreamInfo | null) => void,
+        ) => {
+          emitOutputChanged = handler;
+          return unlisten;
+        },
+      );
+
+      mounted = mount(App, { target });
+      flushSync();
+      await vi.waitFor(() => {
+        expect(apiMocks.onAudioOutputChanged).toHaveBeenCalledTimes(1);
+        expect(apiMocks.listAudioOutputDevices).toHaveBeenCalledTimes(1);
+      });
+
+      // Positive control: notifications trigger refresh while mounted.
+      apiMocks.listAudioOutputDevices.mockClear();
+      emitOutputChanged({
+        device_name: 'AirPods Pro',
+        sample_rate: 48_000,
+        channels: 2,
+      });
+      await vi.waitFor(() => {
+        expect(apiMocks.listAudioOutputDevices).toHaveBeenCalledTimes(1);
+      });
+
+      apiMocks.listAudioOutputDevices.mockClear();
+      if (mounted) {
+        unmount(mounted);
+        mounted = null;
+      }
+
+      expect(unlisten).toHaveBeenCalledTimes(1);
+
+      emitOutputChanged({
+        device_name: 'USB DAC',
+        sample_rate: 96_000,
+        channels: 2,
+      });
+      await waitOutMidiHazardWindow();
+      expect(apiMocks.listAudioOutputDevices).not.toHaveBeenCalled();
+    });
+
+    it('when the window closes while the audio output subscription is still pending, unsubscribes once it resolves and triggers no refresh', async () => {
+      let emitOutputChanged!: (
+        info: import('./lib/api').AudioStreamInfo | null,
+      ) => void;
+      const pendingListen = deferred<() => void>();
+      const unlisten = vi.fn();
+      apiMocks.onAudioOutputChanged.mockImplementation(
+        (
+          handler: (info: import('./lib/api').AudioStreamInfo | null) => void,
+        ) => {
+          emitOutputChanged = handler;
+          return pendingListen.promise;
+        },
+      );
+
+      mounted = mount(App, { target });
+      flushSync();
+      await vi.waitFor(() => {
+        expect(apiMocks.onAudioOutputChanged).toHaveBeenCalledTimes(1);
+      });
+
+      if (mounted) {
+        unmount(mounted);
+        mounted = null;
+      }
+
+      apiMocks.listAudioOutputDevices.mockClear();
+
+      pendingListen.resolve(unlisten);
+      await vi.waitFor(() => {
+        expect(unlisten).toHaveBeenCalledTimes(1);
+      });
+
+      emitOutputChanged({
+        device_name: 'USB DAC',
+        sample_rate: 96_000,
+        channels: 2,
+      });
+      await waitOutMidiHazardWindow();
+      expect(apiMocks.listAudioOutputDevices).not.toHaveBeenCalled();
+    });
   });
 });

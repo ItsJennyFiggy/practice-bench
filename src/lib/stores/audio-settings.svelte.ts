@@ -43,6 +43,7 @@ export class AudioSettingsStore {
   #errorEpoch = 0;
   #devicesToken = 0;
   #selectionSeq = 0;
+  #pendingSelections = 0;
   #pendingDeviceLoads = 0;
   #trackVolumeEpoch = 0;
   #cueVolumeEpoch = 0;
@@ -301,35 +302,76 @@ export class AudioSettingsStore {
   }
 
   /**
+   * Handles a backend `"audio://output-changed"` notification by immediately
+   * applying the updated stream info (unless a newer explicit selection is in
+   * flight) and refreshing the visible output device list.
+   */
+  async handleOutputChanged(info: AudioStreamInfo | null): Promise<void> {
+    const selectionSeq = this.#selectionSeq;
+    if (this.#pendingSelections === 0) {
+      this.activeOutput = info;
+    }
+    const token = ++this.#devicesToken;
+    try {
+      const nextDevices = await this.#withLoadingDevices(() =>
+        this.#api.listAudioOutputDevices(),
+      );
+      if (token === this.#devicesToken) {
+        this.outputDevices = nextDevices;
+      }
+    } catch {
+      return;
+    }
+    if (
+      token === this.#devicesToken &&
+      selectionSeq === this.#selectionSeq &&
+      this.#pendingSelections === 0 &&
+      this.#needsDefaultOutputReconcile()
+    ) {
+      await this.#reconcileDefaultOutput(token).catch(() => {});
+    }
+  }
+
+  /**
    * Synchronizes the OS default output stream at startup without surfacing
    * transient hardware errors in the error strip.
    */
   syncDefaultOutput(): Promise<boolean> {
     this.#selectionSeq += 1;
-    return this.#enqueue('outputSelect', () =>
-      this.#run(
-        async () => {
-          const stream = await this.#api.selectAudioOutputDevice(null);
-          this.preferredDevice = null;
-          this.activeOutput = stream;
-          return true;
-        },
-        { clearExistingError: false, canReportError: () => false },
-      ),
-    ).catch(() => false);
+    this.#pendingSelections += 1;
+    return this.#enqueue('outputSelect', async () => {
+      try {
+        return await this.#run(
+          async () => {
+            const stream = await this.#api.selectAudioOutputDevice(null);
+            this.preferredDevice = null;
+            this.activeOutput = stream;
+            return true;
+          },
+          { clearExistingError: false, canReportError: () => false },
+        );
+      } finally {
+        this.#pendingSelections -= 1;
+      }
+    }).catch(() => false);
   }
 
   selectOutputDevice(deviceName?: string | null): Promise<AudioStreamInfo> {
     const target = deviceName ?? null;
     this.#selectionSeq += 1;
-    return this.#enqueue('outputSelect', () =>
-      this.#run(async () => {
-        const stream = await this.#api.selectAudioOutputDevice(target);
-        this.preferredDevice = target;
-        this.activeOutput = stream;
-        return stream;
-      }),
-    );
+    this.#pendingSelections += 1;
+    return this.#enqueue('outputSelect', async () => {
+      try {
+        return await this.#run(async () => {
+          const stream = await this.#api.selectAudioOutputDevice(target);
+          this.preferredDevice = target;
+          this.activeOutput = stream;
+          return stream;
+        });
+      } finally {
+        this.#pendingSelections -= 1;
+      }
+    });
   }
 }
 

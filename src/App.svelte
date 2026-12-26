@@ -580,6 +580,24 @@
       audioSettings.syncDefaultOutput(),
     ]);
 
+    let audioOutputUnlisten: api.UnlistenFn | null = null;
+    let audioListenerDisposed = false;
+    void api
+      .onAudioOutputChanged((info) => {
+        if (audioListenerDisposed) {
+          return;
+        }
+        void audioSettings.handleOutputChanged(info);
+      })
+      .then((unlisten) => {
+        if (audioListenerDisposed) {
+          unlisten();
+          return;
+        }
+        audioOutputUnlisten = unlisten;
+      })
+      .catch(() => {});
+
     midiSession.startSession();
 
     const uninstallFileDrop = installNativeFileDrop({
@@ -620,6 +638,9 @@
     });
 
     return () => {
+      audioListenerDisposed = true;
+      audioOutputUnlisten?.();
+      audioOutputUnlisten = null;
       uninstallFileDrop();
       uninstallShortcuts();
     };

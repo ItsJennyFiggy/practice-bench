@@ -2501,6 +2501,7 @@ dependencies = [
  "coremidi",
  "cpal",
  "midir",
+ "objc2-core-audio",
  "rusqlite",
  "serde",
  "serde_json",

@@ -1,14 +1,18 @@
 use std::path::Path;
 
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 use crate::audio::{
-    AudioError, AudioOutputDeviceInfo, AudioStreamInfo, CheckpointMarker, ClickSound, DecodedAudio,
-    LoadedTrackAudio, MixerSettings, TransportSnapshot, WaveformOverview, decode_audio_file,
-    list_output_devices,
+    AudioDeviceChange, AudioError, AudioOutputDeviceInfo, AudioStreamInfo, CheckpointMarker,
+    ClickSound, DecodedAudio, LoadedTrackAudio, MixerSettings, TransportSnapshot, WaveformOverview,
+    decode_audio_file, list_output_devices,
 };
 use crate::commands::{AppError, AppState};
 use crate::library::Checkpoint;
+
+/// Event emitted when the OS audio output list, default output device, or live stream state
+/// changes so the frontend can immediately refresh devices and active output metadata.
+pub const AUDIO_OUTPUT_CHANGED_EVENT: &str = "audio://output-changed";
 
 fn to_marker(cp: Checkpoint) -> CheckpointMarker {
     CheckpointMarker {
@@ -137,7 +141,7 @@ pub fn set_playing(
             }
             Ok(session.renderer())
         })?;
-        state.audio_host().ensure_open(None, renderer)?;
+        state.audio_host().ensure_open(renderer)?;
     }
     state.with_audio_session(|session| session.set_playing(playing))
 }
@@ -203,4 +207,38 @@ pub fn select_audio_output_device(
         .audio_host()
         .open(device_name, renderer)
         .map_err(Into::into)
+}
+
+/// Testable orchestration for OS audio hardware changes: re-opens the stream on the new OS
+/// default only when `default_output_changed` is set (and the host follows System Default),
+/// then notifies listeners with the resulting active stream info.
+pub fn handle_audio_device_change_with(
+    state: &AppState,
+    change: AudioDeviceChange,
+    emit_output_changed: impl FnOnce(Option<AudioStreamInfo>),
+) {
+    let info = if change.default_output_changed {
+        let Ok(renderer) = state.with_audio_session(|session| Ok(session.renderer())) else {
+            emit_output_changed(None);
+            return;
+        };
+        state
+            .audio_host()
+            .handle_default_output_changed(renderer)
+            .ok()
+            .flatten()
+    } else {
+        state.audio_host().active_stream_info()
+    };
+    emit_output_changed(info);
+}
+
+pub(crate) fn handle_audio_device_change(
+    app: &AppHandle,
+    state: &AppState,
+    change: AudioDeviceChange,
+) {
+    handle_audio_device_change_with(state, change, |info| {
+        let _ = app.emit(AUDIO_OUTPUT_CHANGED_EVENT, info);
+    });
 }
