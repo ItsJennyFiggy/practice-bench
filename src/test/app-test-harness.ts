@@ -179,11 +179,8 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
   });
   apiMocks.setMixer.mockResolvedValue(undefined);
   apiMocks.setClickSound.mockResolvedValue(undefined);
-  apiMocks.setTrackVolumeOverride.mockImplementation(
-    async (trackId: string, volumeOverride: number | null) => ({
-      ...makeTrack(trackId, 's1', `Track ${trackId}`),
-      volume_override: volumeOverride,
-    }),
+  apiMocks.setTrackVolumeOverride.mockRejectedValue(
+    new Error('setTrackVolumeOverride mock not configured'),
   );
   apiMocks.listMidiPorts.mockResolvedValue([]);
   apiMocks.getMidiStatus.mockResolvedValue({

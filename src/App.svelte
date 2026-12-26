@@ -258,6 +258,35 @@
   let lastSyncedTrackId: string | null = null;
   let trackVolumeSyncSeq = 0;
   const pendingTrackOverrideWrites = new Map<string, PendingTrackOverride>();
+  let pendingTrackOverrides = $state<Record<string, number | null>>({});
+
+  let hasTrackVolumeOverride = $derived.by((): boolean => {
+    if (activeTrack === null) {
+      return false;
+    }
+    if (!preview && Object.hasOwn(pendingTrackOverrides, activeTrack.id)) {
+      return pendingTrackOverrides[activeTrack.id] !== null;
+    }
+    return activeTrack.volume_override !== null;
+  });
+
+  function setPendingTrackOverride(
+    trackId: string,
+    volumeOverride: number | null,
+  ): void {
+    pendingTrackOverrides = {
+      ...pendingTrackOverrides,
+      [trackId]: volumeOverride,
+    };
+  }
+
+  function clearPendingTrackOverride(trackId: string): void {
+    if (!Object.hasOwn(pendingTrackOverrides, trackId)) {
+      return;
+    }
+    const { [trackId]: _removed, ...rest } = pendingTrackOverrides;
+    pendingTrackOverrides = rest;
+  }
 
   function effectiveTrackVolume(track: Track | null): number {
     if (!track) {
@@ -284,6 +313,7 @@
       existing.desired = volumeOverride;
       existing.hasQueued = true;
       existing.queuedValue = volumeOverride;
+      setPendingTrackOverride(trackId, volumeOverride);
       return existing.promise;
     }
     const entry: PendingTrackOverride = {
@@ -294,6 +324,7 @@
       promise: Promise.resolve(null),
     };
     pendingTrackOverrideWrites.set(trackId, entry);
+    setPendingTrackOverride(trackId, volumeOverride);
     entry.promise = (async () => {
       let nextToSend = volumeOverride;
       let lastResult: Track | null = null;
@@ -319,6 +350,7 @@
         entry.inFlight = false;
         if (pendingTrackOverrideWrites.get(trackId) === entry) {
           pendingTrackOverrideWrites.delete(trackId);
+          clearPendingTrackOverride(trackId);
         }
       }
     })();
@@ -637,8 +669,8 @@
     defaultCueVolume={settingsDefaultCueVolume}
     loadingDefaults={settingsLoading.defaultTrackVolume ||
       settingsLoading.defaultCueVolume}
-    hasTrackVolumeOverride={activeTrack !== null &&
-      activeTrack.volume_override !== null}
+    activeTrackId={activeTrack?.id ?? null}
+    {hasTrackVolumeOverride}
     {clickSound}
     {outputDevices}
     {preferredDevice}

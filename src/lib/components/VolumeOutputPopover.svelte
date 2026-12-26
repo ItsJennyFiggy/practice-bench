@@ -27,6 +27,7 @@
     defaultTrackVolume?: number;
     defaultCueVolume?: number;
     loadingDefaults?: boolean;
+    activeTrackId?: string | null;
     hasTrackVolumeOverride?: boolean;
     clickSound: ClickSound;
     outputDevices: AudioOutputDeviceInfo[];
@@ -46,6 +47,7 @@
     defaultTrackVolume = DEFAULT_TRACK_VOLUME,
     defaultCueVolume = DEFAULT_CUE_VOLUME,
     loadingDefaults = false,
+    activeTrackId = null,
     hasTrackVolumeOverride = false,
     clickSound,
     outputDevices,
@@ -61,7 +63,10 @@
 
   let popoverPosition = $state({ top: 56, right: 16, caretRight: 18 });
   let popoverEl = $state<HTMLElement | null>(null);
-  let draftTrackVolume = $state<number | null>(null);
+  let draftTrackVolume = $state.raw<{
+    trackId: string | null;
+    value: number;
+  } | null>(null);
   let draftCueVolume = $state<number | null>(null);
 
   function clamp01(value: number): number {
@@ -69,7 +74,11 @@
   }
 
   let effectiveTrackVolume = $derived(
-    clamp01(draftTrackVolume ?? mixer.track_volume),
+    clamp01(
+      draftTrackVolume !== null && draftTrackVolume.trackId === activeTrackId
+        ? draftTrackVolume.value
+        : mixer.track_volume,
+    ),
   );
   let effectiveCueVolume = $derived(
     clamp01(draftCueVolume ?? mixer.cue_volume),
@@ -187,13 +196,14 @@
 
   async function commitTrackVolume(next: number): Promise<void> {
     const clamped = clamp01(next);
-    draftTrackVolume = clamped;
+    const draft = { trackId: activeTrackId, value: clamped };
+    draftTrackVolume = draft;
     try {
       await onUpdateMixer({ track_volume: clamped });
     } catch {
       // Errors are surfaced by the store/caller.
     } finally {
-      if (draftTrackVolume === clamped) {
+      if (draftTrackVolume === draft) {
         draftTrackVolume = null;
       }
     }
@@ -215,7 +225,8 @@
 
   async function resetTrackVolumeOverride(): Promise<void> {
     const nextTrack = clampedDefaultTrackVolume;
-    draftTrackVolume = nextTrack;
+    const draft = { trackId: activeTrackId, value: nextTrack };
+    draftTrackVolume = draft;
     try {
       if (onResetTrackVolumeOverride) {
         await onResetTrackVolumeOverride();
@@ -225,7 +236,7 @@
     } catch {
       // Errors are surfaced by the store/caller.
     } finally {
-      if (draftTrackVolume === nextTrack) {
+      if (draftTrackVolume === draft) {
         draftTrackVolume = null;
       }
     }
@@ -234,7 +245,8 @@
   async function resetVolumesToDefaults(): Promise<void> {
     const nextTrack = clampedDefaultTrackVolume;
     const nextCue = clampedDefaultCueVolume;
-    draftTrackVolume = nextTrack;
+    const draft = { trackId: activeTrackId, value: nextTrack };
+    draftTrackVolume = draft;
     draftCueVolume = nextCue;
     try {
       if (onResetToDefaults) {
@@ -248,7 +260,7 @@
     } catch {
       // Errors are surfaced by the store/caller.
     } finally {
-      if (draftTrackVolume === nextTrack) {
+      if (draftTrackVolume === draft) {
         draftTrackVolume = null;
       }
       if (draftCueVolume === nextCue) {

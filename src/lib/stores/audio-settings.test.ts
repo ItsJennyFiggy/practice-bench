@@ -594,7 +594,7 @@ describe('AudioSettingsStore', () => {
     });
   });
 
-  it('skips applying a queued track volume sync when superseded before executing', async () => {
+  it('keeps the newer track level when an earlier volume save is still waiting', async () => {
     const muteGate = deferred<void>();
     const payloads: MixerSettings[] = [];
     const store = createAudioSettingsStore(
@@ -649,7 +649,7 @@ describe('AudioSettingsStore', () => {
     expect(store.mixer.cue_volume).toBe(0.35);
   });
 
-  it('skips mixer updates when a track volume sync already matches within rounding tolerance', async () => {
+  it('skips the mixer write when the track level is already effectively unchanged', async () => {
     const setMixer = vi
       .fn<AudioSettingsApi['setMixer']>()
       .mockResolvedValue(undefined);
@@ -665,7 +665,7 @@ describe('AudioSettingsStore', () => {
     );
   });
 
-  it('re-evaluates track-volume eligibility when startup defaults wait behind another mixer write', async () => {
+  it('applies the startup default track volume only while the active track has no saved level', async () => {
     const muteGate = deferred<void>();
     const payloads: MixerSettings[] = [];
     const store = createAudioSettingsStore(

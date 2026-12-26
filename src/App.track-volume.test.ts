@@ -108,6 +108,9 @@ describe('App per-track volume overrides', () => {
     );
   }
 
+  // `.click()` models keyboard activation (no outside `pointerdown`), so
+  // switching versions/songs here leaves the volume popover open to observe
+  // live slider/badge transitions directly.
   function clickButtonByText(selector: string, label: string): void {
     const button = [
       ...target.querySelectorAll<HTMLButtonElement>(selector),
@@ -117,6 +120,11 @@ describe('App per-track volume overrides', () => {
     }
     button.click();
     flushSync();
+  }
+
+  async function waitForQuiescence(): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await tick();
   }
 
   it('when switching from a track with a volume override to a track without one, restores the default track volume without leaking the previous level', async () => {
@@ -160,7 +168,7 @@ describe('App per-track volume overrides', () => {
       expect(target.querySelector('.track-override-reset-btn')).toBeNull();
       expect(trackSliderText()).toBe('75%');
     });
-    await tick();
+    await waitForQuiescence();
     expect(apiMocks.setMixer).not.toHaveBeenCalledWith(
       expect.objectContaining({ track_volume: 0.35 }),
     );
@@ -233,7 +241,7 @@ describe('App per-track volume overrides', () => {
         'Override',
       );
     });
-    await tick();
+    await waitForQuiescence();
     expect(apiMocks.setSetting).not.toHaveBeenCalled();
 
     // Switch to another song and back to verify cross-song state stays synced.
@@ -343,14 +351,22 @@ describe('App per-track volume overrides', () => {
     );
 
     setSlider('#track-volume-slider', '0.25');
+    // Immediately shows pending override badge & Reset even while first save is in flight.
+    expect(target.querySelector('.track-override-badge')?.textContent).toBe(
+      'Override',
+    );
     clickButtonByText('button[role="tab"]', 'Take B');
-    slowOverride.resolve({ ...t1, volume_override: 0.25 });
-    await slowOverride.promise;
 
+    // Before Take A's save resolves, Take B's slider must immediately reflect Take B (50%), not Take A's 25% draft.
     await vi.waitFor(() => {
       expect(trackSliderText()).toBe('50%');
     });
-    await tick();
+
+    slowOverride.resolve({ ...t1, volume_override: 0.25 });
+    await slowOverride.promise;
+
+    await waitForQuiescence();
+    expect(trackSliderText()).toBe('50%');
     expect(apiMocks.setMixer.mock.calls.at(-1)?.[0]).toMatchObject({
       track_volume: 0.5,
     });
@@ -411,7 +427,7 @@ describe('App per-track volume overrides', () => {
         expect.objectContaining({ track_volume: 0.25 }),
       );
     });
-    await tick();
+    await waitForQuiescence();
     expect(apiMocks.setMixer).not.toHaveBeenCalledWith(
       expect.objectContaining({ track_volume: 0.9 }),
     );
@@ -472,7 +488,7 @@ describe('App per-track volume overrides', () => {
         expect.objectContaining({ track_volume: 0.7 }),
       );
     });
-    await tick();
+    await waitForQuiescence();
     expect(apiMocks.setMixer).not.toHaveBeenCalledWith(
       expect.objectContaining({ track_volume: 0.3 }),
     );
@@ -515,8 +531,12 @@ describe('App per-track volume overrides', () => {
 
     // Track starts with volume_override: null. Drag slider (stalled), then click Reset to defaults.
     setSlider('#track-volume-slider', '0.3');
+    expect(target.querySelector('.track-override-badge')?.textContent).toBe(
+      'Override',
+    );
     target.querySelector<HTMLButtonElement>('.reset-defaults-btn')!.click();
     flushSync();
+    expect(target.querySelector('.track-override-badge')).toBeNull();
 
     firstSaveGate.resolve({ ...t1, volume_override: 0.3 });
 
@@ -526,7 +546,7 @@ describe('App per-track volume overrides', () => {
         ['t1', null],
       ]);
     });
-    await tick();
+    await waitForQuiescence();
     expect(target.querySelector('.track-override-badge')).toBeNull();
     expect(apiMocks.setMixer.mock.calls.at(-1)?.[0]).toMatchObject({
       track_volume: 0.85,

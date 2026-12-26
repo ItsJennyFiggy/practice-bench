@@ -24,6 +24,7 @@
     defaultTrackVolume?: number;
     defaultCueVolume?: number;
     loadingDefaults?: boolean;
+    activeTrackId?: string | null;
     hasTrackVolumeOverride?: boolean;
     clickSound: ClickSound;
     outputDevices: AudioOutputDeviceInfo[];
@@ -69,6 +70,7 @@
     defaultTrackVolume = DEFAULT_TRACK_VOLUME,
     defaultCueVolume = DEFAULT_CUE_VOLUME,
     loadingDefaults = false,
+    activeTrackId = null,
     hasTrackVolumeOverride = false,
     clickSound,
     outputDevices,
@@ -494,6 +496,7 @@
       {defaultTrackVolume}
       {defaultCueVolume}
       {loadingDefaults}
+      {activeTrackId}
       {hasTrackVolumeOverride}
       {clickSound}
       {outputDevices}
