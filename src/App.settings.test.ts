@@ -147,55 +147,215 @@ describe('App settings and reveal in Finder', () => {
       });
     });
 
-    it('when the default track volume slider moves in the settings modal, persists the default before applying it to the mixer', async () => {
+    it('persists default track and cue volumes in Settings without changing live playback volume', async () => {
       mounted = mount(App, { target });
       flushSync();
-      openSettingsModal();
-      selectSettingsCategory('Practice defaults');
 
-      // Let the startup hydration apply land, then ignore it: only the
-      // interactive write's ordering is under test.
+      // Let the startup default-volume apply land before measuring interactive calls.
       await vi.waitFor(() => {
         expect(apiMocks.setMixer).toHaveBeenCalled();
       });
       apiMocks.setMixer.mockClear();
       apiMocks.setSetting.mockClear();
 
-      const slider = settingsDialog().querySelector<HTMLInputElement>(
+      openSettingsModal();
+      selectSettingsCategory('Practice defaults');
+
+      const trackSlider = settingsDialog().querySelector<HTMLInputElement>(
         '#settings-track-volume',
       )!;
-      slider.value = '0.5';
-      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      trackSlider.value = '0.5';
+      trackSlider.dispatchEvent(new Event('input', { bubbles: true }));
+
+      const cueSlider = settingsDialog().querySelector<HTMLInputElement>(
+        '#settings-cue-volume',
+      )!;
+      cueSlider.value = '0.35';
+      cueSlider.dispatchEvent(new Event('input', { bubbles: true }));
 
       await vi.waitFor(() => {
         expect(apiMocks.setSetting).toHaveBeenCalledWith(
           'practice.defaultTrackVolume',
           '0.5',
         );
-        expect(apiMocks.setMixer).toHaveBeenCalledWith(
-          expect.objectContaining({ track_volume: 0.5 }),
+        expect(apiMocks.setSetting).toHaveBeenCalledWith(
+          'practice.defaultCueVolume',
+          '0.35',
         );
       });
-      const persistOrder = apiMocks.setSetting.mock.invocationCallOrder[0];
-      const applyOrder = apiMocks.setMixer.mock.invocationCallOrder[0];
-      expect(persistOrder).toBeLessThan(applyOrder);
+      await tick();
+      expect(apiMocks.setMixer).not.toHaveBeenCalled();
+
+      // Positive control: moving the live Track slider in the Transport Dock still updates the live mixer.
+      settingsDialog()
+        .querySelector<HTMLButtonElement>('.modal-close-btn')!
+        .click();
+      flushSync();
+      target.querySelector<HTMLButtonElement>('#volume-btn')!.click();
+      await tick();
+
+      const dockSlider = target.querySelector<HTMLInputElement>(
+        '#track-volume-slider',
+      )!;
+      dockSlider.value = '0.4';
+      dockSlider.dispatchEvent(new Event('input', { bubbles: true }));
+
+      await vi.waitFor(() => {
+        expect(apiMocks.setMixer).toHaveBeenCalledWith(
+          expect.objectContaining({ track_volume: 0.4 }),
+        );
+      });
     });
 
-    it('when the track mute control is clicked in the settings modal, requests the muted mixer update', async () => {
+    it('renders no live mute buttons in Settings Practice defaults even though the Transport Dock popover provides them', async () => {
       mounted = mount(App, { target });
       flushSync();
       openSettingsModal();
       selectSettingsCategory('Practice defaults');
 
-      const mute = [
-        ...settingsDialog().querySelectorAll<HTMLButtonElement>('.mute-btn'),
-      ].find((button) => button.textContent?.trim() === 'Mute track')!;
-      mute.click();
+      const practiceSection = settingsDialog().querySelector<HTMLElement>(
+        '[data-section="practice"]',
+      )!;
+      expect(practiceSection.querySelectorAll('.mute-btn')).toHaveLength(0);
 
+      // Positive control: the Transport Dock popover exposes live mute buttons.
+      settingsDialog()
+        .querySelector<HTMLButtonElement>('.modal-close-btn')!
+        .click();
+      flushSync();
+      target.querySelector<HTMLButtonElement>('#volume-btn')!.click();
+      await tick();
+
+      expect(
+        target.querySelector('button[aria-label="Mute track"]'),
+      ).not.toBeNull();
+      expect(
+        target.querySelector('button[aria-label="Mute metronome and cues"]'),
+      ).not.toBeNull();
+    });
+
+    it('adjusting live volume or mute in the Transport Dock popover does not overwrite persisted Practice defaults', async () => {
+      mounted = mount(App, { target });
+      flushSync();
+
+      await vi.waitFor(() => {
+        expect(apiMocks.setMixer).toHaveBeenCalled();
+      });
+      apiMocks.setMixer.mockClear();
+      apiMocks.setSetting.mockClear();
+
+      target.querySelector<HTMLButtonElement>('#volume-btn')!.click();
+      await tick();
+
+      const dockSlider = target.querySelector<HTMLInputElement>(
+        '#track-volume-slider',
+      )!;
+      dockSlider.value = '0.25';
+      dockSlider.dispatchEvent(new Event('input', { bubbles: true }));
+
+      target
+        .querySelector<HTMLButtonElement>('button[aria-label="Mute track"]')!
+        .click();
+
+      await vi.waitFor(() => {
+        expect(apiMocks.setMixer).toHaveBeenCalledWith(
+          expect.objectContaining({ track_volume: 0.25 }),
+        );
+        expect(apiMocks.setMixer).toHaveBeenCalledWith(
+          expect.objectContaining({ track_muted: true }),
+        );
+      });
+      await tick();
+      expect(apiMocks.setSetting).not.toHaveBeenCalled();
+
+      // Positive control: updating default track volume in Settings still persists via setSetting.
+      openSettingsModal();
+      selectSettingsCategory('Practice defaults');
+      const defaultSlider = settingsDialog().querySelector<HTMLInputElement>(
+        '#settings-track-volume',
+      )!;
+      defaultSlider.value = '0.7';
+      defaultSlider.dispatchEvent(new Event('input', { bubbles: true }));
+
+      await vi.waitFor(() => {
+        expect(apiMocks.setSetting).toHaveBeenCalledWith(
+          'practice.defaultTrackVolume',
+          '0.7',
+        );
+      });
+    });
+
+    it('when Reset to defaults is clicked in the Transport Dock popover, snaps live volumes to the persisted Practice defaults without altering mute state', async () => {
+      mounted = mount(App, { target });
+      flushSync();
+
+      await vi.waitFor(() => {
+        expect(apiMocks.setMixer).toHaveBeenCalled();
+      });
+      apiMocks.setMixer.mockClear();
+
+      // Update persisted Practice defaults in Settings to custom values.
+      openSettingsModal();
+      selectSettingsCategory('Practice defaults');
+      const defaultTrackSlider =
+        settingsDialog().querySelector<HTMLInputElement>(
+          '#settings-track-volume',
+        )!;
+      defaultTrackSlider.value = '0.6';
+      defaultTrackSlider.dispatchEvent(new Event('input', { bubbles: true }));
+      const defaultCueSlider = settingsDialog().querySelector<HTMLInputElement>(
+        '#settings-cue-volume',
+      )!;
+      defaultCueSlider.value = '0.45';
+      defaultCueSlider.dispatchEvent(new Event('input', { bubbles: true }));
+
+      await vi.waitFor(() => {
+        expect(apiMocks.setSetting).toHaveBeenCalledWith(
+          'practice.defaultTrackVolume',
+          '0.6',
+        );
+        expect(apiMocks.setSetting).toHaveBeenCalledWith(
+          'practice.defaultCueVolume',
+          '0.45',
+        );
+      });
+
+      settingsDialog()
+        .querySelector<HTMLButtonElement>('.modal-close-btn')!
+        .click();
+      flushSync();
+
+      // Mute the live track in the dock popover, then click Reset to defaults.
+      target.querySelector<HTMLButtonElement>('#volume-btn')!.click();
+      await tick();
+
+      target
+        .querySelector<HTMLButtonElement>('button[aria-label="Mute track"]')!
+        .click();
       await vi.waitFor(() => {
         expect(apiMocks.setMixer).toHaveBeenCalledWith(
           expect.objectContaining({ track_muted: true }),
         );
+      });
+      apiMocks.setMixer.mockClear();
+
+      const resetBtn = target.querySelector<HTMLButtonElement>(
+        '.reset-defaults-btn',
+      )!;
+      expect(resetBtn.disabled).toBe(false);
+      resetBtn.click();
+
+      await vi.waitFor(() => {
+        expect(apiMocks.setMixer).toHaveBeenCalledWith({
+          track_volume: 0.6,
+          cue_volume: 0.45,
+          track_muted: true,
+          cue_muted: false,
+        });
+      });
+
+      await vi.waitFor(() => {
+        expect(resetBtn.disabled).toBe(true);
       });
     });
 

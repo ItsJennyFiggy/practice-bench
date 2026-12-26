@@ -26,8 +26,8 @@ src/
     ├── api.ts                  # Typed IPC bridge (56 commands, 3 dialog helpers, midi://input event stream)
     ├── *-controller.svelte.ts  # Svelte 5 domain controllers (playback, workspace, midi-session)
     ├── stores/                 # Svelte 5 rune stores (library, transport, audio-settings, midi, midi-bindings, settings)
-    ├── components/             # Studio UI components (including ConfirmDialog) styled strictly from DESIGN.md tokens
-    └── *.ts / *.svelte.ts      # Frontend utilities & reactive helpers (keyboard shortcuts, native file drop, waveform math, MIDI capture/learn/trigger, dispatch feedback, preview session, contracts)
+    ├── components/             # Studio UI components (including VolumeOutputPopover, ActionMenu, ConfirmDialog) styled strictly from DESIGN.md tokens
+    └── *.ts / *.svelte.ts      # Frontend utilities & reactive helpers (keyboard shortcuts, native file drop, track-drag.svelte.ts, waveform math, MIDI capture/learn/trigger, dispatch feedback, preview session, contracts)
 
 e2e/                            # Playwright smoke tests and mocked IPC harness
 scripts/                        # Local developer tooling (git-aware Prettier runner)

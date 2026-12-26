@@ -843,4 +843,32 @@ describe('TransportDock', () => {
     flushSync();
     expect(overlay()).toBeNull();
   });
+
+  it('when Reset to defaults is clicked in the Volume and output popover, requests the forwarded Practice defaults', async () => {
+    const { onUpdateMixer } = mountDock({
+      mixer: {
+        track_volume: 0.3,
+        cue_volume: 0.2,
+        track_muted: true,
+        cue_muted: false,
+      },
+      defaultTrackVolume: 0.9,
+      defaultCueVolume: 0.55,
+    });
+    target.querySelector<HTMLButtonElement>('#volume-btn')?.click();
+    await tick();
+
+    const resetBtn = target.querySelector<HTMLButtonElement>(
+      '.reset-defaults-btn',
+    )!;
+    expect(resetBtn.disabled).toBe(false);
+
+    resetBtn.click();
+    flushSync();
+
+    expect(onUpdateMixer).toHaveBeenCalledWith({
+      track_volume: 0.9,
+      cue_volume: 0.55,
+    });
+  });
 });

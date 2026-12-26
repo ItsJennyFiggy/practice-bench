@@ -1,29 +1,17 @@
 <script lang="ts">
   import type { MixerSettings } from '../api';
-  import MuteButton from './MuteButton.svelte';
   import StudioSlider from './StudioSlider.svelte';
 
   interface Props {
     defaultTrackVolume: number;
     defaultCueVolume: number;
-    trackMuted: boolean;
-    cueMuted: boolean;
     onDefaultVolumeChange: (
       patch: Partial<Pick<MixerSettings, 'track_volume' | 'cue_volume'>>,
     ) => Promise<void> | void;
-    onUpdateMixer: (
-      patch: Partial<Pick<MixerSettings, 'track_muted' | 'cue_muted'>>,
-    ) => Promise<void> | void;
   }
 
-  let {
-    defaultTrackVolume,
-    defaultCueVolume,
-    trackMuted,
-    cueMuted,
-    onDefaultVolumeChange,
-    onUpdateMixer,
-  }: Props = $props();
+  let { defaultTrackVolume, defaultCueVolume, onDefaultVolumeChange }: Props =
+    $props();
 
   let draftTrackVolume = $state<number | null>(null);
   let draftCueVolume = $state<number | null>(null);
@@ -41,17 +29,6 @@
 
   function percentLabel(value: number): string {
     return `${Math.round(clamp01(value) * 100)}%`;
-  }
-
-  function safeInvoke(fn: () => Promise<void> | void): void {
-    try {
-      const result = fn();
-      if (result && typeof (result as Promise<void>).catch === 'function') {
-        void (result as Promise<void>).catch(() => {});
-      }
-    } catch {
-      // Errors are surfaced by the store/caller.
-    }
   }
 
   async function commitTrackVolume(next: number): Promise<void> {
@@ -86,24 +63,19 @@
 {#snippet volumeRow(
   id: string,
   label: string,
-  muteLabel: string,
-  muted: boolean,
   effective: number,
   onCommit: (next: number) => void,
-  onToggleMute: () => void,
 )}
   <div class="row-line">
     <label class="row-label" for={id}>{label}</label>
     <div class="volume-controls">
-      <MuteButton {muted} label={muteLabel} onToggle={onToggleMute} />
       <StudioSlider
         {id}
         value={effective}
         valueText={percentLabel(effective)}
-        {muted}
         onInput={onCommit}
       />
-      <span class="pct tabular-nums" class:is-muted={muted}>
+      <span class="pct tabular-nums">
         {percentLabel(effective)}
       </span>
     </div>
@@ -118,28 +90,29 @@
   <h3 class="section-header">Practice defaults</h3>
 
   <div class="row-group">
+    <p class="row-hint section-note">
+      Applied automatically when Practice Bench launches.
+    </p>
     {@render volumeRow(
       'settings-track-volume',
       'Default track volume',
-      'Mute track',
-      trackMuted,
       effectiveTrackVolume,
       (next) => void commitTrackVolume(next),
-      () => safeInvoke(() => onUpdateMixer({ track_muted: !trackMuted })),
     )}
     {@render volumeRow(
       'settings-cue-volume',
-      'Metronome & cues',
-      'Mute cues',
-      cueMuted,
+      'Default metronome & cues',
       effectiveCueVolume,
       (next) => void commitCueVolume(next),
-      () => safeInvoke(() => onUpdateMixer({ cue_muted: !cueMuted })),
     )}
   </div>
 </section>
 
 <style>
+  .section-note {
+    margin: 0 0 var(--space-xs) 0;
+  }
+
   .volume-controls {
     display: flex;
     align-items: center;
@@ -157,9 +130,5 @@
     text-align: right;
     font-size: var(--text-keycap-size);
     color: var(--color-ink-primary);
-  }
-
-  .pct.is-muted {
-    color: var(--color-ink-subtle);
   }
 </style>

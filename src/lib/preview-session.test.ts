@@ -211,4 +211,33 @@ describe('PreviewSession', () => {
     );
     expect(dispatchMidiActions).not.toHaveBeenCalled();
   });
+
+  it('keeps live mixer volumes unchanged when default volumes are updated in a preview', () => {
+    const session = createPreviewSession('settings');
+    const initialMixer = { ...session.mixer };
+
+    session.updateDefaultVolume({ track_volume: 0.45, cue_volume: 0.3 });
+
+    expect(session.defaultTrackVolume).toBe(0.45);
+    expect(session.defaultCueVolume).toBe(0.3);
+    expect(session.mixer).toEqual(initialMixer);
+  });
+
+  it('keeps persisted default volumes unchanged when live mixer settings change in a preview', () => {
+    const session = createPreviewSession('popover');
+    const initialDefaultTrack = session.defaultTrackVolume;
+    const initialDefaultCue = session.defaultCueVolume;
+
+    session.updateMixer({
+      track_volume: 0.2,
+      cue_volume: 0.1,
+      track_muted: true,
+    });
+
+    expect(session.mixer.track_volume).toBe(0.2);
+    expect(session.mixer.cue_volume).toBe(0.1);
+    expect(session.mixer.track_muted).toBe(true);
+    expect(session.defaultTrackVolume).toBe(initialDefaultTrack);
+    expect(session.defaultCueVolume).toBe(initialDefaultCue);
+  });
 });
