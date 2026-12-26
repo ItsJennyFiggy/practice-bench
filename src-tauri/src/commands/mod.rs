@@ -176,10 +176,24 @@ impl AppState {
         Self::from_store(store)
     }
 
+    /// Creates an in-memory `AppState` with a custom `AudioOutputHost` for hardware-free
+    /// command-level audio tests.
+    pub fn in_memory_with_audio_host(audio_host: AudioOutputHost) -> Result<Self, AppError> {
+        let store = LibraryStore::open_in_memory()?;
+        Self::from_store_with_audio_host(store, audio_host)
+    }
+
     fn from_store(store: LibraryStore) -> Result<Self, AppError> {
+        let audio_host = AudioOutputHost::new()?;
+        Self::from_store_with_audio_host(store, audio_host)
+    }
+
+    fn from_store_with_audio_host(
+        store: LibraryStore,
+        audio_host: AudioOutputHost,
+    ) -> Result<Self, AppError> {
         let audio_session =
             PlaybackSession::new(DEFAULT_AUDIO_SAMPLE_RATE, DEFAULT_AUDIO_CHANNELS)?;
-        let audio_host = AudioOutputHost::new()?;
         Ok(Self {
             library: Mutex::new(store),
             audio_session: Mutex::new(audio_session),

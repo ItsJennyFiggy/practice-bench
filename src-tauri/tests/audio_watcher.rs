@@ -270,9 +270,30 @@ fn stream_error_callback_invalidates_active_stream_ignores_stale_errors_and_reco
         Some("Default #2".to_string())
     );
 
+    // Invalidating stream #2 and then calling ensure_open (e.g., user presses Play)
+    // re-opens the stream and notifies listeners with the recovered AudioStreamInfo.
+    let second_err = Arc::clone(&error_callbacks.lock().expect("lock")[2]);
+    second_err();
+    assert_eq!(
+        notify_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("second stream error should notify"),
+        None
+    );
+    let reopened = host
+        .ensure_open(Arc::clone(&renderer))
+        .expect("ensure_open recovery");
+    assert_eq!(reopened.device_name, "Default #3");
+    assert_eq!(
+        notify_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("ensure_open after error should notify recovered stream info"),
+        Some(reopened)
+    );
+
     // Dropping the host shuts down its worker and drops the active stream cleanly.
     drop(host);
-    assert!(drop_flags.lock().expect("lock")[2].load(Ordering::Acquire));
+    assert!(drop_flags.lock().expect("lock")[3].load(Ordering::Acquire));
 }
 
 #[test]
@@ -333,7 +354,7 @@ fn audio_change_coalescer_merges_burst_and_drop_cancels_pending_work() {
     let calls = Arc::new(AtomicUsize::new(0));
     let calls_cb = Arc::clone(&calls);
     let drop_coalescer = AudioChangeCoalescer::new(
-        Duration::from_millis(60),
+        Duration::from_millis(300),
         Arc::new(move |_| {
             calls_cb.fetch_add(1, Ordering::AcqRel);
         }),
@@ -345,28 +366,76 @@ fn audio_change_coalescer_merges_burst_and_drop_cancels_pending_work() {
     let started = Instant::now();
     drop(drop_coalescer);
 
-    assert!(started.elapsed() < Duration::from_millis(50));
-    thread::sleep(Duration::from_millis(120));
+    assert!(started.elapsed() < Duration::from_millis(150));
+    thread::sleep(Duration::from_millis(380));
     assert_eq!(calls.load(Ordering::Acquire), 0);
 
     signal.trigger(AudioDeviceChange::DEVICES);
-    thread::sleep(Duration::from_millis(80));
+    thread::sleep(Duration::from_millis(120));
     assert_eq!(calls.load(Ordering::Acquire), 0);
 }
 
 #[test]
-fn handle_audio_device_change_emits_for_both_device_list_and_default_output_changes() {
-    let state = AppState::in_memory().expect("in-memory state");
+fn handle_audio_device_change_reopens_only_on_default_output_change_and_not_devices_only() {
+    let default_name = Arc::new(Mutex::new("Built-in Speakers".to_string()));
+    let default_name_cb = Arc::clone(&default_name);
+    let opened_targets = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+    let opened_targets_cb = Arc::clone(&opened_targets);
 
+    let host = AudioOutputHost::with_stream_opener(move |device_name, _renderer, _on_error| {
+        opened_targets_cb
+            .lock()
+            .expect("lock")
+            .push(device_name.map(str::to_string));
+        Ok(OpenedAudioStream::new(
+            AudioStreamInfo {
+                device_name: default_name_cb.lock().expect("lock").clone(),
+                sample_rate: 48_000,
+                channels: 2,
+            },
+            (),
+        ))
+    })
+    .expect("spawn audio host");
+
+    let state = AppState::in_memory_with_audio_host(host).expect("in-memory state");
+    let renderer = state
+        .with_audio_session(|session| Ok(session.renderer()))
+        .expect("renderer");
+    state
+        .audio_host()
+        .open(None, renderer)
+        .expect("open initial default");
+    assert_eq!(opened_targets.lock().expect("lock").len(), 1);
+
+    // Device-list-only changes must not reopen the active stream; they emit current info.
+    *default_name.lock().expect("lock") = "AirPods Pro".to_string();
     let devices_only_payload = Mutex::new(None);
     handle_audio_device_change_with(&state, AudioDeviceChange::DEVICES, |info| {
         *devices_only_payload.lock().expect("lock") = Some(info);
     });
-    assert_eq!(*devices_only_payload.lock().expect("lock"), Some(None));
+    assert_eq!(opened_targets.lock().expect("lock").len(), 1);
+    assert_eq!(
+        *devices_only_payload.lock().expect("lock"),
+        Some(Some(AudioStreamInfo {
+            device_name: "Built-in Speakers".to_string(),
+            sample_rate: 48_000,
+            channels: 2,
+        }))
+    );
 
+    // Default-output changes reopen the stream on None and emit the new default info.
     let default_change_payload = Mutex::new(None);
     handle_audio_device_change_with(&state, AudioDeviceChange::DEFAULT_OUTPUT, |info| {
         *default_change_payload.lock().expect("lock") = Some(info);
     });
-    assert_eq!(*default_change_payload.lock().expect("lock"), Some(None));
+    assert_eq!(*opened_targets.lock().expect("lock"), vec![None, None]);
+    assert_eq!(
+        *default_change_payload.lock().expect("lock"),
+        Some(Some(AudioStreamInfo {
+            device_name: "AirPods Pro".to_string(),
+            sample_rate: 48_000,
+            channels: 2,
+        }))
+    );
 }

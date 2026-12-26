@@ -308,6 +308,10 @@ export class AudioSettingsStore {
    */
   async handleOutputChanged(info: AudioStreamInfo | null): Promise<void> {
     const selectionSeq = this.#selectionSeq;
+    // The backend serializes stream opens and error invalidations on the single
+    // AudioOutputHost worker thread (FIFO), so any in-flight explicit selection
+    // will apply its own authoritative AudioStreamInfo once it resolves; skip
+    // overwriting activeOutput here while an explicit selection is pending.
     if (this.#pendingSelections === 0) {
       this.activeOutput = info;
     }

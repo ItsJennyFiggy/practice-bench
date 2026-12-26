@@ -46,6 +46,12 @@ pub fn run() {
                     commands::audio::handle_audio_device_change(&audio_app_handle, &state, change);
                 }
             }))
+            .inspect_err(|err| {
+                #[allow(clippy::print_stderr)]
+                {
+                    eprintln!("Audio device watcher unavailable: {err}");
+                }
+            })
             .ok();
             app.manage(audio_watcher);
 

@@ -492,6 +492,7 @@ impl AudioOutputHost {
                             let _ = reply.send(res);
                         }
                         StreamCommand::EnsureOpen { renderer, reply } => {
+                            let was_invalidated = state.stream_invalidated;
                             let res = match &state.active_stream {
                                 Some(stream) => Ok(stream.info.clone()),
                                 None => {
@@ -505,6 +506,12 @@ impl AudioOutputHost {
                                     )
                                 }
                             };
+                            if was_invalidated
+                                && let Ok(info) = &res
+                                && let Some(callback) = &state.on_output_changed
+                            {
+                                callback(Some(info.clone()));
+                            }
                             let _ = reply.send(res);
                         }
                         StreamCommand::HandleDefaultOutputChanged { renderer, reply } => {

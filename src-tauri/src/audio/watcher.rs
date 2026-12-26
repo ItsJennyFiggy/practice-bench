@@ -187,6 +187,7 @@ impl Drop for AudioChangeCoalescer {
 mod macos {
     use std::ffi::c_void;
     use std::ptr::NonNull;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use objc2_core_audio::{
         AudioObjectAddPropertyListener, AudioObjectID, AudioObjectPropertyAddress,
@@ -197,6 +198,11 @@ mod macos {
 
     use super::{AudioChangeSignal, AudioDeviceChange};
     use crate::audio::AudioError;
+
+    struct ListenerContext {
+        active: AtomicBool,
+        signal: AudioChangeSignal,
+    }
 
     fn system_property_address(
         selector: AudioObjectPropertySelector,
@@ -231,46 +237,44 @@ mod macos {
         if in_client_data.is_null() || in_number_addresses == 0 {
             return kAudioHardwareNoError;
         }
+        // SAFETY: `in_client_data` points to a leaked `ListenerContext` that remains valid for
+        // the lifetime of the process so late CoreAudio HAL callbacks can never dereference
+        // freed memory even if they race `AudioObjectRemovePropertyListener`.
+        let ctx = unsafe { &*(in_client_data as *const ListenerContext) };
+        if !ctx.active.load(Ordering::Acquire) {
+            return kAudioHardwareNoError;
+        }
         // SAFETY: CoreAudio guarantees `in_addresses` points to `in_number_addresses` valid
-        // `AudioObjectPropertyAddress` values for the duration of the callback, and
-        // `in_client_data` points to the heap-allocated `AudioChangeSignal` kept alive until
-        // `AudioObjectRemovePropertyListener` returns in `Drop`.
+        // `AudioObjectPropertyAddress` values for the duration of the callback.
         let addresses = unsafe {
             std::slice::from_raw_parts(in_addresses.as_ptr(), in_number_addresses as usize)
         };
         let change = classify_property_selectors(addresses.iter().map(|addr| addr.mSelector));
         if !change.is_empty() {
-            let signal = unsafe { &*(in_client_data as *const AudioChangeSignal) };
-            signal.trigger(change);
+            ctx.signal.trigger(change);
         }
         kAudioHardwareNoError
     }
 
     pub(super) struct MacCoreAudioRegistration {
-        ctx: *mut AudioChangeSignal,
+        ctx: &'static ListenerContext,
         registered_default_output: bool,
         registered_devices: bool,
     }
 
-    // SAFETY: `ctx` owns a heap-allocated `AudioChangeSignal` (which is `Send + Sync`) read
-    // only while CoreAudio property listeners are registered and freed in `Drop` only after
-    // both `AudioObjectRemovePropertyListener` calls succeed.
-    unsafe impl Send for MacCoreAudioRegistration {}
-    unsafe impl Sync for MacCoreAudioRegistration {}
-
     impl MacCoreAudioRegistration {
         fn add_listener(
             selector: AudioObjectPropertySelector,
-            ctx: *mut AudioChangeSignal,
+            ctx: &'static ListenerContext,
         ) -> Result<(), AudioError> {
             let addr = system_property_address(selector);
-            // SAFETY: `addr` is a valid stack address and `ctx` remains valid until `Drop`.
+            // SAFETY: `addr` is a valid stack address and `ctx` has `'static` lifetime.
             let status = unsafe {
                 AudioObjectAddPropertyListener(
                     kAudioObjectSystemObject as AudioObjectID,
                     NonNull::from(&addr),
                     Some(audio_property_listener),
-                    ctx.cast(),
+                    (ctx as *const ListenerContext).cast_mut().cast(),
                 )
             };
             if status != kAudioHardwareNoError {
@@ -281,25 +285,29 @@ mod macos {
             Ok(())
         }
 
-        fn remove_listener(
-            selector: AudioObjectPropertySelector,
-            ctx: *mut AudioChangeSignal,
-        ) -> bool {
+        fn remove_listener(selector: AudioObjectPropertySelector, ctx: &'static ListenerContext) {
             let addr = system_property_address(selector);
             // SAFETY: Matches the exact address, callback, and `ctx` used at registration.
-            let status = unsafe {
+            let _ = unsafe {
                 AudioObjectRemovePropertyListener(
                     kAudioObjectSystemObject as AudioObjectID,
                     NonNull::from(&addr),
                     Some(audio_property_listener),
-                    ctx.cast(),
+                    (ctx as *const ListenerContext).cast_mut().cast(),
                 )
             };
-            status == kAudioHardwareNoError
         }
 
         pub(super) fn register(signal: AudioChangeSignal) -> Result<Self, AudioError> {
-            let ctx = Box::into_raw(Box::new(signal));
+            // Intentionally leak the tiny `ListenerContext` allocation: CoreAudio's
+            // `AudioObjectRemovePropertyListener` does not strictly guarantee that already-
+            // dispatched HAL callbacks on background threads have drained before returning.
+            // Keeping the context `'static` while deactivating it atomically in `Drop` prevents
+            // use-after-free without risking deadlocks against HAL threads.
+            let ctx: &'static ListenerContext = Box::leak(Box::new(ListenerContext {
+                active: AtomicBool::new(true),
+                signal,
+            }));
             let mut reg = Self {
                 ctx,
                 registered_default_output: false,
@@ -315,17 +323,12 @@ mod macos {
 
     impl Drop for MacCoreAudioRegistration {
         fn drop(&mut self) {
-            let devices_ok = !self.registered_devices
-                || Self::remove_listener(kAudioHardwarePropertyDevices, self.ctx);
-            let default_ok = !self.registered_default_output
-                || Self::remove_listener(kAudioHardwarePropertyDefaultOutputDevice, self.ctx);
-            if devices_ok && default_ok && !self.ctx.is_null() {
-                // SAFETY: Both CoreAudio listeners have been unregistered, so no further HAL
-                // callbacks can dereference `self.ctx`.
-                unsafe {
-                    drop(Box::from_raw(self.ctx));
-                }
-                self.ctx = std::ptr::null_mut();
+            self.ctx.active.store(false, Ordering::Release);
+            if self.registered_devices {
+                Self::remove_listener(kAudioHardwarePropertyDevices, self.ctx);
+            }
+            if self.registered_default_output {
+                Self::remove_listener(kAudioHardwarePropertyDefaultOutputDevice, self.ctx);
             }
         }
     }

@@ -781,4 +781,42 @@ describe('AudioSettingsStore', () => {
     });
     expect(selectMock).toHaveBeenCalledTimes(1);
   });
+
+  it('reconciles to the new OS default when an output-changed notification still carries the previous default stream', async () => {
+    const selectMock = vi
+      .fn<AudioSettingsApi['selectAudioOutputDevice']>()
+      .mockResolvedValue({
+        device_name: 'AirPods Pro',
+        sample_rate: 48_000,
+        channels: 2,
+      });
+    const listMock = vi
+      .fn<AudioSettingsApi['listAudioOutputDevices']>()
+      .mockResolvedValue([
+        { name: 'Built-in Output', is_default: false },
+        { name: 'AirPods Pro', is_default: true },
+      ]);
+    const store = createAudioSettingsStore(
+      createFakeApi({
+        listAudioOutputDevices: listMock,
+        selectAudioOutputDevice: selectMock,
+      }),
+    );
+
+    await store.handleOutputChanged({
+      device_name: 'Built-in Output',
+      sample_rate: 48_000,
+      channels: 2,
+    });
+
+    expect(listMock).toHaveBeenCalledTimes(1);
+    expect(selectMock).toHaveBeenCalledTimes(1);
+    expect(selectMock).toHaveBeenCalledWith(null);
+    expect(store.activeOutput).toEqual({
+      device_name: 'AirPods Pro',
+      sample_rate: 48_000,
+      channels: 2,
+    });
+    expect(store.preferredDevice).toBeNull();
+  });
 });
