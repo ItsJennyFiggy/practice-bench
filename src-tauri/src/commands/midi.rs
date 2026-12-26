@@ -48,19 +48,19 @@ fn spawn_midi_connection(
 }
 
 /// Testable decision flow for MIDI port reconciliation: aborts cleanly and
-/// suppresses transient probe/open errors whenever `disconnect_flag` is set,
-/// and never installs a stale session after disconnect cancellation.
+/// suppresses transient probe/open errors whenever disconnect is requested on
+/// `state`, and never installs a stale session after disconnect cancellation.
 pub fn reconcile_live_connection_with<S>(
     state: &AppState,
-    disconnect_flag: &Arc<std::sync::atomic::AtomicBool>,
     list_ports: impl FnOnce(&Arc<std::sync::atomic::AtomicBool>) -> Result<Vec<String>, AppError>,
     spawn_session: impl FnOnce(&str, &Arc<std::sync::atomic::AtomicBool>) -> Result<S, AppError>,
     install_session: impl FnOnce(S) -> Result<(), AppError>,
 ) -> Result<MidiConnectionState, AppError> {
+    let disconnect_flag = state.midi_disconnect_flag();
     if disconnect_flag.load(Ordering::Acquire) {
         return state.with_midi_runtime(|rt| Ok(rt.status()));
     }
-    let ports = match list_ports(disconnect_flag) {
+    let ports = match list_ports(&disconnect_flag) {
         Ok(ports) => ports,
         Err(err) => {
             if disconnect_flag.load(Ordering::Acquire) {
@@ -87,7 +87,7 @@ pub fn reconcile_live_connection_with<S>(
             if disconnect_flag.load(Ordering::Acquire) {
                 return state.with_midi_runtime(|rt| Ok(rt.status()));
             }
-            let session = match spawn_session(&port, disconnect_flag) {
+            let session = match spawn_session(&port, &disconnect_flag) {
                 Ok(session) => session,
                 Err(err) => {
                     if disconnect_flag.load(Ordering::Acquire) {
@@ -114,10 +114,8 @@ fn reconcile_live_connection(
     app: &AppHandle,
     state: &AppState,
 ) -> Result<MidiConnectionState, AppError> {
-    let disconnect_flag = state.midi_disconnect_flag();
     reconcile_live_connection_with(
         state,
-        &disconnect_flag,
         |flag| {
             list_midi_input_ports_cancellable(|| flag.load(Ordering::Acquire)).map_err(Into::into)
         },

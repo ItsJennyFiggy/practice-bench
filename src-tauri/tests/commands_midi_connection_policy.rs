@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use practice_bench_lib::commands::midi::{
@@ -96,13 +95,12 @@ fn explicit_port_selection_clears_a_pending_disconnect_cancellation_request() {
 fn reconcile_returns_disconnected_without_error_when_disconnect_is_requested_before_listing_ports()
 {
     let state = AppState::in_memory().expect("in-memory state");
-    let flag = Arc::new(AtomicBool::new(true));
+    state.request_midi_disconnect();
     let listed = AtomicBool::new(false);
     let installed = AtomicBool::new(false);
 
     let status = reconcile_live_connection_with(
         &state,
-        &flag,
         |_| {
             listed.store(true, Ordering::Release);
             Ok(vec!["KeyLab 61".to_string()])
@@ -123,14 +121,14 @@ fn reconcile_returns_disconnected_without_error_when_disconnect_is_requested_bef
 #[test]
 fn reconcile_returns_disconnected_without_error_when_disconnect_arrives_during_port_listing() {
     let state = AppState::in_memory().expect("in-memory state");
-    let flag = Arc::new(AtomicBool::new(false));
     let installed = AtomicBool::new(false);
 
     let status = reconcile_live_connection_with(
         &state,
-        &flag,
         |cancel| {
-            cancel.store(true, Ordering::Release);
+            assert!(!cancel.load(Ordering::Acquire));
+            state.request_midi_disconnect();
+            assert!(cancel.load(Ordering::Acquire));
             Err(AppError {
                 code: AppErrorCode::MidiInit,
                 message: "cancelled".to_string(),
@@ -152,15 +150,14 @@ fn reconcile_returns_disconnected_without_error_when_disconnect_arrives_during_p
 fn reconcile_does_not_install_a_stale_session_or_surface_error_when_disconnect_arrives_during_connect()
  {
     let state = AppState::in_memory().expect("in-memory state");
-    let flag = Arc::new(AtomicBool::new(false));
     let installed = AtomicBool::new(false);
 
     let status_after_ok = reconcile_live_connection_with(
         &state,
-        &flag,
         |_| Ok(vec!["KeyLab 61".to_string()]),
         |_, cancel| {
-            cancel.store(true, Ordering::Release);
+            state.request_midi_disconnect();
+            assert!(cancel.load(Ordering::Acquire));
             Ok("stale-session")
         },
         |_| {
@@ -173,13 +170,13 @@ fn reconcile_does_not_install_a_stale_session_or_surface_error_when_disconnect_a
     assert_eq!(status_after_ok, MidiConnectionState::Disconnected);
     assert!(!installed.load(Ordering::Acquire));
 
-    flag.store(false, Ordering::Release);
+    state.clear_midi_disconnect_request();
     let status_after_err = reconcile_live_connection_with(
         &state,
-        &flag,
         |_| Ok(vec!["KeyLab 61".to_string()]),
         |_, cancel| {
-            cancel.store(true, Ordering::Release);
+            state.request_midi_disconnect();
+            assert!(cancel.load(Ordering::Acquire));
             Err::<&str, _>(AppError {
                 code: AppErrorCode::MidiInit,
                 message: "cancelled".to_string(),

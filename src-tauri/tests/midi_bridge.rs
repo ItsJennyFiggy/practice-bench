@@ -309,6 +309,18 @@ fn stops_before_the_next_attempt_when_disconnect_is_requested_during_the_backoff
 }
 
 #[test]
+fn waits_for_the_requested_backoff_duration_when_not_cancelled() {
+    let start = Instant::now();
+    sleep_cancellable(Duration::from_millis(45), &|| false);
+    let elapsed = start.elapsed();
+
+    assert!(
+        elapsed >= Duration::from_millis(35),
+        "expected uncancelled sleep to wait near 45ms, took {elapsed:?}"
+    );
+}
+
+#[test]
 fn wakes_from_backoff_delay_promptly_when_disconnect_is_requested_from_another_thread() {
     let cancelled = Arc::new(AtomicBool::new(false));
     let signal = Arc::clone(&cancelled);
@@ -325,6 +337,10 @@ fn wakes_from_backoff_delay_promptly_when_disconnect_is_requested_from_another_t
     let elapsed = start.elapsed();
     handle.join().expect("join canceller thread");
 
+    assert!(
+        elapsed >= Duration::from_millis(15),
+        "expected cancellable sleep to wait until disconnect was requested, took {elapsed:?}"
+    );
     assert!(
         elapsed < Duration::from_secs(1),
         "expected cancellable sleep to exit well under 1s, took {elapsed:?}"
