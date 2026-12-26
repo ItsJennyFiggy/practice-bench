@@ -185,7 +185,7 @@ fn reconnects_the_preferred_port_on_hot_plug_return_after_an_unplug_disconnect()
 }
 
 #[test]
-fn midi_init_succeeds_after_a_transient_failure_on_retry() {
+fn connects_on_retry_after_a_transient_initialization_failure() {
     let attempts = Cell::new(0);
     let sleeps = Cell::new(0);
 
@@ -211,7 +211,7 @@ fn midi_init_succeeds_after_a_transient_failure_on_retry() {
 }
 
 #[test]
-fn midi_init_returns_init_error_after_exhausting_all_retry_attempts() {
+fn reports_an_initialization_error_after_all_retries_fail() {
     let attempts = Cell::new(0);
     let sleeps = Cell::new(0);
 
@@ -237,7 +237,7 @@ fn midi_init_returns_init_error_after_exhausting_all_retry_attempts() {
 }
 
 #[test]
-fn midi_init_aborts_immediately_without_sleeping_when_disconnect_is_requested_mid_retry() {
+fn stops_retrying_immediately_when_disconnect_is_requested_after_a_failed_attempt() {
     let cancelled = AtomicBool::new(false);
     let attempts = Cell::new(0);
     let sleeps = Cell::new(0);
@@ -261,7 +261,7 @@ fn midi_init_aborts_immediately_without_sleeping_when_disconnect_is_requested_mi
 }
 
 #[test]
-fn midi_init_aborts_before_first_attempt_when_disconnect_is_already_requested() {
+fn skips_all_initialization_attempts_when_disconnect_is_already_requested() {
     let attempts = Cell::new(0);
     let sleeps = Cell::new(0);
 
@@ -283,7 +283,7 @@ fn midi_init_aborts_before_first_attempt_when_disconnect_is_already_requested() 
 }
 
 #[test]
-fn midi_init_aborts_before_next_attempt_when_disconnect_is_requested_during_sleep() {
+fn stops_before_the_next_attempt_when_disconnect_is_requested_during_the_backoff_delay() {
     let cancelled = AtomicBool::new(false);
     let attempts = Cell::new(0);
     let sleeps = Cell::new(0);
@@ -309,7 +309,7 @@ fn midi_init_aborts_before_next_attempt_when_disconnect_is_requested_during_slee
 }
 
 #[test]
-fn cancellable_sleep_exits_promptly_when_cancelled_from_another_thread() {
+fn wakes_from_backoff_delay_promptly_when_disconnect_is_requested_from_another_thread() {
     let cancelled = Arc::new(AtomicBool::new(false));
     let signal = Arc::clone(&cancelled);
     let start = Instant::now();

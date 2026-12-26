@@ -47,22 +47,26 @@ fn spawn_midi_connection(
     .map_err(Into::into)
 }
 
-fn reconcile_live_connection(
-    app: &AppHandle,
+/// Testable decision flow for MIDI port reconciliation: aborts cleanly and
+/// suppresses transient probe/open errors whenever `disconnect_flag` is set,
+/// and never installs a stale session after disconnect cancellation.
+pub fn reconcile_live_connection_with<S>(
     state: &AppState,
+    disconnect_flag: &Arc<std::sync::atomic::AtomicBool>,
+    list_ports: impl FnOnce(&Arc<std::sync::atomic::AtomicBool>) -> Result<Vec<String>, AppError>,
+    spawn_session: impl FnOnce(&str, &Arc<std::sync::atomic::AtomicBool>) -> Result<S, AppError>,
+    install_session: impl FnOnce(S) -> Result<(), AppError>,
 ) -> Result<MidiConnectionState, AppError> {
-    let disconnect_flag = state.midi_disconnect_flag();
     if disconnect_flag.load(Ordering::Acquire) {
         return state.with_midi_runtime(|rt| Ok(rt.status()));
     }
-    let ports = match list_midi_input_ports_cancellable(|| disconnect_flag.load(Ordering::Acquire))
-    {
+    let ports = match list_ports(disconnect_flag) {
         Ok(ports) => ports,
         Err(err) => {
             if disconnect_flag.load(Ordering::Acquire) {
                 return state.with_midi_runtime(|rt| Ok(rt.status()));
             }
-            return Err(err.into());
+            return Err(err);
         }
     };
     if disconnect_flag.load(Ordering::Acquire) {
@@ -83,13 +87,7 @@ fn reconcile_live_connection(
             if disconnect_flag.load(Ordering::Acquire) {
                 return state.with_midi_runtime(|rt| Ok(rt.status()));
             }
-            let session = match spawn_midi_connection(
-                app.clone(),
-                &port,
-                state.midi_runtime_arc(),
-                Arc::clone(&disconnect_flag),
-                state.midi_epoch(),
-            ) {
+            let session = match spawn_session(&port, disconnect_flag) {
                 Ok(session) => session,
                 Err(err) => {
                     if disconnect_flag.load(Ordering::Acquire) {
@@ -98,11 +96,11 @@ fn reconcile_live_connection(
                     return Err(err);
                 }
             };
-            if state.is_midi_disconnect_requested() {
+            if disconnect_flag.load(Ordering::Acquire) {
                 drop(session);
                 return state.with_midi_runtime(|rt| Ok(rt.status()));
             }
-            state.replace_midi_session(Some(session))?;
+            install_session(session)?;
             state.with_midi_runtime(|rt| {
                 rt.mark_connected(port);
                 Ok(())
@@ -110,6 +108,30 @@ fn reconcile_live_connection(
         }
     }
     state.with_midi_runtime(|rt| Ok(rt.status()))
+}
+
+fn reconcile_live_connection(
+    app: &AppHandle,
+    state: &AppState,
+) -> Result<MidiConnectionState, AppError> {
+    let disconnect_flag = state.midi_disconnect_flag();
+    reconcile_live_connection_with(
+        state,
+        &disconnect_flag,
+        |flag| {
+            list_midi_input_ports_cancellable(|| flag.load(Ordering::Acquire)).map_err(Into::into)
+        },
+        |port, flag| {
+            spawn_midi_connection(
+                app.clone(),
+                port,
+                state.midi_runtime_arc(),
+                Arc::clone(flag),
+                state.midi_epoch(),
+            )
+        },
+        |session| state.replace_midi_session(Some(session)),
+    )
 }
 
 #[tauri::command(async)]

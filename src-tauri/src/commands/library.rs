@@ -303,6 +303,10 @@ fn spawn_file_manager(target: &Path) -> Result<(), AppError> {
         c
     };
 
+    spawn_and_reap(&mut cmd)
+}
+
+fn spawn_and_reap(cmd: &mut Command) -> Result<(), AppError> {
     cmd.spawn().map(reap_spawned_child).map_err(|err| AppError {
         code: AppErrorCode::Io,
         message: format!("failed to reveal file: {err}"),
@@ -390,19 +394,32 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn reaps_exited_child_process_without_leaving_a_zombie() {
-        let child = Command::new("/bin/sh")
-            .args(["-c", "exit 0"])
-            .spawn()
-            .expect("spawn short-lived child");
-        let pid = child.id();
+        let dir = tempfile::tempdir().expect("create tempdir");
+        let pid_file = dir.path().join("child.pid");
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "echo $$ > \"$1\"; sleep 0.05", "sh"])
+            .arg(&pid_file);
+
+        spawn_and_reap(&mut cmd).expect("spawn and reap child");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let pid: u32 = loop {
+            if let Ok(text) = std::fs::read_to_string(&pid_file)
+                && let Ok(parsed) = text.trim().parse::<u32>()
+            {
+                break parsed;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for child pid file"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
         assert!(
             is_process_entry_present(pid),
             "expected spawned child process {pid} to appear before reaping"
         );
 
-        reap_spawned_child(child);
-
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         while is_process_entry_present(pid) && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
