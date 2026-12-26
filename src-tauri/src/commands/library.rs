@@ -364,7 +364,7 @@ mod tests {
     fn is_process_entry_present(pid: u32) -> bool {
         #[cfg(target_os = "linux")]
         {
-            return std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok();
+            std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok()
         }
         #[cfg(not(target_os = "linux"))]
         {
