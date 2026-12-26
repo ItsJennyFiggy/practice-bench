@@ -87,12 +87,12 @@ fn renderer_with_click_at_zero(track_muted: bool, cue_muted: bool) -> PlaybackRe
 fn renderer_track_mute_leaves_only_cue_clicks_audible() {
     let mut renderer = renderer_with_click_at_zero(true, false);
 
-    let mut out = vec![0.0_f32; 40];
+    let mut out = vec![0.0_f32; 50];
     renderer.render_interleaved(&mut out);
 
-    assert!(out[..30].iter().any(|&sample| sample.abs() > 0.05));
-    // The 30 ms click has ended, so an unmuted track would read 0.3 here.
-    assert_eq!(&out[30..], &[0.0; 10]);
+    assert!(out[..38].iter().any(|&sample| sample.abs() > 0.05));
+    // The 38 ms default woodblock click has ended, so an unmuted track would read 0.3 here.
+    assert_eq!(&out[38..], &[0.0; 12]);
 }
 
 #[test]
