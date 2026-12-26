@@ -8,9 +8,11 @@
     "build": "vite build",
     "format": "node scripts/format.mjs --write",
     "format:check": "node scripts/format.mjs --check",
-    "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.e2e.json --noEmit",
+    "check:invariants": "node scripts/check-invariants.mjs && node --test scripts/check-invariants.test.mjs",
+    "check": "npm run check:invariants && svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.e2e.json --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "test:mutants:diff": "node scripts/mutants-diff.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

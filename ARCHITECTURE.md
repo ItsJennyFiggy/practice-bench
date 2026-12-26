@@ -30,7 +30,7 @@ src/
     └── *.ts / *.svelte.ts      # Frontend utilities & reactive helpers (keyboard shortcuts, native file drop, track-drag.svelte.ts, waveform math, MIDI capture/learn/trigger, dispatch feedback, preview session, contracts)
 
 e2e/                            # Playwright smoke tests and mocked IPC harness
-scripts/                        # Local developer tooling (git-aware Prettier runner)
+scripts/                        # Local developer tooling (format.mjs, check-invariants.mjs, mutants-diff.mjs)
 ```
 
 ## Invariants (Smell -> Rule)

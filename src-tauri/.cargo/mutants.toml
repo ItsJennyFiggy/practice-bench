@@ -1,0 +1,9 @@
+# Local diff-scoped cargo-mutants configuration for src-tauri.
+# Excludes only pure OS/hardware wrappers that cannot run deterministically
+# in unit tests without live desktop or MIDI hardware side effects.
+exclude_re = [
+  "\\bspawn_file_manager\\b",
+  "replace \\* with [+/] in reap_spawned_child\\b",
+  "\\blist_midi_input_ports(?:_cancellable)?\\b",
+  "\\bopen_midi_input_cancellable\\b",
+]
