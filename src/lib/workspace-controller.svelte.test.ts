@@ -77,6 +77,7 @@ function createMocks() {
     renameSong: vi.fn<LibraryApi['renameSong']>(),
     renameTrack: vi.fn<LibraryApi['renameTrack']>(),
     setTrackDefaultBpm: vi.fn<LibraryApi['setTrackDefaultBpm']>(),
+    setTrackVolumeOverride: vi.fn<LibraryApi['setTrackVolumeOverride']>(),
     setActiveTrack: vi.fn<LibraryApi['setActiveTrack']>(),
     moveTrack: vi.fn<LibraryApi['moveTrack']>(),
     deleteTrack: vi.fn<LibraryApi['deleteTrack']>(),

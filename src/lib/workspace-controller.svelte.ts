@@ -456,6 +456,32 @@ export class WorkspaceController {
     }
   }
 
+  async handleSetTrackVolumeOverride(
+    trackId: string,
+    volumeOverride: number | null,
+  ): Promise<Track | null> {
+    if (this.#preview) {
+      this.#preview.setTrackVolumeOverride(trackId, volumeOverride);
+      return this.#preview.activeTrack;
+    }
+    const updated = await this.#library.setTrackVolumeOverride(
+      trackId,
+      volumeOverride,
+    );
+    if (!this.#disposed) {
+      const songTracks = this.liveTracksBySongId[updated.song_id];
+      if (songTracks?.some((track) => track.id === updated.id)) {
+        this.liveTracksBySongId = {
+          ...this.liveTracksBySongId,
+          [updated.song_id]: songTracks.map((track) =>
+            track.id === updated.id ? updated : track,
+          ),
+        };
+      }
+    }
+    return updated;
+  }
+
   async handleAddCheckpoint(): Promise<void> {
     if (!this.activeTrack || this.#preview) {
       return;

@@ -158,22 +158,67 @@ export class AudioSettingsStore {
   }
 
   /**
+   * Synchronizes the live track volume to the active track's effective level
+   * (`volume_override ?? defaultTrackVolume`) without bumping the interactive
+   * track-volume epoch, so late startup settings hydration can still apply
+   * when the active track has no override. Skips the IPC when `canApply`
+   * becomes false before execution or when the live level already matches.
+   */
+  applyTrackVolume(
+    resolveVolume: number | (() => number),
+    canApply: () => boolean = () => true,
+  ): Promise<boolean> {
+    if (!canApply()) {
+      return Promise.resolve(false);
+    }
+    return this.#enqueue('mixer', () =>
+      this.#run(
+        async () => {
+          if (!canApply()) {
+            return false;
+          }
+          const nextVolume =
+            typeof resolveVolume === 'function'
+              ? resolveVolume()
+              : resolveVolume;
+          if (Math.abs(this.mixer.track_volume - nextVolume) <= 1e-9) {
+            return false;
+          }
+          const next: MixerSettings = {
+            ...this.mixer,
+            track_volume: nextVolume,
+          };
+          await this.#api.setMixer(next);
+          this.mixer = next;
+          return true;
+        },
+        { clearExistingError: false, canReportError: () => false },
+      ),
+    ).catch(() => false);
+  }
+
+  /**
    * Applies the persisted default volumes read from settings at startup.
    * Best-effort and last-known-good, mirroring
    * `MidiStore.applyHydratedChordWindow`: skips any volume channel the user
-   * already adjusted interactively, resolves `false` when nothing applies or
-   * the update rejects, and stays out of the error strip so app start stays
-   * quiet.
+   * already adjusted interactively or whose predicate returns false, resolves
+   * `false` when nothing applies or the update rejects, and stays out of the
+   * error strip so app start stays quiet.
    */
   applyHydratedDefaultVolumes(
     trackVolume: number,
     cueVolume: number,
-    options?: { applyTrack?: boolean; applyCue?: boolean },
+    options?: {
+      applyTrack?: boolean | (() => boolean);
+      applyCue?: boolean | (() => boolean);
+    },
   ): Promise<boolean> {
+    const evalFlag = (flag: boolean | (() => boolean) | undefined): boolean =>
+      typeof flag === 'function' ? flag() : flag !== false;
     const canApplyTrack = () =>
-      options?.applyTrack !== false && this.#trackVolumeEpoch === 0;
+      evalFlag(options?.applyTrack) && this.#trackVolumeEpoch === 0;
     const canApplyCue = () =>
-      options?.applyCue !== false && this.#cueVolumeEpoch === 0;
+      evalFlag(options?.applyCue) && this.#cueVolumeEpoch === 0;
     if (!canApplyTrack() && !canApplyCue()) {
       return Promise.resolve(false);
     }

@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import * as api from './lib/api';
-  import type { Checkpoint, ClickSound, MixerSettings } from './lib/api';
+  import type { Checkpoint, ClickSound, MixerSettings, Track } from './lib/api';
   import CheckpointsPanel from './lib/components/CheckpointsPanel.svelte';
   import ConfirmDialog from './lib/components/ConfirmDialog.svelte';
   import EmptyState from './lib/components/EmptyState.svelte';
@@ -128,6 +128,7 @@
     audioSettings,
     preview,
     getActiveSongId: () => activeSong?.id ?? null,
+    getActiveTrack: () => activeTrack,
     isTrackReady: () => isTrackReady,
     hasCheckpoints: () => checkpoints.length > 0,
     isDispatchBlocked: () => confirmation !== null || settingsOpen,
@@ -137,6 +138,7 @@
   });
   midiSession.startEffects();
   onDestroy(() => {
+    trackVolumeSyncSeq += 1;
     workspace.dispose();
     playback.dispose();
     midiSession.dispose();
@@ -245,18 +247,133 @@
     settingsModalEl?.open();
   }
 
+  let lastSyncedTrackId: string | null = null;
+  let trackVolumeSyncSeq = 0;
+  const pendingTrackOverrideWrites = new Map<string, number>();
+
+  function persistTrackVolumeOverride(
+    trackId: string,
+    volumeOverride: number | null,
+  ): Promise<Track | null> {
+    const prevCount = pendingTrackOverrideWrites.get(trackId) ?? 0;
+    pendingTrackOverrideWrites.set(trackId, prevCount + 1);
+    return workspace
+      .handleSetTrackVolumeOverride(trackId, volumeOverride)
+      .finally(() => {
+        const remaining = (pendingTrackOverrideWrites.get(trackId) ?? 1) - 1;
+        if (remaining <= 0) {
+          pendingTrackOverrideWrites.delete(trackId);
+        } else {
+          pendingTrackOverrideWrites.set(trackId, remaining);
+        }
+      });
+  }
+
+  // Whenever the active track changes, synchronize live track gain to
+  // `track.volume_override ?? settings.defaultTrackVolume` so the previous
+  // track's live gain never leaks onto the newly loaded track. Reading
+  // `settings.defaultTrackVolume` inside `untrack` preserves the Settings
+  // invariant that editing Practice defaults never alters mid-session volume.
+  $effect(() => {
+    if (preview) {
+      return;
+    }
+    const track = activeTrack;
+    const nextTrackId = track?.id ?? null;
+    if (nextTrackId === lastSyncedTrackId) {
+      return;
+    }
+    lastSyncedTrackId = nextTrackId;
+    const seq = ++trackVolumeSyncSeq;
+    untrack(() => {
+      void audioSettings.applyTrackVolume(
+        () => {
+          const current = activeTrack;
+          if (current && current.id === nextTrackId) {
+            return current.volume_override ?? settings.defaultTrackVolume;
+          }
+          return track?.volume_override ?? settings.defaultTrackVolume;
+        },
+        () => seq === trackVolumeSyncSeq,
+      );
+    });
+  });
+
   // Live-session mixer handler: used exclusively by the transport dock
-  // Volume & Output popover (track/cue volume sliders, mute toggles, and
-  // Reset to defaults). Live adjustments never overwrite persisted Practice
-  // defaults in Settings.
+  // Volume & Output popover (track/cue volume sliders and mute toggles).
+  // Adjusting Track volume while a track is active persists a per-track
+  // volume override without overwriting persisted Practice defaults.
   async function handleUpdateMixer(
     patch: Partial<MixerSettings>,
   ): Promise<void> {
     if (preview) {
       preview.updateMixer(patch);
+      if (patch.track_volume !== undefined && activeTrack) {
+        preview.setTrackVolumeOverride(activeTrack.id, patch.track_volume);
+      }
       return;
     }
-    await audioSettings.updateMixer(patch);
+    const targetTrackId =
+      patch.track_volume !== undefined ? (activeTrack?.id ?? null) : null;
+    if (patch.track_volume !== undefined) {
+      trackVolumeSyncSeq += 1;
+    }
+    const ops: Promise<unknown>[] = [audioSettings.updateMixer(patch)];
+    if (targetTrackId !== null && patch.track_volume !== undefined) {
+      ops.push(persistTrackVolumeOverride(targetTrackId, patch.track_volume));
+    }
+    await Promise.all(ops);
+  }
+
+  async function handleResetTrackVolumeOverride(): Promise<void> {
+    if (preview) {
+      if (activeTrack) {
+        preview.setTrackVolumeOverride(activeTrack.id, null);
+      }
+      preview.updateMixer({ track_volume: preview.defaultTrackVolume });
+      return;
+    }
+    const targetTrackId = activeTrack?.id ?? null;
+    const nextTrack = settings.defaultTrackVolume;
+    trackVolumeSyncSeq += 1;
+    const ops: Promise<unknown>[] = [
+      audioSettings.updateMixer({ track_volume: nextTrack }),
+    ];
+    if (targetTrackId !== null) {
+      ops.push(persistTrackVolumeOverride(targetTrackId, null));
+    }
+    await Promise.all(ops);
+  }
+
+  async function handleResetVolumesToDefaults(): Promise<void> {
+    if (preview) {
+      if (activeTrack && activeTrack.volume_override !== null) {
+        preview.setTrackVolumeOverride(activeTrack.id, null);
+      }
+      preview.updateMixer({
+        track_volume: preview.defaultTrackVolume,
+        cue_volume: preview.defaultCueVolume,
+      });
+      return;
+    }
+    const targetTrack = activeTrack;
+    const nextTrack = settings.defaultTrackVolume;
+    const nextCue = settings.defaultCueVolume;
+    const shouldClearOverride =
+      targetTrack !== null &&
+      (targetTrack.volume_override !== null ||
+        (pendingTrackOverrideWrites.get(targetTrack.id) ?? 0) > 0);
+    trackVolumeSyncSeq += 1;
+    const ops: Promise<unknown>[] = [
+      audioSettings.updateMixer({
+        track_volume: nextTrack,
+        cue_volume: nextCue,
+      }),
+    ];
+    if (shouldClearOverride) {
+      ops.push(persistTrackVolumeOverride(targetTrack.id, null));
+    }
+    await Promise.all(ops);
   }
 
   /**
@@ -465,6 +582,8 @@
     defaultCueVolume={settingsDefaultCueVolume}
     loadingDefaults={settingsLoading.defaultTrackVolume ||
       settingsLoading.defaultCueVolume}
+    hasTrackVolumeOverride={activeTrack !== null &&
+      activeTrack.volume_override !== null}
     {clickSound}
     {outputDevices}
     {preferredDevice}
@@ -485,6 +604,8 @@
       void handleTransportNav('restart').catch(() => {})}
     onNextCheckpoint={() => void handleTransportNav('next').catch(() => {})}
     onUpdateMixer={handleUpdateMixer}
+    onResetTrackVolumeOverride={handleResetTrackVolumeOverride}
+    onResetToDefaults={handleResetVolumesToDefaults}
     onSelectClickSound={handleSelectClickSound}
     onSelectOutputDevice={handleSelectOutputDevice}
     onRefreshOutputDevices={preview

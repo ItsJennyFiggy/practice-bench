@@ -24,6 +24,7 @@
     defaultTrackVolume?: number;
     defaultCueVolume?: number;
     loadingDefaults?: boolean;
+    hasTrackVolumeOverride?: boolean;
     clickSound: ClickSound;
     outputDevices: AudioOutputDeviceInfo[];
     preferredDevice: string | null;
@@ -48,6 +49,8 @@
     onRestartCheckpoint: () => void;
     onNextCheckpoint: () => void;
     onUpdateMixer: (patch: Partial<MixerSettings>) => Promise<void> | void;
+    onResetTrackVolumeOverride?: () => Promise<void> | void;
+    onResetToDefaults?: () => Promise<void> | void;
     onSelectClickSound: (sound: ClickSound) => Promise<void> | void;
     onSelectOutputDevice: (deviceName: string | null) => Promise<void> | void;
     onRefreshOutputDevices?: () => Promise<void> | void;
@@ -66,6 +69,7 @@
     defaultTrackVolume = DEFAULT_TRACK_VOLUME,
     defaultCueVolume = DEFAULT_CUE_VOLUME,
     loadingDefaults = false,
+    hasTrackVolumeOverride = false,
     clickSound,
     outputDevices,
     preferredDevice,
@@ -83,6 +87,8 @@
     onRestartCheckpoint,
     onNextCheckpoint,
     onUpdateMixer,
+    onResetTrackVolumeOverride,
+    onResetToDefaults,
     onSelectClickSound,
     onSelectOutputDevice,
     onRefreshOutputDevices,
@@ -488,11 +494,14 @@
       {defaultTrackVolume}
       {defaultCueVolume}
       {loadingDefaults}
+      {hasTrackVolumeOverride}
       {clickSound}
       {outputDevices}
       {preferredDevice}
       {activeOutput}
       {onUpdateMixer}
+      {onResetTrackVolumeOverride}
+      {onResetToDefaults}
       {onSelectClickSound}
       {onSelectOutputDevice}
       onClose={() => {

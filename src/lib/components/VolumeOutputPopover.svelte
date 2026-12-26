@@ -27,11 +27,14 @@
     defaultTrackVolume?: number;
     defaultCueVolume?: number;
     loadingDefaults?: boolean;
+    hasTrackVolumeOverride?: boolean;
     clickSound: ClickSound;
     outputDevices: AudioOutputDeviceInfo[];
     preferredDevice: string | null;
     activeOutput: AudioStreamInfo | null;
     onUpdateMixer: (patch: Partial<MixerSettings>) => Promise<void> | void;
+    onResetTrackVolumeOverride?: () => Promise<void> | void;
+    onResetToDefaults?: () => Promise<void> | void;
     onSelectClickSound: (sound: ClickSound) => Promise<void> | void;
     onSelectOutputDevice: (deviceName: string | null) => Promise<void> | void;
     onClose: () => void;
@@ -43,11 +46,14 @@
     defaultTrackVolume = DEFAULT_TRACK_VOLUME,
     defaultCueVolume = DEFAULT_CUE_VOLUME,
     loadingDefaults = false,
+    hasTrackVolumeOverride = false,
     clickSound,
     outputDevices,
     preferredDevice,
     activeOutput,
     onUpdateMixer,
+    onResetTrackVolumeOverride,
+    onResetToDefaults,
     onSelectClickSound,
     onSelectOutputDevice,
     onClose,
@@ -72,7 +78,8 @@
   let clampedDefaultCueVolume = $derived(clamp01(defaultCueVolume));
   let canResetVolumes = $derived(
     !loadingDefaults &&
-      (Math.abs(effectiveTrackVolume - clampedDefaultTrackVolume) > 0.001 ||
+      (hasTrackVolumeOverride ||
+        Math.abs(effectiveTrackVolume - clampedDefaultTrackVolume) > 0.001 ||
         Math.abs(effectiveCueVolume - clampedDefaultCueVolume) > 0.001),
   );
 
@@ -206,16 +213,38 @@
     }
   }
 
+  async function resetTrackVolumeOverride(): Promise<void> {
+    const nextTrack = clampedDefaultTrackVolume;
+    draftTrackVolume = nextTrack;
+    try {
+      if (onResetTrackVolumeOverride) {
+        await onResetTrackVolumeOverride();
+      } else {
+        await onUpdateMixer({ track_volume: nextTrack });
+      }
+    } catch {
+      // Errors are surfaced by the store/caller.
+    } finally {
+      if (draftTrackVolume === nextTrack) {
+        draftTrackVolume = null;
+      }
+    }
+  }
+
   async function resetVolumesToDefaults(): Promise<void> {
     const nextTrack = clampedDefaultTrackVolume;
     const nextCue = clampedDefaultCueVolume;
     draftTrackVolume = nextTrack;
     draftCueVolume = nextCue;
     try {
-      await onUpdateMixer({
-        track_volume: nextTrack,
-        cue_volume: nextCue,
-      });
+      if (onResetToDefaults) {
+        await onResetToDefaults();
+      } else {
+        await onUpdateMixer({
+          track_volume: nextTrack,
+          cue_volume: nextCue,
+        });
+      }
     } catch {
       // Errors are surfaced by the store/caller.
     } finally {
@@ -260,7 +289,21 @@
 
   <div class="slider-group">
     <div class="slider-meta">
-      <label for="track-volume-slider" class="slider-label">Track</label>
+      <div class="slider-label-row">
+        <label for="track-volume-slider" class="slider-label">Track</label>
+        {#if hasTrackVolumeOverride}
+          <span class="track-override-badge">Override</span>
+          <button
+            type="button"
+            class="track-override-reset-btn"
+            disabled={loadingDefaults}
+            aria-label="Reset track volume override to default"
+            onclick={() => void resetTrackVolumeOverride()}
+          >
+            Reset
+          </button>
+        {/if}
+      </div>
       <span class="slider-pct tabular-nums" class:is-muted={mixer.track_muted}>
         {percentLabel(effectiveTrackVolume)}
       </span>
@@ -404,7 +447,8 @@
     color: var(--color-ink-subtle);
   }
 
-  .reset-defaults-btn {
+  .reset-defaults-btn,
+  .track-override-reset-btn {
     height: 24px;
     padding: 0 var(--space-xs);
     border: 1px solid var(--color-border-subtle);
@@ -426,12 +470,18 @@
       border-color var(--motion-state-change);
   }
 
-  .reset-defaults-btn:hover:not(:disabled) {
+  .track-override-reset-btn {
+    height: 20px;
+  }
+
+  .reset-defaults-btn:hover:not(:disabled),
+  .track-override-reset-btn:hover:not(:disabled) {
     background: var(--color-surface-hover);
     color: var(--color-ink-primary);
   }
 
-  .reset-defaults-btn:disabled {
+  .reset-defaults-btn:disabled,
+  .track-override-reset-btn:disabled {
     opacity: 0.45;
     cursor: not-allowed;
   }
@@ -447,12 +497,41 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: var(--space-xs);
+  }
+
+  .slider-label-row {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-xs);
+    min-width: 0;
   }
 
   .slider-label {
     font-family: var(--font-sans);
     font-size: var(--text-label-sm-size);
     color: var(--color-ink-muted);
+  }
+
+  .track-override-badge {
+    display: inline-flex;
+    align-items: center;
+    height: 18px;
+    padding: 0 var(--space-xs);
+    border-radius: var(--radius-xs);
+    background: color-mix(
+      in srgb,
+      var(--color-accent-primary) 12%,
+      transparent
+    );
+    border: 1px solid
+      color-mix(in srgb, var(--color-accent-primary) 35%, transparent);
+    color: var(--color-accent-primary);
+    font-family: var(--font-sans);
+    font-size: var(--text-label-sm-size);
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
   }
 
   .slider-pct {

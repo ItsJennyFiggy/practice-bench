@@ -19,6 +19,7 @@ export type LibraryApi = Pick<
   | 'renameSong'
   | 'renameTrack'
   | 'setTrackDefaultBpm'
+  | 'setTrackVolumeOverride'
   | 'setActiveTrack'
   | 'moveTrack'
   | 'deleteTrack'
@@ -394,6 +395,22 @@ export class LibraryStore {
     return this.#enqueue('trackPatch', () =>
       this.#run(async () => {
         const updated = await this.#api.setTrackDefaultBpm(trackId, defaultBpm);
+        this.#replaceTrack(updated);
+        return updated;
+      }),
+    );
+  }
+
+  setTrackVolumeOverride(
+    trackId: string,
+    volumeOverride: number | null,
+  ): Promise<Track> {
+    return this.#enqueue('trackPatch', () =>
+      this.#run(async () => {
+        const updated = await this.#api.setTrackVolumeOverride(
+          trackId,
+          volumeOverride,
+        );
         this.#replaceTrack(updated);
         return updated;
       }),
