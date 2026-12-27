@@ -86,16 +86,16 @@ fn jump_to_checkpoint_positions_renderer_at_pre_roll_and_deduplicates_cue_clicks
         })
         .expect("mixer");
     session.set_playing(true).expect("play");
-    let mut first_click = vec![0.0_f32; 30];
+    let single_accent = synthesize_click(ClickSound::Woodblock, 1_000, true);
+    let mut first_click = vec![0.0_f32; single_accent.len()];
     session
         .renderer()
         .lock()
         .expect("renderer")
         .render_interleaved(&mut first_click);
-    let single_accent = synthesize_click(ClickSound::Woodblock, 1_000, true);
     assert_eq!(&first_click[5..], &single_accent[5..]);
 
-    let mut remaining = vec![0.0_f32; 1_020];
+    let mut remaining = vec![0.0_f32; 1_050 - single_accent.len()];
     session
         .renderer()
         .lock()

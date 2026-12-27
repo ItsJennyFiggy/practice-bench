@@ -124,19 +124,122 @@ fn navigation_on_zero_checkpoint_track_rewinds_prev_and_noops_next() {
     assert_eq!(transport.restart_checkpoint(), 0);
 }
 
+const ALL_CLICK_SOUNDS: [ClickSound; 3] =
+    [ClickSound::Woodblock, ClickSound::Soft, ClickSound::Digital];
+
+const SUPPORTED_SAMPLE_RATES: [u32; 2] = [44_100, 48_000];
+
+fn peak_amplitude(samples: &[f32]) -> f32 {
+    samples.iter().fold(0.0_f32, |acc, &s| acc.max(s.abs()))
+}
+
+fn rms_energy(samples: &[f32]) -> f32 {
+    let sum_sq: f32 = samples.iter().map(|&s| s * s).sum();
+    (sum_sq / samples.len() as f32).sqrt()
+}
+
+fn mean_dc_offset(samples: &[f32]) -> f32 {
+    samples.iter().sum::<f32>() / samples.len() as f32
+}
+
+fn zero_crossing_rate(samples: &[f32]) -> f32 {
+    let crossings = samples
+        .windows(2)
+        .filter(|pair| (pair[0] <= 0.0 && pair[1] > 0.0) || (pair[0] >= 0.0 && pair[1] < 0.0))
+        .count();
+    crossings as f32 / samples.len() as f32
+}
+
 #[test]
-fn procedural_click_synthesis_produces_bounded_nonzero_pcm_at_44100_and_48000() {
-    for sample_rate in [44_100_u32, 48_000_u32] {
-        for sound in [ClickSound::Woodblock, ClickSound::Soft, ClickSound::Digital] {
-            let accent = synthesize_click(sound, sample_rate, true);
-            assert!(!accent.is_empty());
-            assert!(
-                accent
-                    .iter()
-                    .all(|s| s.is_finite() && (-1.0..=1.0).contains(s))
-            );
-            assert!(accent.iter().any(|&s| s.abs() > 0.05));
+fn procedural_click_synthesis_is_bounded_smooth_dc_balanced_and_decays_across_timbres_and_rates() {
+    for sample_rate in SUPPORTED_SAMPLE_RATES {
+        for sound in ALL_CLICK_SOUNDS {
+            for accent in [true, false] {
+                let pcm = synthesize_click(sound, sample_rate, accent);
+                assert!(!pcm.is_empty());
+                assert!(
+                    pcm.iter().all(|s| s.is_finite() && s.abs() <= 0.95),
+                    "{sound:?} at {sample_rate} Hz (accent={accent}) exceeded headroom or produced non-finite output"
+                );
+                assert!(
+                    peak_amplitude(&pcm) > 0.1,
+                    "{sound:?} at {sample_rate} Hz (accent={accent}) was unexpectedly quiet"
+                );
+                assert!(
+                    pcm[0].abs() < 0.05,
+                    "{sound:?} at {sample_rate} Hz (accent={accent}) had abrupt start: {}",
+                    pcm[0]
+                );
+                let last = *pcm.last().unwrap();
+                assert!(
+                    last.abs() < 0.01,
+                    "{sound:?} at {sample_rate} Hz (accent={accent}) had abrupt tail: {last}"
+                );
+                let dc = mean_dc_offset(&pcm);
+                assert!(
+                    dc.abs() < 0.01,
+                    "{sound:?} at {sample_rate} Hz (accent={accent}) had excessive DC offset: {dc}"
+                );
+                let mid = pcm.len() / 2;
+                assert!(
+                    rms_energy(&pcm[..mid]) > rms_energy(&pcm[mid..]),
+                    "{sound:?} at {sample_rate} Hz (accent={accent}) should decay over its duration"
+                );
+            }
         }
+    }
+}
+
+#[test]
+fn accent_beats_are_louder_more_energetic_and_higher_pitched_than_regular_beats() {
+    for sample_rate in SUPPORTED_SAMPLE_RATES {
+        for sound in ALL_CLICK_SOUNDS {
+            let accent = synthesize_click(sound, sample_rate, true);
+            let regular = synthesize_click(sound, sample_rate, false);
+
+            assert!(
+                peak_amplitude(&accent) > peak_amplitude(&regular),
+                "{sound:?} at {sample_rate} Hz: accent peak should exceed regular peak"
+            );
+            assert!(
+                rms_energy(&accent) > rms_energy(&regular),
+                "{sound:?} at {sample_rate} Hz: accent RMS should exceed regular RMS"
+            );
+            assert!(
+                zero_crossing_rate(&accent) > zero_crossing_rate(&regular),
+                "{sound:?} at {sample_rate} Hz: accent zero-crossing rate should exceed regular"
+            );
+        }
+    }
+}
+
+#[test]
+fn woodblock_soft_and_digital_produce_distinct_timbres_and_envelopes() {
+    for sample_rate in SUPPORTED_SAMPLE_RATES {
+        let woodblock = synthesize_click(ClickSound::Woodblock, sample_rate, true);
+        let soft = synthesize_click(ClickSound::Soft, sample_rate, true);
+        let digital = synthesize_click(ClickSound::Digital, sample_rate, true);
+
+        // Distinct durations reflect digital (~22ms) < woodblock (~38ms) < soft (~45ms).
+        assert!(digital.len() < woodblock.len() && woodblock.len() < soft.len());
+
+        // Distinct pitch profiles: soft < woodblock < digital.
+        let zcr_soft = zero_crossing_rate(&soft);
+        let zcr_woodblock = zero_crossing_rate(&woodblock);
+        let zcr_digital = zero_crossing_rate(&digital);
+        assert!(
+            zcr_soft < zcr_woodblock && zcr_woodblock < zcr_digital,
+            "at {sample_rate} Hz expected zcr soft ({zcr_soft}) < woodblock ({zcr_woodblock}) < digital ({zcr_digital})"
+        );
+
+        // Soft maintains a lower, gentler peak than woodblock and digital.
+        let soft_peak = peak_amplitude(&soft);
+        assert!(
+            (0.55..=0.72).contains(&soft_peak),
+            "expected soft accent peak in [0.55, 0.72], got {soft_peak}"
+        );
+        assert!(soft_peak < peak_amplitude(&woodblock));
+        assert!(soft_peak < peak_amplitude(&digital));
     }
 }
 
