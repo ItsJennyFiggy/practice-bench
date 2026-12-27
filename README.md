@@ -96,6 +96,7 @@ cargo check --manifest-path src-tauri/Cargo.toml --locked --features custom-prot
 
 ## Documentation
 
+- [docs/feature-map.md](docs/feature-map.md) — user-POV map of primary surfaces, how to reach each, and what proves it works
 - [docs/HARDWARE_CHECKLIST.md](docs/HARDWARE_CHECKLIST.md) — pre-release automated pre-flight and manual hardware checklist for macOS, USB Audio, and USB MIDI hardware
 - [ARCHITECTURE.md](ARCHITECTURE.md) — module boundaries, IPC surface, and invariants
 - [DESIGN.md](DESIGN.md) — canonical design tokens, component contracts, and accessibility guardrails

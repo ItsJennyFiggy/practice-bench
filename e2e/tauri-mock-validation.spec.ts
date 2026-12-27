@@ -1,0 +1,442 @@
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import type { Song, Track } from '../src/lib/api';
+import { installTauriMock } from './tauri-mock';
+
+interface InvokeResult {
+  ok: boolean;
+  value?: unknown;
+  error?: { code?: string; message?: string };
+}
+
+async function invokeMock(
+  page: Page,
+  cmd: string,
+  args: Record<string, unknown>,
+): Promise<InvokeResult> {
+  return page.evaluate(
+    async ({ cmd, args }) => {
+      const internals = (
+        window as unknown as {
+          __TAURI_INTERNALS__: {
+            invoke: (
+              cmd: string,
+              args: Record<string, unknown>,
+            ) => Promise<unknown>;
+          };
+        }
+      ).__TAURI_INTERNALS__;
+      try {
+        return { ok: true, value: await internals.invoke(cmd, args) };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error as { code?: string; message?: string },
+        };
+      }
+    },
+    { cmd, args },
+  );
+}
+
+function seedSongWithTrack(): { song: Song; track: Track } {
+  const now = Date.now();
+  const song: Song = {
+    id: 'song-seed-1',
+    title: 'Autumn Leaves',
+    active_track_id: 'track-seed-1',
+    created_at: now,
+    updated_at: now,
+  };
+  const track: Track = {
+    id: 'track-seed-1',
+    song_id: song.id,
+    label: 'Original',
+    file_path: '/music/autumn-leaves-original.flac',
+    file_size: 2_048_000,
+    fingerprint: 'fp-seed-1',
+    default_bpm: 120,
+    volume_override: null,
+    sort_order: 0,
+    created_at: now,
+    updated_at: now,
+  };
+  return { song, track };
+}
+
+async function installSeededMock(
+  page: Page,
+): Promise<{ song: Song; track: Track }> {
+  const { song, track } = seedSongWithTrack();
+  await installTauriMock(page, { songs: [song], tracks: [track] });
+  await page.goto('/');
+  return { song, track };
+}
+
+test('set_track_volume_override accepts boundary values and rejects out-of-range or non-finite input', async ({
+  page,
+}) => {
+  const { track } = await installSeededMock(page);
+
+  for (const accepted of [0, 0.5, 1, null]) {
+    const result = await invokeMock(page, 'set_track_volume_override', {
+      trackId: track.id,
+      volumeOverride: accepted,
+    });
+    expect(result.ok, `expected ${accepted} to be accepted`).toBe(true);
+  }
+
+  for (const rejected of [-0.1, 1.1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const result = await invokeMock(page, 'set_track_volume_override', {
+      trackId: track.id,
+      volumeOverride: rejected,
+    });
+    expect(result.ok, `expected ${rejected} to be rejected`).toBe(false);
+    expect(result.error?.code).toBe('invalid_input');
+  }
+});
+
+test('set_track_default_bpm accepts positive finite values and rejects zero, negative, and non-finite input', async ({
+  page,
+}) => {
+  const { track } = await installSeededMock(page);
+
+  for (const accepted of [0.1, 120, 999, null]) {
+    const result = await invokeMock(page, 'set_track_default_bpm', {
+      trackId: track.id,
+      defaultBpm: accepted,
+    });
+    expect(result.ok, `expected ${accepted} to be accepted`).toBe(true);
+  }
+
+  for (const rejected of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const result = await invokeMock(page, 'set_track_default_bpm', {
+      trackId: track.id,
+      defaultBpm: rejected,
+    });
+    expect(result.ok, `expected ${rejected} to be rejected`).toBe(false);
+    expect(result.error?.code).toBe('invalid_input');
+  }
+});
+
+test('import_track_as_song and add_version reject non-positive and non-finite defaultBpm', async ({
+  page,
+}) => {
+  const { song } = await installSeededMock(page);
+
+  for (const rejected of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const importResult = await invokeMock(page, 'import_track_as_song', {
+      path: '/music/new-tune.wav',
+      defaultBpm: rejected,
+    });
+    expect(importResult.ok, `import: expected ${rejected} to be rejected`).toBe(
+      false,
+    );
+    expect(importResult.error?.code).toBe('invalid_input');
+
+    const versionResult = await invokeMock(page, 'add_version', {
+      songId: song.id,
+      path: '/music/new-tune.wav',
+      defaultBpm: rejected,
+    });
+    expect(
+      versionResult.ok,
+      `add_version: expected ${rejected} to be rejected`,
+    ).toBe(false);
+    expect(versionResult.error?.code).toBe('invalid_input');
+  }
+
+  const accepted = await invokeMock(page, 'import_track_as_song', {
+    path: '/music/new-tune.wav',
+    defaultBpm: 128,
+  });
+  expect(accepted.ok).toBe(true);
+});
+
+test('rename_song and rename_track reject blank titles and labels', async ({
+  page,
+}) => {
+  const { song, track } = await installSeededMock(page);
+
+  for (const blank of ['', '   ']) {
+    const songResult = await invokeMock(page, 'rename_song', {
+      songId: song.id,
+      newTitle: blank,
+    });
+    expect(songResult.ok, `rename_song: expected blank to be rejected`).toBe(
+      false,
+    );
+    expect(songResult.error?.code).toBe('invalid_input');
+
+    const trackResult = await invokeMock(page, 'rename_track', {
+      trackId: track.id,
+      newLabel: blank,
+    });
+    expect(trackResult.ok, `rename_track: expected blank to be rejected`).toBe(
+      false,
+    );
+    expect(trackResult.error?.code).toBe('invalid_input');
+  }
+
+  const acceptedSong = await invokeMock(page, 'rename_song', {
+    songId: song.id,
+    newTitle: '  Autumn Leaves Trio  ',
+  });
+  expect(acceptedSong.ok).toBe(true);
+  expect((acceptedSong.value as { title: string }).title).toBe(
+    'Autumn Leaves Trio',
+  );
+
+  const acceptedTrack = await invokeMock(page, 'rename_track', {
+    trackId: track.id,
+    newLabel: '  Slow Take  ',
+  });
+  expect(acceptedTrack.ok).toBe(true);
+  expect((acceptedTrack.value as { label: string }).label).toBe('Slow Take');
+});
+
+test('add_checkpoint accepts boundary count-in and timestamp values', async ({
+  page,
+}) => {
+  const { track } = await installSeededMock(page);
+
+  const minBoundary = await invokeMock(page, 'add_checkpoint', {
+    trackId: track.id,
+    name: 'Intro',
+    timestampMs: 0,
+    bpmOverride: null,
+    countInBeats: 0,
+    cueDuringPlayback: false,
+  });
+  expect(minBoundary.ok).toBe(true);
+
+  const maxBoundary = await invokeMock(page, 'add_checkpoint', {
+    trackId: track.id,
+    name: 'Outro',
+    timestampMs: 180_000,
+    bpmOverride: 132,
+    countInBeats: 64,
+    cueDuringPlayback: true,
+  });
+  expect(maxBoundary.ok).toBe(true);
+  expect((maxBoundary.value as { count_in_beats: number }).count_in_beats).toBe(
+    64,
+  );
+});
+
+test('add_checkpoint rejects blank names, invalid bpm, out-of-range count-in, and negative timestamps', async ({
+  page,
+}) => {
+  const { track } = await installSeededMock(page);
+
+  const cases: Array<{
+    label: string;
+    args: Record<string, unknown>;
+  }> = [
+    {
+      label: 'blank name',
+      args: { name: '   ', timestampMs: 0, countInBeats: 0 },
+    },
+    {
+      label: 'zero bpm',
+      args: { name: 'A', timestampMs: 0, bpmOverride: 0, countInBeats: 0 },
+    },
+    {
+      label: 'infinite bpm',
+      args: {
+        name: 'A',
+        timestampMs: 0,
+        bpmOverride: Number.POSITIVE_INFINITY,
+        countInBeats: 0,
+      },
+    },
+    {
+      label: 'count-in above max',
+      args: { name: 'A', timestampMs: 0, countInBeats: 65 },
+    },
+    {
+      label: 'negative count-in',
+      args: { name: 'A', timestampMs: 0, countInBeats: -1 },
+    },
+    {
+      label: 'negative timestamp',
+      args: { name: 'A', timestampMs: -1, countInBeats: 0 },
+    },
+    {
+      label: 'non-finite timestamp',
+      args: { name: 'A', timestampMs: Number.NaN, countInBeats: 0 },
+    },
+  ];
+
+  for (const { label, args } of cases) {
+    const result = await invokeMock(page, 'add_checkpoint', {
+      trackId: track.id,
+      bpmOverride: null,
+      cueDuringPlayback: false,
+      ...args,
+    });
+    expect(result.ok, `expected ${label} to be rejected`).toBe(false);
+    expect(result.error?.code, `expected ${label} to be invalid_input`).toBe(
+      'invalid_input',
+    );
+  }
+});
+
+test('update_checkpoint enforces the same validation as add_checkpoint', async ({
+  page,
+}) => {
+  const { track } = await installSeededMock(page);
+
+  const created = await invokeMock(page, 'add_checkpoint', {
+    trackId: track.id,
+    name: 'Intro',
+    timestampMs: 0,
+    bpmOverride: null,
+    countInBeats: 0,
+    cueDuringPlayback: false,
+  });
+  expect(created.ok).toBe(true);
+  const checkpointId = (created.value as { id: string }).id;
+
+  const accepted = await invokeMock(page, 'update_checkpoint', {
+    checkpointId,
+    name: 'Intro (rehearsal)',
+    timestampMs: 5_000,
+    bpmOverride: 96,
+    countInBeats: 4,
+    cueDuringPlayback: true,
+  });
+  expect(accepted.ok).toBe(true);
+
+  const rejected = await invokeMock(page, 'update_checkpoint', {
+    checkpointId,
+    name: '',
+    timestampMs: 0,
+    bpmOverride: null,
+    countInBeats: 0,
+    cueDuringPlayback: false,
+  });
+  expect(rejected.ok).toBe(false);
+  expect(rejected.error?.code).toBe('invalid_input');
+
+  const rejectedCountIn = await invokeMock(page, 'update_checkpoint', {
+    checkpointId,
+    name: 'Intro',
+    timestampMs: 0,
+    bpmOverride: null,
+    countInBeats: 65,
+    cueDuringPlayback: false,
+  });
+  expect(rejectedCountIn.ok).toBe(false);
+  expect(rejectedCountIn.error?.code).toBe('invalid_input');
+});
+
+test('set_midi_chord_window accepts 0..=500 and rejects out-of-range or non-integer values', async ({
+  page,
+}) => {
+  await installSeededMock(page);
+
+  for (const accepted of [0, 80, 500]) {
+    const result = await invokeMock(page, 'set_midi_chord_window', {
+      windowMs: accepted,
+    });
+    expect(result.ok, `expected ${accepted} to be accepted`).toBe(true);
+  }
+
+  for (const rejected of [-1, 501, 80.5, Number.NaN]) {
+    const result = await invokeMock(page, 'set_midi_chord_window', {
+      windowMs: rejected,
+    });
+    expect(result.ok, `expected ${rejected} to be rejected`).toBe(false);
+    expect(result.error?.code).toBe('invalid_input');
+  }
+});
+
+test('upsert_global_midi_binding accepts valid trigger specs and rejects malformed ones', async ({
+  page,
+}) => {
+  await installSeededMock(page);
+
+  const validSpecs = [
+    '{"Note":60}',
+    '{"Note":0}',
+    '{"Note":127}',
+    '{"Chord":[21,23]}',
+    '{"Chord":[23,21,23]}',
+    '{"ControlChange":{"controller":66,"threshold":64}}',
+    '{"ControlChange":{"controller":0,"threshold":1}}',
+    '{"ControlChange":{"controller":127,"threshold":127}}',
+  ];
+  for (const spec of validSpecs) {
+    const result = await invokeMock(page, 'upsert_global_midi_binding', {
+      action: 'PlayPause',
+      triggerSpec: spec,
+    });
+    expect(result.ok, `expected ${spec} to be accepted`).toBe(true);
+  }
+
+  const invalidSpecs = [
+    'not json',
+    '{"Note":128}',
+    '{"Note":-1}',
+    '{"Note":60.5}',
+    '{"Chord":[60]}',
+    '{"Chord":[60,60]}',
+    '{"Chord":[60,128]}',
+    '{"Chord":[]}',
+    '{"ControlChange":{"controller":66,"threshold":0}}',
+    '{"ControlChange":{"controller":128,"threshold":64}}',
+    '{"ControlChange":{"controller":66,"threshold":128}}',
+    '{"ControlChange":{"controller":66}}',
+    '{"Bogus":1}',
+    '{"Note":60,"Chord":[21,23]}',
+    '42',
+    'null',
+  ];
+  for (const spec of invalidSpecs) {
+    const result = await invokeMock(page, 'upsert_global_midi_binding', {
+      action: 'PlayPause',
+      triggerSpec: spec,
+    });
+    expect(result.ok, `expected ${spec} to be rejected`).toBe(false);
+    expect(result.error?.code).toBe('invalid_input');
+  }
+});
+
+test('upsert_song_midi_override validates trigger specs when provided and allows null when disabled', async ({
+  page,
+}) => {
+  const { song } = await installSeededMock(page);
+
+  const valid = await invokeMock(page, 'upsert_song_midi_override', {
+    songId: song.id,
+    action: 'PlayPause',
+    triggerSpec: '{"Note":60}',
+    disabled: false,
+  });
+  expect(valid.ok).toBe(true);
+
+  const invalid = await invokeMock(page, 'upsert_song_midi_override', {
+    songId: song.id,
+    action: 'PlayPause',
+    triggerSpec: '{"Note":128}',
+    disabled: false,
+  });
+  expect(invalid.ok).toBe(false);
+  expect(invalid.error?.code).toBe('invalid_input');
+
+  const disabledWithoutSpec = await invokeMock(
+    page,
+    'upsert_song_midi_override',
+    {
+      songId: song.id,
+      action: 'PlayPause',
+      triggerSpec: null,
+      disabled: true,
+    },
+  );
+  expect(disabledWithoutSpec.ok).toBe(true);
+  expect((disabledWithoutSpec.value as { disabled: boolean }).disabled).toBe(
+    true,
+  );
+});
