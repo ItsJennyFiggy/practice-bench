@@ -23,10 +23,19 @@
     checkpointId: string;
     trackId: string | null;
     pointerId: number;
+    sourceEl: HTMLElement | null;
     startClientX: number;
     originalMs: number;
+    startMs: number;
     previewMs: number;
     dragging: boolean;
+  }
+
+  interface PendingCheckpointMove {
+    seq: number;
+    checkpointId: string;
+    trackId: string | null;
+    timestampMs: number;
   }
 
   interface Props {
@@ -73,6 +82,8 @@
   let stageWidth = $state(0);
   let scrubbingPointerId: number | null = null;
   let checkpointDrag = $state<CheckpointDragState | null>(null);
+  let pendingCheckpointMove = $state.raw<PendingCheckpointMove | null>(null);
+  let pendingMoveSeq = 0;
   let suppressClickForId: string | null = null;
   let lastTrackId: string | null = null;
   let wheelZoomAccum = 0;
@@ -353,6 +364,13 @@
     ) {
       return checkpointDrag.previewMs;
     }
+    if (
+      pendingCheckpointMove !== null &&
+      pendingCheckpointMove.trackId === trackId &&
+      pendingCheckpointMove.checkpointId === cp.id
+    ) {
+      return pendingCheckpointMove.timestampMs;
+    }
     return cp.timestamp_ms;
   }
 
@@ -387,9 +405,10 @@
       suppressClickForId = active.checkpointId;
     }
     checkpointDrag = null;
-    if (target !== undefined && pointerId !== undefined) {
-      releaseFlagCapture(target, pointerId);
-    }
+    releaseFlagCapture(
+      target ?? active.sourceEl,
+      pointerId ?? active.pointerId,
+    );
   }
 
   $effect(() => {
@@ -404,12 +423,28 @@
       trackId !== active.trackId ||
       !checkpoints.some((cp) => cp.id === active.checkpointId)
     ) {
-      checkpointDrag = null;
+      cancelCheckpointDrag();
     }
   });
 
   $effect(() => {
-    if (checkpointDrag === null || typeof window === 'undefined') {
+    const pending = pendingCheckpointMove;
+    if (!pending) {
+      return;
+    }
+    const matching = checkpoints.find((cp) => cp.id === pending.checkpointId);
+    if (
+      isOffline ||
+      trackId !== pending.trackId ||
+      !matching ||
+      matching.timestamp_ms === pending.timestampMs
+    ) {
+      pendingCheckpointMove = null;
+    }
+  });
+
+  $effect(() => {
+    if (!isDraggingCheckpoint || typeof window === 'undefined') {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -427,23 +462,26 @@
   });
 
   function handleFlagPointerDown(event: PointerEvent, cp: Checkpoint): void {
-    // Stop propagation so dragging a checkpoint flag never triggers timeline scrubbing.
+    // Defense-in-depth: keep flag pointer gestures isolated from any ancestor handlers.
     event.stopPropagation();
     suppressClickForId = null;
     if (event.button !== 0 || !canDragCheckpoints) {
       return;
     }
     event.preventDefault();
+    const target = event.currentTarget as HTMLElement | null;
+    const startMs = effectiveCheckpointMs(cp);
     checkpointDrag = {
       checkpointId: cp.id,
       trackId,
       pointerId: event.pointerId,
+      sourceEl: target,
       startClientX: event.clientX,
       originalMs: cp.timestamp_ms,
-      previewMs: cp.timestamp_ms,
+      startMs,
+      previewMs: startMs,
       dragging: false,
     };
-    const target = event.currentTarget as HTMLElement | null;
     if (typeof target?.setPointerCapture === 'function') {
       try {
         target.setPointerCapture(event.pointerId);
@@ -473,7 +511,7 @@
     if (width <= 0 || span <= 0) {
       return;
     }
-    const rawMs = active.originalMs + (deltaPx / width) * span;
+    const rawMs = active.startMs + (deltaPx / width) * span;
     const previewMs = Math.round(
       Math.max(viewport.startMs, Math.min(viewport.endMs, rawMs)),
     );
@@ -506,6 +544,14 @@
     if (finalMs === originalMs || finalMs === latest.timestamp_ms) {
       return;
     }
+    const seq = ++pendingMoveSeq;
+    const pending: PendingCheckpointMove = {
+      seq,
+      checkpointId: latest.id,
+      trackId,
+      timestampMs: finalMs,
+    };
+    pendingCheckpointMove = pending;
     void Promise.resolve(
       onUpdateCheckpoint(latest.id, {
         name: latest.name,
@@ -514,7 +560,13 @@
         countInBeats: latest.count_in_beats,
         cueDuringPlayback: latest.cue_during_playback,
       }),
-    ).catch(() => {});
+    )
+      .catch(() => {})
+      .finally(() => {
+        if (pendingCheckpointMove?.seq === seq) {
+          pendingCheckpointMove = null;
+        }
+      });
   }
 
   function handleFlagPointerCancel(event: PointerEvent): void {
