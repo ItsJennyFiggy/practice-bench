@@ -486,6 +486,36 @@ describe('MidiBindingsStore', () => {
     ).toMatchObject({ origin: 'override', label: 'A4' });
   });
 
+  it('when a pedal-combo trigger arrives, saves the normalized combo spec and shows its pedal-plus-notes label', async () => {
+    let stored: MidiBindingRecord[] = [];
+    const store = createMidiBindingsStore(
+      createFakeApi({
+        listMidiBindings: async () => [...stored],
+        upsertGlobalMidiBinding: async (action, triggerSpec) => {
+          const rec = makeRecord('g1', action, triggerSpec);
+          stored = [rec];
+          return rec;
+        },
+        syncMidiBindings: async () => undefined,
+      }),
+    );
+
+    store.enterMapMode();
+    expect(store.armGlobalAction('PlayPause')).toBe(true);
+
+    const saved = await store.captureTrigger({
+      PedalCombo: { controller: 64, threshold: 64, notes: [64, 60, 64] },
+    });
+
+    expect(saved?.trigger_spec).toBe(
+      '{"PedalCombo":{"controller":64,"threshold":64,"notes":[60,64]}}',
+    );
+    expect(store.armedTarget).toBeNull();
+    expect(
+      store.effectiveBindings.find((b) => b.action === 'PlayPause'),
+    ).toMatchObject({ origin: 'global', label: 'Sustain (CC64) + C4 + E4' });
+  });
+
   it('when no song is selected, does not listen for song-level MIDI bindings and shows an error', () => {
     const store = createMidiBindingsStore(createFakeApi());
 

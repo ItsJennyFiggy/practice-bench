@@ -429,6 +429,10 @@ test('upsert_global_midi_binding accepts valid trigger specs and rejects malform
     '{"ControlChange":{"controller":66,"threshold":64}}',
     '{"ControlChange":{"controller":0,"threshold":1}}',
     '{"ControlChange":{"controller":127,"threshold":127}}',
+    '{"PedalCombo":{"controller":64,"threshold":64,"notes":[60]}}',
+    '{"PedalCombo":{"controller":0,"threshold":1,"notes":[0]}}',
+    '{"PedalCombo":{"controller":127,"threshold":127,"notes":[127]}}',
+    '{"PedalCombo":{"controller":64,"threshold":64,"notes":[64,60,64]}}',
   ];
   for (const spec of validSpecs) {
     const result = await invokeMock(page, 'upsert_global_midi_binding', {
@@ -451,6 +455,14 @@ test('upsert_global_midi_binding accepts valid trigger specs and rejects malform
     '{"ControlChange":{"controller":128,"threshold":64}}',
     '{"ControlChange":{"controller":66,"threshold":128}}',
     '{"ControlChange":{"controller":66}}',
+    '{"PedalCombo":{"controller":64,"threshold":64,"notes":[]}}',
+    '{"PedalCombo":{"controller":128,"threshold":64,"notes":[60]}}',
+    '{"PedalCombo":{"controller":64,"threshold":0,"notes":[60]}}',
+    '{"PedalCombo":{"controller":64,"threshold":128,"notes":[60]}}',
+    '{"PedalCombo":{"controller":64,"threshold":64,"notes":[60,128]}}',
+    '{"PedalCombo":{"controller":64,"threshold":64,"notes":[-1]}}',
+    '{"PedalCombo":{"controller":64,"threshold":64}}',
+    '{"PedalCombo":{"controller":64,"threshold":64,"notes":[60],"extra":1}}',
     '{"Bogus":1}',
     '{"Note":60,"Chord":[21,23]}',
     '42',
@@ -522,6 +534,27 @@ test('upsert_song_midi_override validates trigger specs and rejects mismatched d
   );
   expect(enabledWithoutSpec.ok).toBe(false);
   expect(enabledWithoutSpec.error?.code).toBe('invalid_input');
+
+  const validPedalCombo = await invokeMock(page, 'upsert_song_midi_override', {
+    songId: song.id,
+    action: 'PlayPause',
+    triggerSpec: '{"PedalCombo":{"controller":64,"threshold":64,"notes":[60]}}',
+    disabled: false,
+  });
+  expect(validPedalCombo.ok).toBe(true);
+
+  const invalidPedalCombo = await invokeMock(
+    page,
+    'upsert_song_midi_override',
+    {
+      songId: song.id,
+      action: 'PlayPause',
+      triggerSpec: '{"PedalCombo":{"controller":64,"threshold":64,"notes":[]}}',
+      disabled: false,
+    },
+  );
+  expect(invalidPedalCombo.ok).toBe(false);
+  expect(invalidPedalCombo.error?.code).toBe('invalid_input');
 
   const disabledWithoutSpec = await invokeMock(
     page,

@@ -439,7 +439,7 @@
                 <div class="listening-pill" role="status" aria-live="polite">
                   <span class="listening-dot" aria-hidden="true"></span>
                   <span class="listening-text">
-                    Press key, chord, or pedal…
+                    Press key, chord, or pedal + keys…
                   </span>
                 </div>
               {:else if activeScope === 'global'}

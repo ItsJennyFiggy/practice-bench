@@ -61,12 +61,12 @@ A user-POV map of PracticeBench's primary surfaces: how to reach each one and wh
 
 ## MIDI Map & Learn/Trigger
 
-**Reach:** Press `Cmd+M` / `Ctrl+M` or click the MIDI Map button in the transport dock. In Map Mode, click any highlighted control or action row to arm it, then press a MIDI key, chord, or pedal to bind.
+**Reach:** Press `Cmd+M` / `Ctrl+M` or click the MIDI Map button in the transport dock. In Map Mode, click any highlighted control or action row to arm it, then press a MIDI key, chord, pedal, or pedal + keys to bind.
 
 **Prove:**
 
 - MIDI Map Mode banner appears at the top; the inspector switches to the MIDI Mappings drawer.
-- Arming an action shows `Press key, chord, or pedal…`; incoming MIDI input binds the trigger.
+- Arming an action shows `Press key, chord, or pedal + keys…`; incoming MIDI input binds the trigger.
 - Global bindings apply to all songs; per-song overrides can disable or rebind specific actions.
 - In normal mode, bound MIDI triggers fire actions with visual dispatch feedback (status-dot pulse, action-bar echo).
 - Preview route: `?preview=midi-map`.

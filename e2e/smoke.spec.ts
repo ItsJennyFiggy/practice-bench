@@ -178,7 +178,7 @@ test('when opening MIDI Map, a global action can be bound via MIDI input and dis
 
   await inspector.getByRole('button', { name: 'Bind Play / Pause' }).click();
   await expect(
-    inspector.getByText('Press key, chord, or pedal…'),
+    inspector.getByText('Press key, chord, or pedal + keys…'),
   ).toBeVisible();
 
   await page.evaluate(() => {

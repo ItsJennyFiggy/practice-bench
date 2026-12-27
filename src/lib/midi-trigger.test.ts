@@ -9,11 +9,13 @@ import {
 } from './midi-trigger';
 
 describe('MIDI trigger codec and formatter', () => {
-  it('round-trips valid note, chord, and control-change trigger specs', () => {
+  it('round-trips valid note, chord, control-change, and pedal-combo trigger specs', () => {
     const triggers: MidiTrigger[] = [
       { Note: 60 },
       { Chord: [21, 23] },
       { ControlChange: { controller: 64, threshold: 64 } },
+      { PedalCombo: { controller: 64, threshold: 64, notes: [60] } },
+      { PedalCombo: { controller: 66, threshold: 64, notes: [60, 64] } },
     ];
 
     for (const trigger of triggers) {
@@ -29,6 +31,46 @@ describe('MIDI trigger codec and formatter', () => {
 
     const serialized = serializeMidiTriggerSpec({ Chord: [67, 60, 64, 60] });
     expect(serialized).toBe('{"Chord":[60,64,67]}');
+  });
+
+  it('sorts and deduplicates pedal-combo notes during parsing and serialization', () => {
+    const parsed = parseMidiTriggerSpec(
+      '{"PedalCombo":{"controller":64,"threshold":64,"notes":[64,60,64]}}',
+    );
+    expect(parsed).toEqual({
+      PedalCombo: { controller: 64, threshold: 64, notes: [60, 64] },
+    });
+
+    const serialized = serializeMidiTriggerSpec({
+      PedalCombo: { controller: 64, threshold: 64, notes: [64, 60, 64] },
+    });
+    expect(serialized).toBe(
+      '{"PedalCombo":{"controller":64,"threshold":64,"notes":[60,64]}}',
+    );
+  });
+
+  it('rejects pedal-combo specs with empty notes, out-of-range bytes, or mismatched keys', () => {
+    const invalid = [
+      '{"PedalCombo":{"controller":64,"threshold":64,"notes":[]}}',
+      '{"PedalCombo":{"controller":128,"threshold":64,"notes":[60]}}',
+      '{"PedalCombo":{"controller":64,"threshold":0,"notes":[60]}}',
+      '{"PedalCombo":{"controller":64,"threshold":128,"notes":[60]}}',
+      '{"PedalCombo":{"controller":64,"threshold":64,"notes":[60,128]}}',
+      '{"PedalCombo":{"controller":64,"threshold":64,"notes":[-1]}}',
+      '{"PedalCombo":{"controller":64,"threshold":64,"notes":[60.5]}}',
+      '{"PedalCombo":{"controller":64,"threshold":64}}',
+      '{"PedalCombo":{"controller":64,"threshold":64,"notes":[60],"extra":1}}',
+      '{"PedalCombo":{"controller":64,"threshold":64,"notes":"60"}}',
+    ];
+    for (const spec of invalid) {
+      expect(parseMidiTriggerSpec(spec), spec).toBeNull();
+    }
+
+    expect(
+      serializeMidiTriggerSpec({
+        PedalCombo: { controller: 64, threshold: 64, notes: [] },
+      }),
+    ).toBeNull();
   });
 
   it('rejects malformed JSON, multi-key objects, and out-of-range MIDI bytes', () => {
@@ -87,5 +129,23 @@ describe('MIDI trigger codec and formatter', () => {
     expect(
       formatMidiTrigger({ ControlChange: { controller: 64, threshold: 64 } }),
     ).toBe('Sustain (CC64)');
+  });
+
+  it('formats pedal-combo labels as the pedal plus sorted note names', () => {
+    expect(
+      formatMidiTrigger({
+        PedalCombo: { controller: 64, threshold: 64, notes: [60] },
+      }),
+    ).toBe('Sustain (CC64) + C4');
+    expect(
+      formatMidiTrigger({
+        PedalCombo: { controller: 64, threshold: 64, notes: [64, 60] },
+      }),
+    ).toBe('Sustain (CC64) + C4 + E4');
+    expect(
+      formatMidiTrigger({
+        PedalCombo: { controller: 11, threshold: 64, notes: [60] },
+      }),
+    ).toBe('CC11 + C4');
   });
 });

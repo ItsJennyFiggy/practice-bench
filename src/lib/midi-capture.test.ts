@@ -77,7 +77,7 @@ describe('MidiCaptureSession', () => {
     expect(commits).toEqual([{ Note: 60 }, { Note: 64 }]);
   });
 
-  it('when a pedal value crosses the threshold from below while armed, captures a ControlChange trigger immediately', () => {
+  it('when a pedal is tapped while armed with no notes pressed, defers the press and captures a ControlChange trigger on release', () => {
     const { session, commits } = createSession();
     session.setArmed(true);
 
@@ -85,17 +85,25 @@ describe('MidiCaptureSession', () => {
     expect(commits).toEqual([]);
 
     session.handleEvent(cc(64, 127));
+    expect(commits).toEqual([]);
+
+    session.handleEvent(cc(64, 0));
     expect(commits).toEqual([
       { ControlChange: { controller: 64, threshold: 64 } },
     ]);
   });
 
-  it('when an analog pedal stream holds above the threshold, captures once and captures again only after dropping below it', () => {
+  it('when an analog pedal stream holds above the threshold, captures once per press and again only after dropping below it', () => {
     const { session, commits } = createSession();
     session.setArmed(true);
 
     session.handleEvent(cc(11, 30));
     session.handleEvent(cc(11, 70));
+    session.handleEvent(cc(11, 90));
+    session.handleEvent(cc(11, 127));
+    expect(commits).toEqual([]);
+
+    session.handleEvent(cc(11, 30));
     expect(commits).toEqual([
       { ControlChange: { controller: 11, threshold: 64 } },
     ]);
@@ -106,7 +114,6 @@ describe('MidiCaptureSession', () => {
     expect(commits).toHaveLength(1);
 
     session.handleEvent(cc(11, 30));
-    session.handleEvent(cc(11, 70));
     expect(commits).toEqual([
       { ControlChange: { controller: 11, threshold: 64 } },
       { ControlChange: { controller: 11, threshold: 64 } },
@@ -119,12 +126,13 @@ describe('MidiCaptureSession', () => {
 
     session.handleEvent(cc(64, 0));
     session.handleEvent(cc(64, 127));
+    session.handleEvent(cc(64, 0));
     expect(commits).toEqual([
       { ControlChange: { controller: 64, threshold: 64 } },
     ]);
 
-    session.handleEvent(cc(64, 0));
     session.handleEvent(cc(64, 127));
+    session.handleEvent(cc(64, 0));
     expect(commits).toHaveLength(1);
   });
 
@@ -165,7 +173,7 @@ describe('MidiCaptureSession', () => {
     expect(commits).toEqual([{ Note: 60 }]);
   });
 
-  it('when a pedal value crosses the capture threshold while armed, captures at exactly 64 but not one step below', () => {
+  it('when a pedal is pressed and released while armed, captures at exactly 64 but not one step below', () => {
     for (const [value, expectedCommits] of [
       [63, 0],
       [64, 1],
@@ -175,11 +183,12 @@ describe('MidiCaptureSession', () => {
       session.setArmed(true);
       session.handleEvent(cc(11, 0));
       session.handleEvent(cc(11, value));
+      session.handleEvent(cc(11, 0));
       expect(commits, `pedal value ${value}`).toHaveLength(expectedCommits);
     }
   });
 
-  it('when a pedal is already held above the threshold while disarmed, arming captures nothing until the pedal is released and pressed again', () => {
+  it('when a pedal held before arming is released alone, commits nothing, and a fresh press captures only on its own release', () => {
     const { session, commits } = createSession();
     // Previous values are tracked continuously, even while disarmed, so the
     // held pedal reads as already-above-threshold once armed.
@@ -190,7 +199,12 @@ describe('MidiCaptureSession', () => {
     expect(commits).toEqual([]);
 
     session.handleEvent(cc(64, 0));
+    expect(commits).toEqual([]);
+
     session.handleEvent(cc(64, 127));
+    expect(commits).toEqual([]);
+
+    session.handleEvent(cc(64, 0));
     expect(commits).toEqual([
       { ControlChange: { controller: 64, threshold: 64 } },
     ]);
@@ -213,6 +227,87 @@ describe('MidiCaptureSession', () => {
     expect(commits).toEqual([]);
 
     vi.advanceTimersByTime(10);
+    expect(commits).toEqual([{ Note: 64 }]);
+  });
+
+  it('when a pedal is held and a single key is pressed while armed, captures a PedalCombo trigger once the chord window expires', () => {
+    const { session, commits } = createSession();
+    session.setArmed(true);
+
+    session.handleEvent(cc(64, 127));
+    session.handleEvent(noteOn(60));
+    expect(commits).toEqual([]);
+
+    vi.advanceTimersByTime(79);
+    expect(commits).toEqual([]);
+
+    vi.advanceTimersByTime(1);
+    expect(commits).toEqual([
+      { PedalCombo: { controller: 64, threshold: 64, notes: [60] } },
+    ]);
+  });
+
+  it('when a pedal is held and distinct keys arrive inside the chord window, captures a sorted PedalCombo trigger', () => {
+    const { session, commits } = createSession();
+    session.setArmed(true);
+
+    session.handleEvent(cc(64, 127));
+    session.handleEvent(noteOn(64));
+    vi.advanceTimersByTime(50);
+    session.handleEvent(noteOn(60));
+    session.handleEvent(noteOn(64));
+    vi.advanceTimersByTime(30);
+
+    expect(commits).toEqual([
+      { PedalCombo: { controller: 64, threshold: 64, notes: [60, 64] } },
+    ]);
+  });
+
+  it('when a pedal held before arming is still held as a key is pressed, captures a PedalCombo tagged with that pedal', () => {
+    const { session, commits } = createSession();
+    session.handleEvent(cc(64, 127));
+
+    session.setArmed(true);
+    session.handleEvent(noteOn(60));
+    vi.advanceTimersByTime(80);
+
+    expect(commits).toEqual([
+      { PedalCombo: { controller: 64, threshold: 64, notes: [60] } },
+    ]);
+  });
+
+  it('when the pedal is released after a note was pressed inside the window, commits the PedalCombo immediately without the timer double-firing', () => {
+    const { session, commits } = createSession();
+    session.setArmed(true);
+
+    session.handleEvent(cc(64, 127));
+    session.handleEvent(noteOn(60));
+    vi.advanceTimersByTime(30);
+
+    session.handleEvent(cc(64, 0));
+    expect(commits).toEqual([
+      { PedalCombo: { controller: 64, threshold: 64, notes: [60] } },
+    ]);
+
+    vi.advanceTimersByTime(200);
+    expect(commits).toHaveLength(1);
+  });
+
+  it('when a pending pedal combo is cancelled by disarming, the abandoned timer and pedal state commit nothing and a fresh capture starts clean', async () => {
+    const { session, commits } = createSession();
+    session.setArmed(true);
+    session.handleEvent(cc(64, 127));
+    session.handleEvent(noteOn(60));
+
+    session.setArmed(false);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(commits).toEqual([]);
+
+    session.setArmed(true);
+    // Releasing the still-held pedal must not commit a stray ControlChange.
+    session.handleEvent(cc(64, 0));
+    session.handleEvent(noteOn(64));
+    await vi.advanceTimersByTimeAsync(80);
     expect(commits).toEqual([{ Note: 64 }]);
   });
 });

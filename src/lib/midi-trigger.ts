@@ -88,6 +88,31 @@ export function normalizeMidiTrigger(trigger: unknown): MidiTrigger | null {
     };
   }
 
+  if (key === 'PedalCombo') {
+    const combo = trigger.PedalCombo;
+    if (!isPlainRecord(combo) || Object.keys(combo).length !== 3) {
+      return null;
+    }
+    const { controller, threshold, notes } = combo;
+    if (
+      !isMidiByte(controller) ||
+      !isMidiByte(threshold) ||
+      threshold < 1 ||
+      !Array.isArray(notes) ||
+      notes.length === 0 ||
+      !notes.every(isMidiByte)
+    ) {
+      return null;
+    }
+    return {
+      PedalCombo: {
+        controller: normalizeMidiByte(controller),
+        threshold,
+        notes: sortAndDedupeNotes(notes),
+      },
+    };
+  }
+
   return null;
 }
 
@@ -154,5 +179,12 @@ export function formatMidiTrigger(trigger: MidiTrigger): string {
       .map(formatMidiNote)
       .join(' + ');
   }
-  return formatMidiCc(trigger.ControlChange.controller);
+  if ('ControlChange' in trigger) {
+    return formatMidiCc(trigger.ControlChange.controller);
+  }
+  const combo = trigger.PedalCombo;
+  const notes = sortAndDedupeNotes(combo.notes.map(clampMidiByte))
+    .map(formatMidiNote)
+    .join(' + ');
+  return `${formatMidiCc(combo.controller)} + ${notes}`;
 }

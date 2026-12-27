@@ -751,6 +751,7 @@ describe('App MIDI Map Mode and learn capture behavior', () => {
       await armAction('Next checkpoint');
 
       emit({ ControlChange: { channel: 0, controller: 64, value: 127 } });
+      emit({ ControlChange: { channel: 0, controller: 64, value: 0 } });
       await vi.waitFor(() => {
         expect(target.querySelector('.error-strip')?.textContent).toContain(
           'write failed',
@@ -759,8 +760,8 @@ describe('App MIDI Map Mode and learn capture behavior', () => {
       expect(apiMocks.upsertGlobalMidiBinding).toHaveBeenCalledTimes(1);
 
       await armAction('Next checkpoint');
-      emit({ ControlChange: { channel: 0, controller: 64, value: 0 } });
       emit({ ControlChange: { channel: 0, controller: 64, value: 127 } });
+      emit({ ControlChange: { channel: 0, controller: 64, value: 0 } });
 
       await vi.waitFor(() => {
         expect(apiMocks.upsertGlobalMidiBinding).toHaveBeenCalledTimes(2);
@@ -791,6 +792,7 @@ describe('App MIDI Map Mode and learn capture behavior', () => {
 
       await armAction('Play / Pause');
       emit({ ControlChange: { channel: 0, controller: 64, value: 127 } });
+      emit({ ControlChange: { channel: 0, controller: 64, value: 0 } });
       await vi.waitFor(() => {
         expect(apiMocks.upsertGlobalMidiBinding).toHaveBeenCalledWith(
           'PlayPause',
