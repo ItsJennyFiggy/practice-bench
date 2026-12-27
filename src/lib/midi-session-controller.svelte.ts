@@ -1,5 +1,10 @@
 import { untrack } from 'svelte';
-import type { PracticeAction, Track } from './api';
+import {
+  onMidiTopologyChanged,
+  type PracticeAction,
+  type Track,
+  type UnlistenFn,
+} from './api';
 import {
   createDispatchFeedbackStore,
   formatDispatchEcho,
@@ -87,6 +92,8 @@ export class MidiSessionController {
   #expiryPollInFlight = false;
   #expiryPollBackoffMs = MIDI_EXPIRY_POLL_INTERVAL_MS;
   #hotplugPollBackoffMs = MIDI_HOTPLUG_POLL_INTERVAL_MS;
+  #topologyUnlisten: UnlistenFn | null = null;
+  #topologyListenToken = 0;
   #stopEffects: (() => void) | null = null;
 
   midiMapScope = $state<MidiMapScope>('global');
@@ -280,6 +287,28 @@ export class MidiSessionController {
     }
   }
 
+  #startTopologyListening(): void {
+    const token = ++this.#topologyListenToken;
+    const previous = this.#topologyUnlisten;
+    this.#topologyUnlisten = null;
+    previous?.();
+
+    void onMidiTopologyChanged(() => {
+      if (this.#disposed || token !== this.#topologyListenToken) {
+        return;
+      }
+      void this.refreshMidiConnection();
+    })
+      .then((unlisten) => {
+        if (this.#disposed || token !== this.#topologyListenToken) {
+          unlisten();
+          return;
+        }
+        this.#topologyUnlisten = unlisten;
+      })
+      .catch(() => {});
+  }
+
   /**
    * Starts bounded persisted-settings hydration followed by MIDI listening,
    * initial connection reconciliation, chord-expiry polling, and background
@@ -370,6 +399,7 @@ export class MidiSessionController {
         onInput: (result) => this.#midiCapture.handleEvent(result.event),
         onActions: this.dispatchMidiActions,
       });
+      this.#startTopologyListening();
       void Promise.allSettled([this.refreshMidiConnection(), listening]).then(
         () => {
           if (this.#disposed) {
@@ -404,6 +434,10 @@ export class MidiSessionController {
       clearTimeout(this.#hydrationStartupTimer);
       this.#hydrationStartupTimer = null;
     }
+    this.#topologyListenToken += 1;
+    const topologyUnlisten = this.#topologyUnlisten;
+    this.#topologyUnlisten = null;
+    topologyUnlisten?.();
     if (!this.#preview) {
       this.#midi.stopListening();
     }
@@ -423,7 +457,13 @@ export class MidiSessionController {
    */
   refreshMidiConnection = async (): Promise<void> => {
     await this.#midi.refreshPorts().catch(() => {});
+    if (this.#disposed) {
+      return;
+    }
     await this.#midi.reconcilePorts().catch(() => {});
+    if (this.#disposed) {
+      return;
+    }
     await this.#midi.refreshStatus().catch(() => {});
   };
 

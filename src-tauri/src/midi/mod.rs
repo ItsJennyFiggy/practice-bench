@@ -2,6 +2,7 @@ pub mod bridge;
 pub mod matcher;
 pub mod parser;
 pub mod runtime;
+pub mod watcher;
 
 pub use bridge::{
     DEFAULT_LIVE_MONITOR_CAPACITY, LiveMidiSession, MidiBridgeError, MidiBridgeState,
@@ -20,4 +21,7 @@ pub use parser::{
 pub use runtime::{
     BindingSpecRow, InvalidTriggerSpec, MidiIngestResult, MidiRuntime, MidiStatusSnapshot,
     parse_trigger_spec, resolve_binding_specs,
+};
+pub use watcher::{
+    DEFAULT_TOPOLOGY_DEBOUNCE, MidiDeviceWatcher, TopologyCoalescer, TopologySignal,
 };

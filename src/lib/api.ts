@@ -604,11 +604,20 @@ export function clearPendingMidiNotes(): Promise<void> {
 }
 
 export const MIDI_INPUT_EVENT = 'midi://input' as const;
+export const MIDI_TOPOLOGY_CHANGED_EVENT = 'midi://topology-changed' as const;
 
 export function listenMidiInput(
   handler: (payload: MidiIngestResult) => void,
 ): Promise<UnlistenFn> {
   return listen<MidiIngestResult>(MIDI_INPUT_EVENT, (event) => {
     handler(event.payload);
+  });
+}
+
+export function onMidiTopologyChanged(
+  handler: () => void,
+): Promise<UnlistenFn> {
+  return listen<void>(MIDI_TOPOLOGY_CHANGED_EVENT, () => {
+    handler();
   });
 }

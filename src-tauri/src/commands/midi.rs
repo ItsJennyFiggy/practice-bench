@@ -12,6 +12,10 @@ use crate::midi::{
     open_midi_input_cancellable, resolve_binding_specs, validate_chord_window_ms,
 };
 
+/// Event emitted when the OS MIDI topology changes so the frontend can immediately
+/// refresh visible ports and connection status.
+pub const MIDI_TOPOLOGY_CHANGED_EVENT: &str = "midi://topology-changed";
+
 fn to_binding_spec(record: MidiBindingRecord) -> BindingSpecRow {
     BindingSpecRow {
         song_id: record.song_id,
@@ -130,6 +134,47 @@ fn reconcile_live_connection(
         },
         |session| state.replace_midi_session(Some(session)),
     )
+}
+
+/// Testable orchestration for OS MIDI topology changes: reconciles under the MIDI
+/// lifecycle lock (preserving any user disconnect latch and preferred port), then
+/// notifies listeners after releasing the lock so port lists stay current even while
+/// disconnected.
+pub fn handle_midi_topology_change_with<S>(
+    state: &AppState,
+    list_ports: impl FnOnce(&Arc<std::sync::atomic::AtomicBool>) -> Result<Vec<String>, AppError>,
+    spawn_session: impl FnOnce(&str, &Arc<std::sync::atomic::AtomicBool>) -> Result<S, AppError>,
+    install_session: impl FnOnce(S) -> Result<(), AppError>,
+    emit_topology_changed: impl FnOnce(),
+) -> Result<MidiConnectionState, AppError> {
+    let result = {
+        let _lifecycle = state.lock_midi_lifecycle()?;
+        reconcile_live_connection_with(state, list_ports, spawn_session, install_session)
+    };
+    emit_topology_changed();
+    result
+}
+
+pub(crate) fn handle_midi_topology_change(app: &AppHandle, state: &AppState) {
+    let _ = handle_midi_topology_change_with(
+        state,
+        |flag| {
+            list_midi_input_ports_cancellable(|| flag.load(Ordering::Acquire)).map_err(Into::into)
+        },
+        |port, flag| {
+            spawn_midi_connection(
+                app.clone(),
+                port,
+                state.midi_runtime_arc(),
+                Arc::clone(flag),
+                state.midi_epoch(),
+            )
+        },
+        |session| state.replace_midi_session(Some(session)),
+        || {
+            let _ = app.emit(MIDI_TOPOLOGY_CHANGED_EVENT, ());
+        },
+    );
 }
 
 #[tauri::command(async)]

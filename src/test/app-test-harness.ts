@@ -45,6 +45,7 @@ export function createAppApiMocks() {
     disconnectMidiPort: vi.fn(),
     setMidiChordWindow: vi.fn(),
     listenMidiInput: vi.fn(),
+    onMidiTopologyChanged: vi.fn(),
     pollExpiredMidiActions: vi.fn(),
     clearPendingMidiNotes: vi.fn(),
     listMidiBindings: vi.fn(),
@@ -193,6 +194,7 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
   apiMocks.disconnectMidiPort.mockResolvedValue('Disconnected');
   apiMocks.setMidiChordWindow.mockResolvedValue(undefined);
   apiMocks.listenMidiInput.mockResolvedValue(() => {});
+  apiMocks.onMidiTopologyChanged.mockResolvedValue(() => {});
   apiMocks.pollExpiredMidiActions.mockResolvedValue([]);
   apiMocks.clearPendingMidiNotes.mockResolvedValue(undefined);
   apiMocks.listMidiBindings.mockResolvedValue([]);
