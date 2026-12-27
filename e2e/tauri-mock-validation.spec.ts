@@ -119,7 +119,62 @@ test('set_track_default_bpm accepts positive finite values and rejects zero, neg
   }
 });
 
-test('import_track_as_song and add_version reject non-positive and non-finite defaultBpm', async ({
+const INVALID_CHECKPOINT_CASES: Array<{
+  label: string;
+  args: Record<string, unknown>;
+}> = [
+  {
+    label: 'blank name',
+    args: { name: '   ', timestampMs: 0, countInBeats: 0 },
+  },
+  {
+    label: 'zero bpm',
+    args: { name: 'A', timestampMs: 0, bpmOverride: 0, countInBeats: 0 },
+  },
+  {
+    label: 'infinite bpm',
+    args: {
+      name: 'A',
+      timestampMs: 0,
+      bpmOverride: Number.POSITIVE_INFINITY,
+      countInBeats: 0,
+    },
+  },
+  {
+    label: 'count-in above max',
+    args: { name: 'A', timestampMs: 0, countInBeats: 65 },
+  },
+  {
+    label: 'negative count-in',
+    args: { name: 'A', timestampMs: 0, countInBeats: -1 },
+  },
+  {
+    label: 'non-numeric count-in (null)',
+    args: { name: 'A', timestampMs: 0, countInBeats: null },
+  },
+  {
+    label: 'non-numeric count-in (boolean)',
+    args: { name: 'A', timestampMs: 0, countInBeats: true },
+  },
+  {
+    label: 'negative timestamp',
+    args: { name: 'A', timestampMs: -1, countInBeats: 0 },
+  },
+  {
+    label: 'non-finite timestamp',
+    args: { name: 'A', timestampMs: Number.NaN, countInBeats: 0 },
+  },
+  {
+    label: 'fractional timestamp',
+    args: { name: 'A', timestampMs: 12.5, countInBeats: 0 },
+  },
+  {
+    label: 'non-numeric timestamp (string)',
+    args: { name: 'A', timestampMs: '0', countInBeats: 0 },
+  },
+];
+
+test('import_track_as_song and add_version reject invalid defaultBpm and explicit blank names', async ({
   page,
 }) => {
   const { song } = await installSeededMock(page);
@@ -146,11 +201,53 @@ test('import_track_as_song and add_version reject non-positive and non-finite de
     expect(versionResult.error?.code).toBe('invalid_input');
   }
 
-  const accepted = await invokeMock(page, 'import_track_as_song', {
+  for (const blank of ['', '   ']) {
+    const blankTitle = await invokeMock(page, 'import_track_as_song', {
+      path: '/music/new-tune.wav',
+      title: blank,
+    });
+    expect(
+      blankTitle.ok,
+      `import title: expected ${JSON.stringify(blank)} to be rejected`,
+    ).toBe(false);
+    expect(blankTitle.error?.code).toBe('invalid_input');
+
+    const blankImportLabel = await invokeMock(page, 'import_track_as_song', {
+      path: '/music/new-tune.wav',
+      label: blank,
+    });
+    expect(
+      blankImportLabel.ok,
+      `import label: expected ${JSON.stringify(blank)} to be rejected`,
+    ).toBe(false);
+    expect(blankImportLabel.error?.code).toBe('invalid_input');
+
+    const blankVersionLabel = await invokeMock(page, 'add_version', {
+      songId: song.id,
+      path: '/music/new-tune.wav',
+      label: blank,
+    });
+    expect(
+      blankVersionLabel.ok,
+      `add_version label: expected ${JSON.stringify(blank)} to be rejected`,
+    ).toBe(false);
+    expect(blankVersionLabel.error?.code).toBe('invalid_input');
+  }
+
+  const acceptedImport = await invokeMock(page, 'import_track_as_song', {
     path: '/music/new-tune.wav',
     defaultBpm: 128,
   });
-  expect(accepted.ok).toBe(true);
+  expect(acceptedImport.ok).toBe(true);
+
+  const acceptedVersion = await invokeMock(page, 'add_version', {
+    songId: song.id,
+    path: '/music/alt-take.wav',
+    label: '  Alt Take  ',
+    defaultBpm: 110,
+  });
+  expect(acceptedVersion.ok).toBe(true);
+  expect((acceptedVersion.value as { label: string }).label).toBe('Alt Take');
 });
 
 test('rename_song and rename_track reject blank titles and labels', async ({
@@ -163,18 +260,20 @@ test('rename_song and rename_track reject blank titles and labels', async ({
       songId: song.id,
       newTitle: blank,
     });
-    expect(songResult.ok, `rename_song: expected blank to be rejected`).toBe(
-      false,
-    );
+    expect(
+      songResult.ok,
+      `rename_song: expected ${JSON.stringify(blank)} to be rejected`,
+    ).toBe(false);
     expect(songResult.error?.code).toBe('invalid_input');
 
     const trackResult = await invokeMock(page, 'rename_track', {
       trackId: track.id,
       newLabel: blank,
     });
-    expect(trackResult.ok, `rename_track: expected blank to be rejected`).toBe(
-      false,
-    );
+    expect(
+      trackResult.ok,
+      `rename_track: expected ${JSON.stringify(blank)} to be rejected`,
+    ).toBe(false);
     expect(trackResult.error?.code).toBe('invalid_input');
   }
 
@@ -224,51 +323,12 @@ test('add_checkpoint accepts boundary count-in and timestamp values', async ({
   );
 });
 
-test('add_checkpoint rejects blank names, invalid bpm, out-of-range count-in, and negative timestamps', async ({
+test('add_checkpoint rejects blank names, invalid bpm, out-of-range count-in, and invalid timestamps', async ({
   page,
 }) => {
   const { track } = await installSeededMock(page);
 
-  const cases: Array<{
-    label: string;
-    args: Record<string, unknown>;
-  }> = [
-    {
-      label: 'blank name',
-      args: { name: '   ', timestampMs: 0, countInBeats: 0 },
-    },
-    {
-      label: 'zero bpm',
-      args: { name: 'A', timestampMs: 0, bpmOverride: 0, countInBeats: 0 },
-    },
-    {
-      label: 'infinite bpm',
-      args: {
-        name: 'A',
-        timestampMs: 0,
-        bpmOverride: Number.POSITIVE_INFINITY,
-        countInBeats: 0,
-      },
-    },
-    {
-      label: 'count-in above max',
-      args: { name: 'A', timestampMs: 0, countInBeats: 65 },
-    },
-    {
-      label: 'negative count-in',
-      args: { name: 'A', timestampMs: 0, countInBeats: -1 },
-    },
-    {
-      label: 'negative timestamp',
-      args: { name: 'A', timestampMs: -1, countInBeats: 0 },
-    },
-    {
-      label: 'non-finite timestamp',
-      args: { name: 'A', timestampMs: Number.NaN, countInBeats: 0 },
-    },
-  ];
-
-  for (const { label, args } of cases) {
+  for (const { label, args } of INVALID_CHECKPOINT_CASES) {
     const result = await invokeMock(page, 'add_checkpoint', {
       trackId: track.id,
       bpmOverride: null,
@@ -282,7 +342,7 @@ test('add_checkpoint rejects blank names, invalid bpm, out-of-range count-in, an
   }
 });
 
-test('update_checkpoint enforces the same validation as add_checkpoint', async ({
+test('update_checkpoint enforces the same validation as add_checkpoint and leaves state unchanged on failure', async ({
   page,
 }) => {
   const { track } = await installSeededMock(page);
@@ -307,28 +367,28 @@ test('update_checkpoint enforces the same validation as add_checkpoint', async (
     cueDuringPlayback: true,
   });
   expect(accepted.ok).toBe(true);
+  const expectedCheckpoint = accepted.value;
 
-  const rejected = await invokeMock(page, 'update_checkpoint', {
-    checkpointId,
-    name: '',
-    timestampMs: 0,
-    bpmOverride: null,
-    countInBeats: 0,
-    cueDuringPlayback: false,
-  });
-  expect(rejected.ok).toBe(false);
-  expect(rejected.error?.code).toBe('invalid_input');
+  for (const { label, args } of INVALID_CHECKPOINT_CASES) {
+    const rejected = await invokeMock(page, 'update_checkpoint', {
+      checkpointId,
+      bpmOverride: null,
+      cueDuringPlayback: false,
+      ...args,
+    });
+    expect(rejected.ok, `expected ${label} to be rejected`).toBe(false);
+    expect(rejected.error?.code, `expected ${label} to be invalid_input`).toBe(
+      'invalid_input',
+    );
 
-  const rejectedCountIn = await invokeMock(page, 'update_checkpoint', {
-    checkpointId,
-    name: 'Intro',
-    timestampMs: 0,
-    bpmOverride: null,
-    countInBeats: 65,
-    cueDuringPlayback: false,
-  });
-  expect(rejectedCountIn.ok).toBe(false);
-  expect(rejectedCountIn.error?.code).toBe('invalid_input');
+    const listed = await invokeMock(page, 'list_checkpoints', {
+      trackId: track.id,
+    });
+    expect(listed.ok).toBe(true);
+    expect(listed.value, `expected state unchanged after ${label}`).toEqual([
+      expectedCheckpoint,
+    ]);
+  }
 });
 
 test('set_midi_chord_window accepts 0..=500 and rejects out-of-range or non-integer values', async ({
@@ -343,11 +403,14 @@ test('set_midi_chord_window accepts 0..=500 and rejects out-of-range or non-inte
     expect(result.ok, `expected ${accepted} to be accepted`).toBe(true);
   }
 
-  for (const rejected of [-1, 501, 80.5, Number.NaN]) {
+  for (const rejected of [-1, 501, 80.5, Number.NaN, null, '', false, '80']) {
     const result = await invokeMock(page, 'set_midi_chord_window', {
       windowMs: rejected,
     });
-    expect(result.ok, `expected ${rejected} to be rejected`).toBe(false);
+    expect(
+      result.ok,
+      `expected ${JSON.stringify(rejected)} to be rejected`,
+    ).toBe(false);
     expect(result.error?.code).toBe('invalid_input');
   }
 });
@@ -403,7 +466,7 @@ test('upsert_global_midi_binding accepts valid trigger specs and rejects malform
   }
 });
 
-test('upsert_song_midi_override validates trigger specs when provided and allows null when disabled', async ({
+test('upsert_song_midi_override validates trigger specs and rejects mismatched disabled combinations', async ({
   page,
 }) => {
   const { song } = await installSeededMock(page);
@@ -424,6 +487,41 @@ test('upsert_song_midi_override validates trigger specs when provided and allows
   });
   expect(invalid.ok).toBe(false);
   expect(invalid.error?.code).toBe('invalid_input');
+
+  const disabledWithInvalidSpec = await invokeMock(
+    page,
+    'upsert_song_midi_override',
+    {
+      songId: song.id,
+      action: 'PlayPause',
+      triggerSpec: '{"Note":128}',
+      disabled: true,
+    },
+  );
+  expect(disabledWithInvalidSpec.ok).toBe(false);
+  expect(disabledWithInvalidSpec.error?.code).toBe('invalid_input');
+
+  const disabledWithSpec = await invokeMock(page, 'upsert_song_midi_override', {
+    songId: song.id,
+    action: 'PlayPause',
+    triggerSpec: '{"Note":60}',
+    disabled: true,
+  });
+  expect(disabledWithSpec.ok).toBe(false);
+  expect(disabledWithSpec.error?.code).toBe('invalid_input');
+
+  const enabledWithoutSpec = await invokeMock(
+    page,
+    'upsert_song_midi_override',
+    {
+      songId: song.id,
+      action: 'PlayPause',
+      triggerSpec: null,
+      disabled: false,
+    },
+  );
+  expect(enabledWithoutSpec.ok).toBe(false);
+  expect(enabledWithoutSpec.error?.code).toBe('invalid_input');
 
   const disabledWithoutSpec = await invokeMock(
     page,

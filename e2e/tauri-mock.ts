@@ -223,6 +223,17 @@ export async function installTauriMock(
       return trimmed;
     };
 
+    const resolveOptionalName = (
+      raw: unknown,
+      fallback: string,
+      blankMsg: string,
+    ): string => {
+      if (raw === undefined || raw === null) {
+        return fallback;
+      }
+      return normalizeNonEmpty(raw, blankMsg);
+    };
+
     const validateBpm = (raw: unknown): number | null => {
       if (raw === null || raw === undefined) {
         return null;
@@ -249,33 +260,41 @@ export async function installTauriMock(
     };
 
     const validateCountInBeats = (raw: unknown): number => {
-      const beats = Number(raw);
-      if (!Number.isInteger(beats) || beats < 0 || beats > MAX_COUNT_IN_BEATS) {
+      if (
+        typeof raw !== 'number' ||
+        !Number.isInteger(raw) ||
+        raw < 0 ||
+        raw > MAX_COUNT_IN_BEATS
+      ) {
         return invalidInput('count-in beats must be between 0 and 64');
       }
-      return beats;
+      return raw;
     };
 
     const validateTimestampMs = (raw: unknown): number => {
-      const ts = Number(raw);
-      if (!Number.isFinite(ts) || ts < 0) {
-        return invalidInput('timestamp must be a non-negative finite number');
+      if (
+        typeof raw !== 'number' ||
+        !Number.isFinite(raw) ||
+        !Number.isInteger(raw) ||
+        raw < 0
+      ) {
+        return invalidInput('timestamp must be a non-negative finite integer');
       }
-      return Math.trunc(ts);
+      return raw;
     };
 
     const validateChordWindowMs = (raw: unknown): number => {
-      const ms = Number(raw);
       if (
-        !Number.isInteger(ms) ||
-        ms < MIN_CHORD_WINDOW_MS ||
-        ms > MAX_CHORD_WINDOW_MS
+        typeof raw !== 'number' ||
+        !Number.isInteger(raw) ||
+        raw < MIN_CHORD_WINDOW_MS ||
+        raw > MAX_CHORD_WINDOW_MS
       ) {
         return invalidInput(
-          `MIDI chord window ${ms} ms is outside the supported range ${MIN_CHORD_WINDOW_MS}..=${MAX_CHORD_WINDOW_MS} ms`,
+          `MIDI chord window ${String(raw)} ms is outside the supported range ${MIN_CHORD_WINDOW_MS}..=${MAX_CHORD_WINDOW_MS} ms`,
         );
       }
-      return ms;
+      return raw;
     };
 
     const isMidiByte = (value: unknown): value is number =>
@@ -397,16 +416,23 @@ export async function installTauriMock(
         case 'import_track_as_song': {
           const filePath = String(args.path);
           const name = stripExt(basename(filePath));
+          const title = resolveOptionalName(
+            args.title,
+            name,
+            'song title cannot be empty',
+          );
+          const label = resolveOptionalName(
+            args.label,
+            'Original',
+            'track label cannot be empty',
+          );
+          const defaultBpm = validateBpm(args.defaultBpm);
           const now = Date.now();
           const songId = makeId('song');
           const trackId = makeId('track');
-          const defaultBpm = validateBpm(args.defaultBpm);
           const song: Song = {
             id: songId,
-            title:
-              typeof args.title === 'string' && args.title.trim().length > 0
-                ? args.title.trim()
-                : name,
+            title,
             active_track_id: trackId,
             created_at: now,
             updated_at: now,
@@ -414,10 +440,7 @@ export async function installTauriMock(
           const track: Track = {
             id: trackId,
             song_id: songId,
-            label:
-              typeof args.label === 'string' && args.label.trim().length > 0
-                ? args.label.trim()
-                : 'Original',
+            label,
             file_path: filePath,
             file_size: 1_024_000,
             fingerprint: `fp-${trackId}`,
@@ -434,17 +457,19 @@ export async function installTauriMock(
         case 'add_version': {
           const song = requireSong(String(args.songId));
           const filePath = String(args.path);
+          const label = resolveOptionalName(
+            args.label,
+            stripExt(basename(filePath)),
+            'track label cannot be empty',
+          );
+          const defaultBpm = validateBpm(args.defaultBpm);
           const existing = tracks.filter((t) => t.song_id === song.id);
           const now = Date.now();
           const trackId = makeId('track');
-          const defaultBpm = validateBpm(args.defaultBpm);
           const track: Track = {
             id: trackId,
             song_id: song.id,
-            label:
-              typeof args.label === 'string' && args.label.trim().length > 0
-                ? args.label.trim()
-                : stripExt(basename(filePath)),
+            label,
             file_path: filePath,
             file_size: 1_024_000,
             fingerprint: `fp-${trackId}`,
@@ -574,14 +599,19 @@ export async function installTauriMock(
               message: `Checkpoint not found: ${String(args.checkpointId)}`,
             };
           }
-          cp.name = normalizeNonEmpty(
+          const name = normalizeNonEmpty(
             args.name,
             'checkpoint name cannot be empty',
           );
-          cp.timestamp_ms = validateTimestampMs(args.timestampMs);
-          cp.bpm_override = validateBpm(args.bpmOverride);
-          cp.count_in_beats = validateCountInBeats(args.countInBeats);
-          cp.cue_during_playback = Boolean(args.cueDuringPlayback);
+          const timestampMs = validateTimestampMs(args.timestampMs);
+          const bpmOverride = validateBpm(args.bpmOverride);
+          const countInBeats = validateCountInBeats(args.countInBeats);
+          const cueDuringPlayback = Boolean(args.cueDuringPlayback);
+          cp.name = name;
+          cp.timestamp_ms = timestampMs;
+          cp.bpm_override = bpmOverride;
+          cp.count_in_beats = countInBeats;
+          cp.cue_during_playback = cueDuringPlayback;
           return { ...cp };
         }
         case 'delete_checkpoint': {
@@ -656,12 +686,19 @@ export async function installTauriMock(
           const songId = String(args.songId);
           const action = String(args.action) as PracticeAction;
           const disabled = Boolean(args.disabled);
-          const triggerSpec =
-            !disabled &&
-            args.triggerSpec !== null &&
-            args.triggerSpec !== undefined
-              ? validateTriggerSpec(args.triggerSpec)
-              : null;
+          const hasSpec =
+            args.triggerSpec !== null && args.triggerSpec !== undefined;
+          const triggerSpec = hasSpec
+            ? validateTriggerSpec(args.triggerSpec)
+            : null;
+          if (disabled && hasSpec) {
+            return invalidInput(
+              'disabled MIDI override cannot specify a trigger',
+            );
+          }
+          if (!disabled && !hasSpec) {
+            return invalidInput('MIDI trigger specification cannot be empty');
+          }
           const existing = midiBindings.find(
             (b) => b.song_id === songId && b.action === action,
           );

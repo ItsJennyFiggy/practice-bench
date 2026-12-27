@@ -21,18 +21,18 @@ A user-POV map of PracticeBench's primary surfaces: how to reach each one and wh
 **Prove:**
 
 - Heading `Drop audio files to start` is visible with subtitle `FLAC, MP3, WAV, or OGG`.
-- Clicking **Import audio** (or pressing `Cmd+O` / `Ctrl+O`) opens a file picker; selecting a file imports it as a new song.
+- Clicking **Import audio…** (or pressing `Cmd+O` / `Ctrl+O`) opens a file picker; selecting a file imports it as a new song.
 - Dragging audio files onto the dropzone imports them.
 - Preview route: `?preview=empty`.
 
 ## Songs Rail & Drag/Drop
 
-**Reach:** The left rail lists every song in the library. Each song expands to show its track versions. Drag audio files from the OS onto the stage (imports as new song), onto the rail (imports as new song), or onto a specific song row (adds a version to that song).
+**Reach:** The left rail lists every song in the library. Each song expands to show its track versions. Drag audio files from the OS onto empty rail space (imports as a new song), onto a specific song row (adds a version to that song), or onto the stage (adds a version to the open song, or imports as a new song when no song is open).
 
 **Prove:**
 
 - Songs render with title and version count; the active song is highlighted.
-- Track versions appear as tabs under the active song; clicking a tab switches the active track.
+- Expanded songs show version rows in the left rail, while version tabs appear in the stage header; clicking either switches the active track.
 - Drag-over states highlight valid drop targets.
 - Preview route: `?preview=workstation`.
 
