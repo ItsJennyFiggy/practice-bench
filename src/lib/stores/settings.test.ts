@@ -557,6 +557,7 @@ describe('SettingsStore', () => {
       defaultTrackVolume: true,
       defaultCueVolume: true,
       waveformBeatGridVisible: true,
+      waveformWheelMode: true,
     });
     expect(store.preferredPort).toBe('KeyLab 61');
     expect(store.chordWindowMs).toBe(140);
@@ -581,6 +582,7 @@ describe('SettingsStore', () => {
       defaultTrackVolume: true,
       defaultCueVolume: true,
       waveformBeatGridVisible: true,
+      waveformWheelMode: true,
     });
 
     const edit = store.setChordWindowMs(150);
@@ -591,6 +593,7 @@ describe('SettingsStore', () => {
       defaultTrackVolume: true,
       defaultCueVolume: true,
       waveformBeatGridVisible: true,
+      waveformWheelMode: true,
     });
 
     read.resolve({
@@ -605,6 +608,7 @@ describe('SettingsStore', () => {
       defaultTrackVolume: false,
       defaultCueVolume: false,
       waveformBeatGridVisible: false,
+      waveformWheelMode: false,
     });
     expect(store.preferredPort).toBe('Nord Stage');
     expect(store.chordWindowMs).toBe(80);
@@ -642,6 +646,7 @@ describe('SettingsStore', () => {
       defaultTrackVolume: false,
       defaultCueVolume: false,
       waveformBeatGridVisible: false,
+      waveformWheelMode: false,
     });
     expect(store.loading).toEqual({
       chordWindowMs: true,
@@ -649,6 +654,7 @@ describe('SettingsStore', () => {
       defaultTrackVolume: true,
       defaultCueVolume: true,
       waveformBeatGridVisible: true,
+      waveformWheelMode: true,
     });
     expect(store.chordWindowMs).toBe(80);
     expect(store.preferredPort).toBeNull();
@@ -665,6 +671,7 @@ describe('SettingsStore', () => {
       defaultTrackVolume: true,
       defaultCueVolume: true,
       waveformBeatGridVisible: true,
+      waveformWheelMode: true,
     });
     expect(store.loading).toEqual({
       chordWindowMs: false,
@@ -672,6 +679,7 @@ describe('SettingsStore', () => {
       defaultTrackVolume: false,
       defaultCueVolume: false,
       waveformBeatGridVisible: false,
+      waveformWheelMode: false,
     });
     expect(store.chordWindowMs).toBe(190);
     expect(store.preferredPort).toBe('New Port');
@@ -741,6 +749,7 @@ describe('SettingsStore', () => {
       defaultTrackVolume: true,
       defaultCueVolume: true,
       waveformBeatGridVisible: true,
+      waveformWheelMode: true,
     });
 
     read.resolve({
@@ -906,5 +915,64 @@ describe('SettingsStore', () => {
 
     expect(store.error?.code).toBe('db');
     expect(store.waveformBeatGridVisible).toBe(true);
+  });
+
+  it.each<{ saved: Record<string, string>; label: string }>([
+    { saved: {}, label: 'missing' },
+    { saved: { 'waveform.wheelMode': 'scroll' }, label: 'unknown' },
+    { saved: { 'waveform.wheelMode': 'PAN' }, label: 'wrongly cased' },
+    { saved: { 'waveform.wheelMode': ' pan ' }, label: 'padded' },
+  ])(
+    'falls back to zoom mode on startup when the saved waveform wheel mode is $label',
+    async ({ saved }) => {
+      const store = createSettingsStore(
+        createFakeApi({ listSettings: async () => saved }),
+      );
+
+      await store.hydrate();
+
+      expect(store.waveformWheelMode).toBe('zoom');
+      expect(store.error).toBeNull();
+    },
+  );
+
+  it('round-trips waveform wheel mode changes through persistence into a fresh store', async () => {
+    const saved: Record<string, string> = {};
+    const store = createSettingsStore(
+      createFakeApi({
+        listSettings: async () => ({ ...saved }),
+        setSetting: async (key, value) => {
+          saved[key] = value;
+        },
+      }),
+    );
+
+    await store.setWaveformWheelMode('pan');
+    expect(saved['waveform.wheelMode']).toBe('pan');
+    expect(store.waveformWheelMode).toBe('pan');
+
+    const reloaded = createSettingsStore(
+      createFakeApi({ listSettings: async () => ({ ...saved }) }),
+    );
+    await reloaded.hydrate();
+
+    expect(reloaded.waveformWheelMode).toBe('pan');
+  });
+
+  it('keeps the last saved waveform wheel mode and surfaces the error when saving fails', async () => {
+    const setSetting = vi
+      .fn<SettingsStoreApi['setSetting']>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce({ code: 'db', message: 'write failed' });
+    const store = createSettingsStore(createFakeApi({ setSetting }));
+    await store.setWaveformWheelMode('pan');
+    expect(store.waveformWheelMode).toBe('pan');
+
+    await expect(store.setWaveformWheelMode('zoom')).rejects.toMatchObject({
+      code: 'db',
+    });
+
+    expect(store.error?.code).toBe('db');
+    expect(store.waveformWheelMode).toBe('pan');
   });
 });

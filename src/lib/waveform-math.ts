@@ -8,7 +8,57 @@ export interface ViewportWindow {
 export const MIN_ZOOM_WINDOW_MS = 1_500;
 export const MAX_INTERPOLATION_DELTA_MS = 100;
 export const MAX_COUNT_IN_BEATS = 64;
+export const WHEEL_LINE_PX = 16;
+export const WHEEL_PAGE_PX = 400;
+export const MAX_WHEEL_DELTA_PX = 400;
+export const WHEEL_ZOOM_SENSITIVITY = 0.004;
 const MAX_SCHEDULE_SPAN_MS = 1_000_000_000_000;
+
+export function normalizeWheelDelta(
+  delta: number,
+  deltaMode = 0,
+  maxAbsDelta = MAX_WHEEL_DELTA_PX,
+): number {
+  if (!Number.isFinite(delta) || delta === 0) {
+    return 0;
+  }
+  const scale =
+    deltaMode === 1 ? WHEEL_LINE_PX : deltaMode === 2 ? WHEEL_PAGE_PX : 1;
+  const scaled = delta * scale;
+  if (!Number.isFinite(scaled)) {
+    return 0;
+  }
+  const safeMax =
+    Number.isFinite(maxAbsDelta) && maxAbsDelta > 0
+      ? maxAbsDelta
+      : MAX_WHEEL_DELTA_PX;
+  return Math.max(-safeMax, Math.min(safeMax, scaled));
+}
+
+export function applyContinuousZoom(
+  currentZoom: number,
+  deltaPx: number,
+  maxZoom = 32,
+  sensitivity = WHEEL_ZOOM_SENSITIVITY,
+): number {
+  const safeMax = Number.isFinite(maxZoom) ? Math.max(1, maxZoom) : 32;
+  const safeCurrent = Number.isFinite(currentZoom)
+    ? Math.max(1, Math.min(safeMax, currentZoom))
+    : 1;
+  if (
+    !Number.isFinite(deltaPx) ||
+    deltaPx === 0 ||
+    !Number.isFinite(sensitivity) ||
+    sensitivity <= 0
+  ) {
+    return safeCurrent;
+  }
+  const next = safeCurrent * Math.exp(-deltaPx * sensitivity);
+  if (!Number.isFinite(next)) {
+    return deltaPx < 0 ? safeMax : 1;
+  }
+  return Math.max(1, Math.min(safeMax, next));
+}
 
 export function effectiveMaxZoom(durationMs: number, maxZoom = 32): number {
   const safeMax = Number.isFinite(maxZoom) ? Math.max(1, maxZoom) : 32;

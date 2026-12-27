@@ -12,6 +12,7 @@ import {
   parseBooleanFlag,
   parseChordWindowMs,
   parseVolume01,
+  parseWaveformWheelMode,
 } from './settings-contract';
 import {
   AudioSettingsStore,
@@ -126,6 +127,22 @@ describe('parseBooleanFlag', () => {
   it('round-trips both boolean values through String(value)', () => {
     expect(parseBooleanFlag(String(true))).toBe(true);
     expect(parseBooleanFlag(String(false))).toBe(false);
+  });
+});
+
+describe('parseWaveformWheelMode', () => {
+  it.each([
+    { raw: undefined, expected: null },
+    { raw: '', expected: null },
+    { raw: 'zoom', expected: 'zoom' },
+    { raw: 'pan', expected: 'pan' },
+    { raw: 'ZOOM', expected: null },
+    { raw: 'Pan', expected: null },
+    { raw: ' pan ', expected: null },
+    { raw: 'scroll', expected: null },
+    { raw: 'true', expected: null },
+  ])('parses $raw as $expected', ({ raw, expected }) => {
+    expect(parseWaveformWheelMode(raw)).toBe(expected);
   });
 });
 

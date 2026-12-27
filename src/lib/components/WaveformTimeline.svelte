@@ -4,16 +4,22 @@
   import { formatTimecode } from '../format';
   import {
     anchorZoomCenter,
+    applyContinuousZoom,
     computeBeatGridTickPositionsMs,
     computeCueTickPositionsMs,
     computeViewportWindow,
     effectiveMaxZoom,
     getVisibleCheckpoints,
     msToX,
+    normalizeWheelDelta,
     paintWaveformCanvas,
     xToMs,
     zoomStep,
   } from '../waveform-math';
+  import {
+    DEFAULT_WAVEFORM_WHEEL_MODE,
+    type WaveformWheelMode,
+  } from '../settings-contract';
   import OverviewScrubber from './OverviewScrubber.svelte';
   import type { CheckpointPatch } from './CheckpointsPanel.svelte';
 
@@ -49,6 +55,7 @@
     isOffline?: boolean;
     theme?: 'dark' | 'light';
     beatGridVisible?: boolean;
+    wheelMode?: WaveformWheelMode;
     onSeek: (positionMs: number) => void;
     onSelectCheckpoint: (checkpoint: Checkpoint) => void;
     onUpdateCheckpoint?: (
@@ -69,6 +76,7 @@
     isOffline = false,
     theme = 'dark',
     beatGridVisible = false,
+    wheelMode = DEFAULT_WAVEFORM_WHEEL_MODE,
     onSeek,
     onSelectCheckpoint,
     onUpdateCheckpoint,
@@ -86,8 +94,6 @@
   let pendingMoveSeq = 0;
   let suppressClickForId: string | null = null;
   let lastTrackId: string | null = null;
-  let wheelZoomAccum = 0;
-  let wheelZoomResetTimer: ReturnType<typeof setTimeout> | null = null;
 
   let safeDurationMs = $derived(
     Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0,
@@ -159,7 +165,6 @@
       lastTrackId = nextTrackId;
       zoomFactor = 1;
       centerMs = safeDurationMs / 2;
-      wheelZoomAccum = 0;
     }
   });
 
@@ -232,40 +237,60 @@
     return () => {
       document.removeEventListener('selectionchange', repaint);
       window.removeEventListener('focus', repaint);
-      if (wheelZoomResetTimer !== null) {
-        clearTimeout(wheelZoomResetTimer);
-        wheelZoomResetTimer = null;
-      }
     };
   });
 
+  function panViewportByPixels(deltaPx: number): void {
+    const span = viewport.endMs - viewport.startMs;
+    const width = stageEl?.getBoundingClientRect().width || stageWidth;
+    if (safeDurationMs <= 0 || zoomFactor <= 1 || width <= 0 || span <= 0) {
+      return;
+    }
+    const deltaMs = (deltaPx / width) * span;
+    const half = span / 2;
+    const currentCenter = (viewport.startMs + viewport.endMs) / 2;
+    centerMs = Math.max(
+      half,
+      Math.min(safeDurationMs - half, currentCenter + deltaMs),
+    );
+  }
+
   function handleStageWheel(event: WheelEvent): void {
-    if (safeDurationMs <= 0 || event.deltaY === 0) {
+    if (safeDurationMs <= 0) {
+      return;
+    }
+    const normX = normalizeWheelDelta(event.deltaX, event.deltaMode);
+    const normY = normalizeWheelDelta(event.deltaY, event.deltaMode);
+    if (normX === 0 && normY === 0) {
       return;
     }
     event.preventDefault();
-    const scale = event.deltaMode === 1 ? 35 : event.deltaMode === 2 ? 120 : 1;
-    const delta = event.deltaY * scale;
-    if (
-      wheelZoomAccum !== 0 &&
-      Math.sign(delta) !== Math.sign(wheelZoomAccum)
-    ) {
-      wheelZoomAccum = 0;
+
+    const isPinchOrModZoom = event.ctrlKey || event.metaKey;
+    if (isPinchOrModZoom) {
+      if (normY !== 0) {
+        const focalMs = clientXToStageMs(event.clientX);
+        applyZoomFactor(
+          applyContinuousZoom(zoomFactor, normY, maxZoom),
+          focalMs,
+        );
+      }
+      return;
     }
-    wheelZoomAccum += delta;
-    if (wheelZoomResetTimer !== null) {
-      clearTimeout(wheelZoomResetTimer);
+
+    const isHorizontalDominant = Math.abs(normX) > Math.abs(normY);
+    if (isHorizontalDominant || (event.shiftKey && normY !== 0)) {
+      panViewportByPixels(isHorizontalDominant ? normX : normY);
+      return;
     }
-    wheelZoomResetTimer = setTimeout(() => {
-      wheelZoomAccum = 0;
-      wheelZoomResetTimer = null;
-    }, 200);
-    if (Math.abs(wheelZoomAccum) >= 70) {
-      const direction = wheelZoomAccum < 0 ? 'in' : 'out';
-      wheelZoomAccum = 0;
-      const focalMs = clientXToStageMs(event.clientX);
-      applyZoom(direction, focalMs);
+
+    if (wheelMode === 'pan') {
+      panViewportByPixels(normY);
+      return;
     }
+
+    const focalMs = clientXToStageMs(event.clientX);
+    applyZoomFactor(applyContinuousZoom(zoomFactor, normY, maxZoom), focalMs);
   }
 
   function handleOverviewSeek(ms: number): void {
@@ -306,17 +331,17 @@
     centerMs = (clampedStart + clampedEnd) / 2;
   }
 
-  function applyZoom(direction: 'in' | 'out' | 'fit', anchorMs?: number): void {
+  function applyZoomFactor(nextZoom: number, anchorMs?: number): void {
     if (safeDurationMs <= 0) {
       return;
     }
-    const nextZoom = zoomStep(zoomFactor, direction, maxZoom);
-    if (nextZoom === zoomFactor) {
+    const clampedZoom = Math.max(1, Math.min(maxZoom, nextZoom));
+    if (clampedZoom === zoomFactor) {
       return;
     }
     const nextWindow = computeViewportWindow(
       safeDurationMs,
-      nextZoom,
+      clampedZoom,
       centerMs,
     );
     const nextSpan = nextWindow.endMs - nextWindow.startMs;
@@ -330,7 +355,11 @@
             safeDurationMs,
           )
         : clampedPlayhead;
-    zoomFactor = nextZoom;
+    zoomFactor = clampedZoom;
+  }
+
+  function applyZoom(direction: 'in' | 'out' | 'fit', anchorMs?: number): void {
+    applyZoomFactor(zoomStep(zoomFactor, direction, maxZoom), anchorMs);
   }
 
   function clientXToStageMs(clientX: number): number {
