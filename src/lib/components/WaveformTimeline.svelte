@@ -97,6 +97,9 @@
   );
   let isDraggingCheckpoint = $derived(checkpointDrag?.dragging ?? false);
   let maxZoom = $derived(effectiveMaxZoom(safeDurationMs));
+  let minViewportWindowMs = $derived(
+    safeDurationMs > 0 ? safeDurationMs / maxZoom : 0,
+  );
   let viewport = $derived(
     computeViewportWindow(safeDurationMs, zoomFactor, centerMs),
   );
@@ -270,6 +273,37 @@
       centerMs = ms;
     }
     onSeek(ms);
+  }
+
+  function handleViewportChange(startMs: number, endMs: number): void {
+    if (
+      safeDurationMs <= 0 ||
+      !Number.isFinite(startMs) ||
+      !Number.isFinite(endMs)
+    ) {
+      return;
+    }
+    let clampedStart = Math.max(0, Math.min(safeDurationMs, startMs));
+    let clampedEnd = Math.max(0, Math.min(safeDurationMs, endMs));
+    const span = clampedEnd - clampedStart;
+    if (!Number.isFinite(span) || span <= 0) {
+      return;
+    }
+    const minSpan = safeDurationMs / maxZoom;
+    if (span < minSpan) {
+      const startDelta = Math.abs(clampedStart - viewport.startMs);
+      const endDelta = Math.abs(clampedEnd - viewport.endMs);
+      if (startDelta <= endDelta) {
+        clampedEnd = Math.min(safeDurationMs, clampedStart + minSpan);
+        clampedStart = Math.max(0, clampedEnd - minSpan);
+      } else {
+        clampedStart = Math.max(0, clampedEnd - minSpan);
+        clampedEnd = Math.min(safeDurationMs, clampedStart + minSpan);
+      }
+    }
+    const effectiveSpan = clampedEnd - clampedStart;
+    zoomFactor = Math.min(maxZoom, Math.max(1, safeDurationMs / effectiveSpan));
+    centerMs = (clampedStart + clampedEnd) / 2;
   }
 
   function applyZoom(direction: 'in' | 'out' | 'fit', anchorMs?: number): void {
@@ -610,10 +644,12 @@
     {positionMs}
     zoomStartMs={viewport.startMs}
     zoomEndMs={viewport.endMs}
+    minWindowMs={minViewportWindowMs}
     {checkpoints}
     {isOffline}
     {theme}
     onSeek={handleOverviewSeek}
+    onViewportChange={handleViewportChange}
   />
 
   <div class="time-ruler" aria-label="Time ruler">
