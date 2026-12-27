@@ -272,6 +272,18 @@
     onSeek(ms);
   }
 
+  function handleViewportChange(startMs: number, endMs: number): void {
+    if (safeDurationMs <= 0) {
+      return;
+    }
+    const span = endMs - startMs;
+    if (span <= 0) {
+      return;
+    }
+    zoomFactor = Math.min(maxZoom, Math.max(1, safeDurationMs / span));
+    centerMs = (startMs + endMs) / 2;
+  }
+
   function applyZoom(direction: 'in' | 'out' | 'fit', anchorMs?: number): void {
     if (safeDurationMs <= 0) {
       return;
@@ -614,6 +626,7 @@
     {isOffline}
     {theme}
     onSeek={handleOverviewSeek}
+    onViewportChange={handleViewportChange}
   />
 
   <div class="time-ruler" aria-label="Time ruler">

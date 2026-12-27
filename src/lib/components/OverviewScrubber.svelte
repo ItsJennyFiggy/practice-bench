@@ -1,7 +1,12 @@
 <script lang="ts">
   import type { Checkpoint, WaveformOverview } from '../api';
   import { formatTimecode } from '../format';
-  import { msToX, paintWaveformCanvas, xToMs } from '../waveform-math';
+  import {
+    MIN_ZOOM_WINDOW_MS,
+    msToX,
+    paintWaveformCanvas,
+    xToMs,
+  } from '../waveform-math';
 
   interface Props {
     waveform: WaveformOverview | null;
@@ -13,6 +18,7 @@
     isOffline?: boolean;
     theme?: 'dark' | 'light';
     onSeek: (positionMs: number) => void;
+    onViewportChange?: (startMs: number, endMs: number) => void;
   }
 
   let {
@@ -25,12 +31,15 @@
     isOffline = false,
     theme = 'dark',
     onSeek,
+    onViewportChange,
   }: Props = $props();
 
   let containerEl = $state<HTMLDivElement | null>(null);
   let canvasEl = $state<HTMLCanvasElement | null>(null);
   let stageWidth = $state(0);
   let scrubbingPointerId: number | null = null;
+  let resizeEdge = $state<'start' | 'end' | null>(null);
+  let resizePointerId: number | null = null;
 
   let safeDurationMs = $derived(
     Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0,
@@ -60,6 +69,10 @@
           Math.max(2, ((zoomEndMs - zoomStartMs) / safeDurationMs) * 100),
         )
       : 100,
+  );
+  let minWindowMs = $derived(Math.min(MIN_ZOOM_WINDOW_MS, safeDurationMs));
+  let canResize = $derived(
+    !isOffline && safeDurationMs > 0 && onViewportChange !== undefined,
   );
 
   function drawOverview(): void {
@@ -166,6 +179,63 @@
       scrubbingPointerId = null;
     }
   }
+
+  function handleResizeStart(event: PointerEvent, edge: 'start' | 'end'): void {
+    // Stop propagation so handle drags never trigger overview scrubbing.
+    event.stopPropagation();
+    if (event.button !== 0 || !canResize) {
+      return;
+    }
+    event.preventDefault();
+    resizeEdge = edge;
+    resizePointerId = event.pointerId;
+    const target = event.currentTarget as HTMLElement | null;
+    if (typeof target?.setPointerCapture === 'function') {
+      try {
+        target.setPointerCapture(event.pointerId);
+      } catch {
+        // Ignore in synthetic test environments.
+      }
+    }
+  }
+
+  function handleResizeMove(event: PointerEvent): void {
+    if (resizeEdge === null || event.pointerId !== resizePointerId) {
+      return;
+    }
+    event.stopPropagation();
+    if (!canResize || (event.buttons & 1) === 0) {
+      resizeEdge = null;
+      resizePointerId = null;
+      return;
+    }
+    if (!containerEl) {
+      return;
+    }
+    const rect = containerEl.getBoundingClientRect();
+    const width = rect.width || stageWidth;
+    if (width <= 0) {
+      return;
+    }
+    const ms = xToMs(event.clientX - rect.left, 0, safeDurationMs, width);
+    if (resizeEdge === 'start') {
+      const nextStart = Math.max(0, Math.min(ms, zoomEndMs - minWindowMs));
+      onViewportChange?.(nextStart, zoomEndMs);
+    } else {
+      const nextEnd = Math.min(
+        safeDurationMs,
+        Math.max(ms, zoomStartMs + minWindowMs),
+      );
+      onViewportChange?.(zoomStartMs, nextEnd);
+    }
+  }
+
+  function handleResizeEnd(event: PointerEvent): void {
+    if (event.pointerId === resizePointerId) {
+      resizeEdge = null;
+      resizePointerId = null;
+    }
+  }
 </script>
 
 <div
@@ -233,8 +303,42 @@
       class:is-dimmed={isOffline}
       style:left="{lensLeftPct}%"
       style:width="{lensWidthPct}%"
-      aria-hidden="true"
-    ></div>
+    >
+      {#if canResize}
+        <div
+          class="viewport-lens-handle is-start"
+          class:is-resizing={resizeEdge === 'start'}
+          role="slider"
+          tabindex="0"
+          aria-label="Resize viewport start"
+          aria-valuemin={0}
+          aria-valuemax={Math.round(Math.max(0, zoomEndMs - minWindowMs))}
+          aria-valuenow={Math.round(zoomStartMs)}
+          onpointerdown={(event) => handleResizeStart(event, 'start')}
+          onpointermove={handleResizeMove}
+          onpointerup={handleResizeEnd}
+          onpointercancel={handleResizeEnd}
+          onlostpointercapture={handleResizeEnd}
+        ></div>
+        <div
+          class="viewport-lens-handle is-end"
+          class:is-resizing={resizeEdge === 'end'}
+          role="slider"
+          tabindex="0"
+          aria-label="Resize viewport end"
+          aria-valuemin={Math.round(
+            Math.min(safeDurationMs, zoomStartMs + minWindowMs),
+          )}
+          aria-valuemax={Math.round(safeDurationMs)}
+          aria-valuenow={Math.round(zoomEndMs)}
+          onpointerdown={(event) => handleResizeStart(event, 'end')}
+          onpointermove={handleResizeMove}
+          onpointerup={handleResizeEnd}
+          onpointercancel={handleResizeEnd}
+          onlostpointercapture={handleResizeEnd}
+        ></div>
+      {/if}
+    </div>
   {/if}
 
   {#if durationMs > 0}
@@ -296,6 +400,63 @@
     bottom: 2px;
     border: 1px solid var(--color-ink-primary);
     pointer-events: none;
+  }
+
+  .viewport-lens-handle {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 8px;
+    pointer-events: auto;
+    cursor: ew-resize;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .viewport-lens-handle.is-start {
+    left: -4px;
+  }
+
+  .viewport-lens-handle.is-end {
+    right: -4px;
+  }
+
+  .viewport-lens-handle::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    width: 2px;
+    height: 12px;
+    transform: translateY(-50%);
+    border-radius: var(--radius-xs);
+    background: var(--color-ink-subtle);
+    opacity: 0;
+    transition: opacity var(--motion-state-change);
+  }
+
+  .viewport-lens-handle.is-start::after {
+    left: 3px;
+  }
+
+  .viewport-lens-handle.is-end::after {
+    right: 3px;
+  }
+
+  .viewport-lens-handle:hover::after,
+  .viewport-lens-handle:focus-visible::after,
+  .viewport-lens-handle.is-resizing::after {
+    opacity: 1;
+    background: var(--color-accent-primary);
+  }
+
+  .viewport-lens-handle:focus-visible {
+    outline: 2px solid var(--color-accent-primary);
+    outline-offset: -2px;
+  }
+
+  .viewport-lens.is-dimmed .viewport-lens-handle {
+    display: none;
   }
 
   .overview-playhead {

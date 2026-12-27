@@ -1150,4 +1150,65 @@ describe('WaveformTimeline', () => {
       }),
     );
   });
+
+  it('maps overview lens edge drags into zoom and center updates while keeping the opposite edge anchored', () => {
+    const { onSeek } = mountTimeline({ positionMs: 0 });
+
+    // Zoom in once so the viewport lens and its resize handles appear.
+    // With positionMs=0 the zoom anchors at the playhead, giving [0, 133333ms].
+    const zoomInBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Zoom in waveform"]',
+    )!;
+    zoomInBtn.click();
+    flushSync();
+
+    const overview = target.querySelector<HTMLElement>('.overview-scrubber')!;
+    vi.spyOn(overview, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 44,
+      width: 1000,
+      height: 44,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    const readTicks = () =>
+      Array.from(target.querySelectorAll<HTMLElement>('.ruler-tick')).map(
+        (el) => el.textContent?.trim(),
+      );
+
+    const ticksBefore = readTicks();
+    expect(ticksBefore[0]).toBe('00:00.0');
+    expect(ticksBefore[ticksBefore.length - 1]).toBe('02:13.3');
+
+    // Drag the right handle from the lens edge (~667px) to the far right
+    // (1000px => 200,000ms). The start edge stays anchored at 0 while the
+    // window expands to the full duration.
+    const endHandle = target.querySelector<HTMLElement>(
+      '.viewport-lens-handle.is-end',
+    )!;
+    dispatchPointer(endHandle, 'pointerdown', {
+      button: 0,
+      buttons: 1,
+      clientX: 667,
+    });
+    dispatchPointer(endHandle, 'pointermove', {
+      button: 0,
+      buttons: 1,
+      clientX: 1000,
+    });
+    dispatchPointer(endHandle, 'pointerup', {
+      button: 0,
+      buttons: 0,
+      clientX: 1000,
+    });
+
+    const ticksAfter = readTicks();
+    expect(ticksAfter[0]).toBe('00:00.0');
+    expect(ticksAfter[ticksAfter.length - 1]).toBe('03:20.0');
+    expect(onSeek).not.toHaveBeenCalled();
+  });
 });

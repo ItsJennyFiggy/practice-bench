@@ -238,4 +238,263 @@ describe('OverviewScrubber', () => {
       input.remove();
     }
   });
+
+  function mountZoomedScrubber(
+    props: Partial<ComponentProps<typeof OverviewScrubber>> = {},
+  ) {
+    const onSeek = vi.fn();
+    const onViewportChange = vi.fn();
+    mounted = mount(OverviewScrubber, {
+      target,
+      props: {
+        waveform: sampleWaveform,
+        durationMs: 100_000,
+        positionMs: 25_000,
+        zoomStartMs: 20_000,
+        zoomEndMs: 60_000,
+        checkpoints: [],
+        isOffline: false,
+        theme: 'dark',
+        onSeek,
+        onViewportChange,
+        ...props,
+      },
+    });
+    flushSync();
+    const slider = target.querySelector<HTMLElement>(
+      '.overview-scrubber',
+    ) as HTMLElement;
+    vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 44,
+      width: 1000,
+      height: 44,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    const startHandle = target.querySelector<HTMLElement>(
+      '.viewport-lens-handle.is-start',
+    ) as HTMLElement;
+    const endHandle = target.querySelector<HTMLElement>(
+      '.viewport-lens-handle.is-end',
+    ) as HTMLElement;
+    return { onSeek, onViewportChange, slider, startHandle, endHandle };
+  }
+
+  it('dragging the left handle resizes the window start while keeping the end anchored', () => {
+    const { onViewportChange, startHandle } = mountZoomedScrubber();
+
+    // Lens spans 20%..60% of 1000px => left handle near x=200px.
+    // Drag to x=350px => 35,000ms start, end stays 60,000ms.
+    dispatchPointer(startHandle, 'pointerdown', {
+      clientX: 200,
+      buttons: 1,
+      pointerId: 1,
+    });
+    dispatchPointer(startHandle, 'pointermove', {
+      clientX: 350,
+      buttons: 1,
+      pointerId: 1,
+    });
+
+    expect(onViewportChange).toHaveBeenCalledTimes(1);
+    expect(onViewportChange).toHaveBeenCalledWith(35_000, 60_000);
+  });
+
+  it('clamps the left handle at 0 and at endMs minus the minimum window', () => {
+    const { onViewportChange, startHandle } = mountZoomedScrubber();
+
+    // Drag far left past 0 => clamps to 0.
+    dispatchPointer(startHandle, 'pointerdown', {
+      clientX: 200,
+      buttons: 1,
+      pointerId: 1,
+    });
+    dispatchPointer(startHandle, 'pointermove', {
+      clientX: -500,
+      buttons: 1,
+      pointerId: 1,
+    });
+    expect(onViewportChange).toHaveBeenLastCalledWith(0, 60_000);
+
+    // Drag right past endMs - minWindow (60,000 - 1,500 = 58,500 => x=585px).
+    dispatchPointer(startHandle, 'pointermove', {
+      clientX: 900,
+      buttons: 1,
+      pointerId: 1,
+    });
+    expect(onViewportChange).toHaveBeenLastCalledWith(58_500, 60_000);
+  });
+
+  it('dragging the right handle resizes the window end while keeping the start anchored', () => {
+    const { onViewportChange, endHandle } = mountZoomedScrubber();
+
+    // Lens spans 20%..60% of 1000px => right handle near x=600px.
+    // Drag to x=800px => 80,000ms end, start stays 20,000ms.
+    dispatchPointer(endHandle, 'pointerdown', {
+      clientX: 600,
+      buttons: 1,
+      pointerId: 1,
+    });
+    dispatchPointer(endHandle, 'pointermove', {
+      clientX: 800,
+      buttons: 1,
+      pointerId: 1,
+    });
+
+    expect(onViewportChange).toHaveBeenCalledTimes(1);
+    expect(onViewportChange).toHaveBeenCalledWith(20_000, 80_000);
+  });
+
+  it('clamps the right handle at durationMs and at startMs plus the minimum window', () => {
+    const { onViewportChange, endHandle } = mountZoomedScrubber();
+
+    // Drag far right past duration => clamps to 100,000ms.
+    dispatchPointer(endHandle, 'pointerdown', {
+      clientX: 600,
+      buttons: 1,
+      pointerId: 1,
+    });
+    dispatchPointer(endHandle, 'pointermove', {
+      clientX: 1500,
+      buttons: 1,
+      pointerId: 1,
+    });
+    expect(onViewportChange).toHaveBeenLastCalledWith(20_000, 100_000);
+
+    // Drag left past startMs + minWindow (20,000 + 1,500 = 21,500 => x=215px).
+    dispatchPointer(endHandle, 'pointermove', {
+      clientX: 50,
+      buttons: 1,
+      pointerId: 1,
+    });
+    expect(onViewportChange).toHaveBeenLastCalledWith(20_000, 21_500);
+  });
+
+  it('does not trigger overview seeking when pressing a resize handle', () => {
+    const { onSeek, onViewportChange, startHandle } = mountZoomedScrubber();
+
+    dispatchPointer(startHandle, 'pointerdown', {
+      clientX: 200,
+      buttons: 1,
+      pointerId: 1,
+    });
+    dispatchPointer(startHandle, 'pointermove', {
+      clientX: 350,
+      buttons: 1,
+      pointerId: 1,
+    });
+    dispatchPointer(startHandle, 'pointerup', {
+      clientX: 350,
+      buttons: 0,
+      pointerId: 1,
+    });
+
+    expect(onSeek).not.toHaveBeenCalled();
+    expect(onViewportChange).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    {
+      label: 'pointercancel',
+      end: (handle: HTMLElement) => {
+        dispatchPointer(handle, 'pointercancel', {
+          buttons: 0,
+          pointerId: 1,
+        });
+      },
+    },
+    {
+      label: 'lostpointercapture',
+      end: (handle: HTMLElement) => {
+        dispatchPointer(handle, 'lostpointercapture', {
+          buttons: 1,
+          pointerId: 1,
+        });
+      },
+    },
+    {
+      label: 'released primary button during move',
+      end: (handle: HTMLElement) => {
+        dispatchPointer(handle, 'pointermove', {
+          clientX: 400,
+          buttons: 0,
+          pointerId: 1,
+        });
+      },
+    },
+  ])('cleanly ends resize on $label', ({ end }) => {
+    const { onViewportChange, startHandle } = mountZoomedScrubber();
+
+    dispatchPointer(startHandle, 'pointerdown', {
+      clientX: 200,
+      buttons: 1,
+      pointerId: 1,
+    });
+    dispatchPointer(startHandle, 'pointermove', {
+      clientX: 300,
+      buttons: 1,
+      pointerId: 1,
+    });
+    expect(onViewportChange).toHaveBeenCalledTimes(1);
+
+    end(startHandle);
+
+    // Further moves with the button held must not emit additional changes.
+    dispatchPointer(startHandle, 'pointermove', {
+      clientX: 500,
+      buttons: 1,
+      pointerId: 1,
+    });
+    expect(onViewportChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not start resize from a non-primary button', () => {
+    const { onSeek, onViewportChange, startHandle } = mountZoomedScrubber();
+
+    startHandle.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+        buttons: 2,
+        pointerId: 1,
+        clientX: 200,
+      }),
+    );
+    dispatchPointer(startHandle, 'pointermove', {
+      clientX: 400,
+      buttons: 2,
+      pointerId: 1,
+    });
+
+    expect(onViewportChange).not.toHaveBeenCalled();
+    expect(onSeek).not.toHaveBeenCalled();
+
+    // Positive control: primary button drag resizes normally.
+    dispatchPointer(startHandle, 'pointerdown', {
+      clientX: 200,
+      buttons: 1,
+      pointerId: 1,
+    });
+    dispatchPointer(startHandle, 'pointermove', {
+      clientX: 300,
+      buttons: 1,
+      pointerId: 1,
+    });
+    expect(onViewportChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides resize handles when the track is offline', () => {
+    mountZoomedScrubber({ isOffline: true });
+    expect(target.querySelector('.viewport-lens-handle')).toBeNull();
+  });
+
+  it('hides resize handles when no viewport change handler is provided', () => {
+    mountZoomedScrubber({ onViewportChange: undefined });
+    expect(target.querySelector('.viewport-lens-handle')).toBeNull();
+  });
 });
