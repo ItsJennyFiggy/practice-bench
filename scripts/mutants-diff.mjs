@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -134,6 +134,10 @@ function main() {
       stdio: 'ignore',
     });
     worktreeAdded = true;
+
+    if (!extraArgs.includes('--list')) {
+      mkdirSync(path.dirname(outDir), { recursive: true });
+    }
 
     const cargoArgs = [
       'mutants',
