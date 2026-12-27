@@ -224,7 +224,7 @@ describe('App playback and transport behavior', () => {
     await vi.waitFor(() => {
       expect(apiMocks.addCheckpoint).toHaveBeenCalledWith({
         trackId: 't1',
-        name: 'Checkpoint 1',
+        name: 'Checkpoint',
         timestampMs: 24_500,
         bpmOverride: null,
         countInBeats: 4,

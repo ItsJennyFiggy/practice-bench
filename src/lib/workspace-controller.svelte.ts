@@ -507,10 +507,9 @@ export class WorkspaceController {
     }
     this.#clearAllErrors();
     try {
-      const count = this.checkpoints.length + 1;
       const created = await this.#library.addCheckpoint({
         trackId: this.activeTrack.id,
-        name: `Checkpoint ${count}`,
+        name: 'Checkpoint',
         timestampMs: Math.max(0, Math.round(this.#getDisplayPositionMs())),
         bpmOverride: null,
         countInBeats: 4,

@@ -505,4 +505,160 @@ describe('WorkspaceController', () => {
     expect(ctrl.liveTracksBySongId.s1[0].volume_override).toBe(0.45);
     expect(ctrl.liveTracksBySongId.s1[0].updated_at).toBe(200);
   });
+
+  it('adds checkpoints with a neutral default name without overwriting existing custom names when inserted earlier', async () => {
+    const s1 = makeSong('s1', 'Alicia', 't1');
+    const t1 = makeTrack('t1', 's1');
+    const existingCustom: Checkpoint = {
+      id: 'cp-existing',
+      track_id: 't1',
+      name: 'Checkpoint 2',
+      timestamp_ms: 40_000,
+      bpm_override: null,
+      count_in_beats: 4,
+      cue_during_playback: false,
+      sort_order: 0,
+    };
+    const stored: Checkpoint[] = [existingCustom];
+    let nextId = 1;
+
+    mocks.libraryApi.listSongs.mockResolvedValue([s1]);
+    mocks.libraryApi.listTracks.mockResolvedValue([t1]);
+    mocks.libraryApi.listCheckpoints.mockImplementation(async () =>
+      [...stored].sort(
+        (a, b) =>
+          a.timestamp_ms - b.timestamp_ms || a.sort_order - b.sort_order,
+      ),
+    );
+    mocks.libraryApi.addCheckpoint.mockImplementation(async (input) => {
+      const created: Checkpoint = {
+        id: `cp-new-${nextId}`,
+        track_id: input.trackId,
+        name: input.name,
+        timestamp_ms: input.timestampMs,
+        bpm_override: input.bpmOverride ?? null,
+        count_in_beats: input.countInBeats,
+        cue_during_playback: input.cueDuringPlayback,
+        sort_order: nextId,
+      };
+      nextId += 1;
+      stored.push(created);
+      return created;
+    });
+
+    let positionMs = 15_000;
+    const library = createLibraryStore(mocks.libraryApi);
+    const transport = createTransportStore(mocks.transportApi);
+    const setSelectedCheckpointId = vi.fn();
+    controller = createWorkspaceController({
+      api: mocks.workspaceApi,
+      library,
+      transport,
+      preview: null,
+      getDisplayPositionMs: () => positionMs,
+      setSelectedCheckpointId,
+      onBeforeSongChange: vi.fn(),
+      clearAllErrors: vi.fn(),
+      recordUnexpectedError: vi.fn(),
+    });
+    controller.start();
+    flushSync();
+    await controller.refreshWorkspace('s1');
+    flushSync();
+
+    await controller.handleAddCheckpoint();
+    positionMs = 5_000;
+    await controller.handleAddCheckpoint();
+
+    expect(mocks.libraryApi.updateCheckpoint).not.toHaveBeenCalled();
+    expect(
+      controller.checkpoints.map((cp) => ({
+        id: cp.id,
+        name: cp.name,
+        ts: cp.timestamp_ms,
+      })),
+    ).toEqual([
+      { id: 'cp-new-2', name: 'Checkpoint', ts: 5_000 },
+      { id: 'cp-new-1', name: 'Checkpoint', ts: 15_000 },
+      { id: 'cp-existing', name: 'Checkpoint 2', ts: 40_000 },
+    ]);
+  });
+
+  it('re-adds deleted checkpoints with the neutral default name instead of stale static counts', async () => {
+    const s1 = makeSong('s1', 'Alicia', 't1');
+    const t1 = makeTrack('t1', 's1');
+    const stored: Checkpoint[] = [
+      {
+        id: 'cp-1',
+        track_id: 't1',
+        name: 'Checkpoint',
+        timestamp_ms: 10_000,
+        bpm_override: null,
+        count_in_beats: 4,
+        cue_during_playback: false,
+        sort_order: 0,
+      },
+      {
+        id: 'cp-2',
+        track_id: 't1',
+        name: 'Bridge',
+        timestamp_ms: 30_000,
+        bpm_override: null,
+        count_in_beats: 4,
+        cue_during_playback: false,
+        sort_order: 1,
+      },
+    ];
+
+    mocks.libraryApi.listSongs.mockResolvedValue([s1]);
+    mocks.libraryApi.listTracks.mockResolvedValue([t1]);
+    mocks.libraryApi.listCheckpoints.mockImplementation(async () =>
+      [...stored].sort(
+        (a, b) =>
+          a.timestamp_ms - b.timestamp_ms || a.sort_order - b.sort_order,
+      ),
+    );
+    mocks.libraryApi.deleteCheckpoint.mockImplementation(
+      async (checkpointId) => {
+        const idx = stored.findIndex((cp) => cp.id === checkpointId);
+        if (idx >= 0) {
+          stored.splice(idx, 1);
+        }
+      },
+    );
+    mocks.libraryApi.addCheckpoint.mockImplementation(async (input) => {
+      const created: Checkpoint = {
+        id: 'cp-3',
+        track_id: input.trackId,
+        name: input.name,
+        timestamp_ms: input.timestampMs,
+        bpm_override: input.bpmOverride ?? null,
+        count_in_beats: input.countInBeats,
+        cue_during_playback: input.cueDuringPlayback,
+        sort_order: 2,
+      };
+      stored.push(created);
+      return created;
+    });
+
+    const { controller: ctrl } = setupHarness({ positionMs: 20_000 });
+    await ctrl.refreshWorkspace('s1');
+    flushSync();
+
+    await ctrl.handleDeleteCheckpoint('cp-1');
+    await ctrl.handleAddCheckpoint();
+
+    expect(mocks.libraryApi.addCheckpoint).toHaveBeenCalledWith({
+      trackId: 't1',
+      name: 'Checkpoint',
+      timestampMs: 20_000,
+      bpmOverride: null,
+      countInBeats: 4,
+      cueDuringPlayback: false,
+    });
+    expect(ctrl.checkpoints.map((cp) => cp.name)).toEqual([
+      'Checkpoint',
+      'Bridge',
+    ]);
+  });
 });

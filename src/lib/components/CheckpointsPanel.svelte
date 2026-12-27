@@ -7,6 +7,7 @@
 
   const CUE_TOOLTIP =
     'Plays audible beats right before continuous playback reaches this checkpoint; leave off for rubato or tempo changes';
+  const DEFAULT_CHECKPOINT_NAME = 'Checkpoint';
   const MAX_COUNT_IN_BEATS = 64;
 
   export interface CheckpointPatch {
@@ -52,6 +53,7 @@
   let previousExpandedId: string | null = null;
   let previousActiveId: string | null = null;
   let suppressNameBlur = false;
+  let selectDefaultOnMouseUp = false;
   let inFlightPatches: Record<string, Partial<CheckpointPatch>> = {};
 
   $effect(() => {
@@ -160,7 +162,34 @@
     expandedId = expandedId === cp.id ? null : cp.id;
   }
 
+  function isUneditedDefaultName(cp: Checkpoint): boolean {
+    return (
+      cp.name === DEFAULT_CHECKPOINT_NAME &&
+      nameDraft === DEFAULT_CHECKPOINT_NAME
+    );
+  }
+
+  function handleNamePointerDown(event: PointerEvent, cp: Checkpoint): void {
+    selectDefaultOnMouseUp =
+      document.activeElement !== event.currentTarget &&
+      isUneditedDefaultName(cp);
+  }
+
+  function handleNameFocus(event: FocusEvent, cp: Checkpoint): void {
+    if (isUneditedDefaultName(cp)) {
+      (event.currentTarget as HTMLInputElement).select();
+    }
+  }
+
+  function handleNameMouseUp(event: MouseEvent): void {
+    if (selectDefaultOnMouseUp) {
+      selectDefaultOnMouseUp = false;
+      event.preventDefault();
+    }
+  }
+
   function commitName(cp: Checkpoint): void {
+    selectDefaultOnMouseUp = false;
     if (suppressNameBlur) {
       return;
     }
@@ -316,6 +345,9 @@
                   class="editor-text-input"
                   aria-label="Checkpoint name"
                   bind:value={nameDraft}
+                  onpointerdown={(event) => handleNamePointerDown(event, cp)}
+                  onfocus={(event) => handleNameFocus(event, cp)}
+                  onmouseup={handleNameMouseUp}
                   onkeydown={(event) => handleNameKeydown(event, cp)}
                   onblur={() => commitName(cp)}
                 />

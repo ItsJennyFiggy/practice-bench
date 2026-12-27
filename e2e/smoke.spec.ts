@@ -70,11 +70,11 @@ test('when starting empty and importing audio, playback works and checkpoints ca
   const checkpointsPanel = page.getByRole('complementary', {
     name: 'Checkpoints',
   });
-  const checkpoint1Button = checkpointsPanel.getByRole('button', {
-    name: /Checkpoint 1/i,
+  const firstAddedButton = checkpointsPanel.getByRole('button', {
+    name: /^1 Checkpoint\b/i,
   });
-  await expect(checkpoint1Button).toBeVisible();
-  await expect(checkpoint1Button).toHaveAttribute('aria-expanded', 'true');
+  await expect(firstAddedButton).toBeVisible();
+  await expect(firstAddedButton).toHaveAttribute('aria-expanded', 'true');
 
   await checkpointsPanel.getByRole('spinbutton', { name: 'Timestamp' }).click();
   const timestampInput = checkpointsPanel.getByRole('textbox', {
@@ -82,21 +82,30 @@ test('when starting empty and importing audio, playback works and checkpoints ca
   });
   await timestampInput.fill('00:34.2');
   await timestampInput.press('Enter');
-  await expect(checkpoint1Button).toContainText('00:34.2');
+  await expect(firstAddedButton).toContainText('00:34.2');
 
   await page.getByRole('button', { name: 'Add', exact: true }).click();
-  const checkpoint2Button = checkpointsPanel.getByRole('button', {
-    name: /Checkpoint 2/i,
-  });
-  await expect(checkpoint2Button).toBeVisible();
-  await expect(checkpoint2Button).toContainText('00:00.0');
+  const checkpointRows = checkpointsPanel.locator('.checkpoint-row-btn');
+  await expect(checkpointRows).toHaveCount(2);
+
+  const earlierCheckpointButton = checkpointRows.nth(0);
+  const laterCheckpointButton = checkpointRows.nth(1);
+  await expect(earlierCheckpointButton).toContainText('1');
+  await expect(earlierCheckpointButton).toContainText('Checkpoint');
+  await expect(earlierCheckpointButton).toContainText('00:00.0');
+  await expect(laterCheckpointButton).toContainText('2');
+  await expect(laterCheckpointButton).toContainText('Checkpoint');
+  await expect(laterCheckpointButton).toContainText('00:34.2');
 
   const mainTimecode = page.locator('#main-timecode');
-  await expect(checkpoint1Button).not.toHaveAttribute('aria-current', 'true');
+  await expect(laterCheckpointButton).not.toHaveAttribute(
+    'aria-current',
+    'true',
+  );
   await expect(mainTimecode).toHaveText('00:00.0');
 
-  await checkpoint1Button.click();
-  await expect(checkpoint1Button).toHaveAttribute('aria-current', 'true');
+  await laterCheckpointButton.click();
+  await expect(laterCheckpointButton).toHaveAttribute('aria-current', 'true');
   await expect(mainTimecode).toHaveText('00:34.2');
 });
 

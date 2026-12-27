@@ -343,6 +343,28 @@ describe('WaveformTimeline', () => {
     );
   });
 
+  it('includes positional index in lane flag labels and tooltips for checkpoints sharing the default name', () => {
+    mountTimeline({
+      checkpoints: [
+        makeCheckpoint('cp1', 'Checkpoint', 0),
+        makeCheckpoint('cp2', 'Checkpoint', 34_200),
+      ],
+      activeCheckpointId: 'cp1',
+    });
+
+    const flags = Array.from(
+      target.querySelectorAll<HTMLButtonElement>('.lane-flag'),
+    ).map((flag) => ({
+      text: flag.textContent?.replace(/\s+/g, ' ').trim(),
+      title: flag.getAttribute('title'),
+    }));
+
+    expect(flags).toEqual([
+      { text: '1 Checkpoint', title: '1 · Checkpoint (00:00.0)' },
+      { text: '2 Checkpoint', title: '2 · Checkpoint (00:34.2)' },
+    ]);
+  });
+
   it('prevents pointer scrubbing and keyboard seeking while offline', () => {
     const { onSeek } = mountTimeline({ isOffline: true });
     const scrubSurface = target.querySelector<HTMLElement>(
