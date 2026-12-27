@@ -490,11 +490,87 @@ describe('OverviewScrubber', () => {
 
   it('hides resize handles when the track is offline', () => {
     mountZoomedScrubber({ isOffline: true });
+    expect(target.querySelector('.viewport-lens')).not.toBeNull();
     expect(target.querySelector('.viewport-lens-handle')).toBeNull();
   });
 
   it('hides resize handles when no viewport change handler is provided', () => {
     mountZoomedScrubber({ onViewportChange: undefined });
+    expect(target.querySelector('.viewport-lens')).not.toBeNull();
     expect(target.querySelector('.viewport-lens-handle')).toBeNull();
+  });
+
+  it('respects a custom minWindowMs floor for pointer drags and aria bounds', () => {
+    const { onViewportChange, startHandle, endHandle } = mountZoomedScrubber({
+      durationMs: 200_000,
+      zoomStartMs: 20_000,
+      zoomEndMs: 40_000,
+      minWindowMs: 6_250,
+    });
+
+    expect(startHandle.getAttribute('aria-valuemax')).toBe('33750');
+    expect(endHandle.getAttribute('aria-valuemin')).toBe('26250');
+
+    dispatchPointer(startHandle, 'pointerdown', {
+      clientX: 100,
+      buttons: 1,
+      pointerId: 1,
+    });
+    dispatchPointer(startHandle, 'pointermove', {
+      clientX: 900,
+      buttons: 1,
+      pointerId: 1,
+    });
+
+    expect(onViewportChange).toHaveBeenLastCalledWith(33_750, 40_000);
+  });
+
+  it('renders resize handles as siblings of the scrubber slider and resizes via keyboard without seeking', () => {
+    const { onSeek, onViewportChange, slider, startHandle, endHandle } =
+      mountZoomedScrubber();
+
+    expect(slider.contains(startHandle)).toBe(false);
+    expect(slider.contains(endHandle)).toBe(false);
+    expect(startHandle.getAttribute('aria-valuetext')).toBe('00:20.0');
+    expect(endHandle.getAttribute('aria-valuetext')).toBe('01:00.0');
+
+    startHandle.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'ArrowRight',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(onViewportChange).toHaveBeenLastCalledWith(25_000, 60_000);
+
+    startHandle.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Home',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(onViewportChange).toHaveBeenLastCalledWith(0, 60_000);
+
+    endHandle.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'ArrowLeft',
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(onViewportChange).toHaveBeenLastCalledWith(20_000, 45_000);
+
+    endHandle.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'End',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(onViewportChange).toHaveBeenLastCalledWith(20_000, 100_000);
+
+    expect(onSeek).not.toHaveBeenCalled();
   });
 });

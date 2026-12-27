@@ -14,6 +14,7 @@
     positionMs: number;
     zoomStartMs: number;
     zoomEndMs: number;
+    minWindowMs?: number;
     checkpoints: Checkpoint[];
     isOffline?: boolean;
     theme?: 'dark' | 'light';
@@ -27,6 +28,7 @@
     positionMs,
     zoomStartMs,
     zoomEndMs,
+    minWindowMs,
     checkpoints,
     isOffline = false,
     theme = 'dark',
@@ -40,6 +42,8 @@
   let scrubbingPointerId: number | null = null;
   let resizeEdge = $state<'start' | 'end' | null>(null);
   let resizePointerId: number | null = null;
+  let resizeCaptureEl: HTMLElement | null = null;
+  let lastDurationMs = 0;
 
   let safeDurationMs = $derived(
     Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0,
@@ -70,10 +74,24 @@
         )
       : 100,
   );
-  let minWindowMs = $derived(Math.min(MIN_ZOOM_WINDOW_MS, safeDurationMs));
+  let effectiveMinWindowMs = $derived.by(() => {
+    if (safeDurationMs <= 0) {
+      return 0;
+    }
+    const fallback = Math.min(MIN_ZOOM_WINDOW_MS, safeDurationMs);
+    if (
+      minWindowMs !== undefined &&
+      Number.isFinite(minWindowMs) &&
+      minWindowMs > 0
+    ) {
+      return Math.min(safeDurationMs, minWindowMs);
+    }
+    return fallback;
+  });
   let canResize = $derived(
     !isOffline && safeDurationMs > 0 && onViewportChange !== undefined,
   );
+  let showLens = $derived(isZoomed || (canResize && resizeEdge !== null));
 
   function drawOverview(): void {
     if (!canvasEl || !containerEl) {
@@ -139,19 +157,53 @@
     onSeek(targetMs);
   }
 
+  function cancelResize(): void {
+    const pointerId = resizePointerId;
+    const captureEl = resizeCaptureEl;
+    resizeEdge = null;
+    resizePointerId = null;
+    resizeCaptureEl = null;
+    if (
+      pointerId !== null &&
+      typeof captureEl?.releasePointerCapture === 'function'
+    ) {
+      try {
+        captureEl.releasePointerCapture(pointerId);
+      } catch {
+        // Ignore in synthetic test environments or when capture already ended.
+      }
+    }
+  }
+
+  $effect(() => {
+    const currentDuration = safeDurationMs;
+    const canKeepResizing = canResize;
+    if (
+      resizeEdge !== null &&
+      (!canKeepResizing || currentDuration !== lastDurationMs)
+    ) {
+      cancelResize();
+    }
+    lastDurationMs = currentDuration;
+  });
+
+  function clearFocusAndSelection(currentTarget: EventTarget | null): void {
+    if (
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement !== document.body &&
+      document.activeElement !== currentTarget
+    ) {
+      document.activeElement.blur();
+    }
+    window.getSelection?.()?.removeAllRanges();
+  }
+
   function handlePointerDown(event: PointerEvent): void {
     if (event.button !== 0 || isOffline || safeDurationMs <= 0) {
       return;
     }
     event.preventDefault();
-    if (
-      document.activeElement instanceof HTMLElement &&
-      document.activeElement !== document.body &&
-      document.activeElement !== event.currentTarget
-    ) {
-      document.activeElement.blur();
-    }
-    window.getSelection?.()?.removeAllRanges();
+    clearFocusAndSelection(event.currentTarget);
     scrubbingPointerId = event.pointerId;
     if (typeof containerEl?.setPointerCapture === 'function') {
       try {
@@ -187,9 +239,11 @@
       return;
     }
     event.preventDefault();
+    clearFocusAndSelection(event.currentTarget);
+    const target = event.currentTarget as HTMLElement | null;
     resizeEdge = edge;
     resizePointerId = event.pointerId;
-    const target = event.currentTarget as HTMLElement | null;
+    resizeCaptureEl = target;
     if (typeof target?.setPointerCapture === 'function') {
       try {
         target.setPointerCapture(event.pointerId);
@@ -205,8 +259,7 @@
     }
     event.stopPropagation();
     if (!canResize || (event.buttons & 1) === 0) {
-      resizeEdge = null;
-      resizePointerId = null;
+      cancelResize();
       return;
     }
     if (!containerEl) {
@@ -219,12 +272,15 @@
     }
     const ms = xToMs(event.clientX - rect.left, 0, safeDurationMs, width);
     if (resizeEdge === 'start') {
-      const nextStart = Math.max(0, Math.min(ms, zoomEndMs - minWindowMs));
+      const nextStart = Math.max(
+        0,
+        Math.min(ms, zoomEndMs - effectiveMinWindowMs),
+      );
       onViewportChange?.(nextStart, zoomEndMs);
     } else {
       const nextEnd = Math.min(
         safeDurationMs,
-        Math.max(ms, zoomStartMs + minWindowMs),
+        Math.max(ms, zoomStartMs + effectiveMinWindowMs),
       );
       onViewportChange?.(zoomStartMs, nextEnd);
     }
@@ -232,72 +288,146 @@
 
   function handleResizeEnd(event: PointerEvent): void {
     if (event.pointerId === resizePointerId) {
-      resizeEdge = null;
-      resizePointerId = null;
+      cancelResize();
+    }
+  }
+
+  function handleResizeKeyDown(
+    event: KeyboardEvent,
+    edge: 'start' | 'end',
+  ): void {
+    if (!canResize) {
+      return;
+    }
+    const stepMs = event.shiftKey ? 15_000 : 5_000;
+    if (edge === 'start') {
+      const maxStart = Math.max(0, zoomEndMs - effectiveMinWindowMs);
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        event.stopPropagation();
+        onViewportChange?.(
+          Math.max(0, Math.round(zoomStartMs - stepMs)),
+          zoomEndMs,
+        );
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        event.stopPropagation();
+        onViewportChange?.(
+          Math.min(Math.round(maxStart), Math.round(zoomStartMs + stepMs)),
+          zoomEndMs,
+        );
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        event.stopPropagation();
+        onViewportChange?.(0, zoomEndMs);
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        event.stopPropagation();
+        onViewportChange?.(Math.round(maxStart), zoomEndMs);
+      }
+    } else {
+      const minEnd = Math.min(
+        safeDurationMs,
+        zoomStartMs + effectiveMinWindowMs,
+      );
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        event.stopPropagation();
+        onViewportChange?.(
+          zoomStartMs,
+          Math.max(Math.round(minEnd), Math.round(zoomEndMs - stepMs)),
+        );
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        event.stopPropagation();
+        onViewportChange?.(
+          zoomStartMs,
+          Math.min(Math.round(safeDurationMs), Math.round(zoomEndMs + stepMs)),
+        );
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        event.stopPropagation();
+        onViewportChange?.(zoomStartMs, Math.round(minEnd));
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        event.stopPropagation();
+        onViewportChange?.(zoomStartMs, Math.round(safeDurationMs));
+      }
     }
   }
 </script>
 
-<div
-  bind:this={containerEl}
-  class="overview-scrubber"
-  class:is-offline={isOffline}
-  role="slider"
-  tabindex={safeDurationMs > 0 && !isOffline ? 0 : -1}
-  aria-disabled={isOffline || safeDurationMs <= 0 ? 'true' : undefined}
-  aria-label="Full-song overview scrubber"
-  aria-valuemin={0}
-  aria-valuemax={Math.round(safeDurationMs)}
-  aria-valuenow={Math.round(clampedPositionMs)}
-  aria-valuetext={formatTimecode(clampedPositionMs)}
-  onpointerdown={handlePointerDown}
-  onpointermove={handlePointerMove}
-  onpointerup={endScrub}
-  onpointercancel={endScrub}
-  onlostpointercapture={endScrub}
-  onkeydown={(event) => {
-    if (isOffline || safeDurationMs <= 0) {
-      return;
-    }
-    const stepMs = event.shiftKey ? 15_000 : 5_000;
-    if (event.key === 'ArrowLeft') {
-      event.preventDefault();
-      onSeek(Math.max(0, Math.round(clampedPositionMs - stepMs)));
-    } else if (event.key === 'ArrowRight') {
-      event.preventDefault();
-      onSeek(
-        Math.min(
-          Math.round(safeDurationMs),
-          Math.round(clampedPositionMs + stepMs),
-        ),
-      );
-    } else if (event.key === 'Home') {
-      event.preventDefault();
-      onSeek(0);
-    } else if (event.key === 'End') {
-      event.preventDefault();
-      onSeek(Math.round(safeDurationMs));
-    }
-  }}
->
-  <canvas bind:this={canvasEl} class="overview-canvas"></canvas>
+<div class="overview-scrubber-wrap">
+  <div
+    bind:this={containerEl}
+    class="overview-scrubber"
+    class:is-offline={isOffline}
+    role="slider"
+    tabindex={safeDurationMs > 0 && !isOffline ? 0 : -1}
+    aria-disabled={isOffline || safeDurationMs <= 0 ? 'true' : undefined}
+    aria-label="Full-song overview scrubber"
+    aria-valuemin={0}
+    aria-valuemax={Math.round(safeDurationMs)}
+    aria-valuenow={Math.round(clampedPositionMs)}
+    aria-valuetext={formatTimecode(clampedPositionMs)}
+    onpointerdown={handlePointerDown}
+    onpointermove={handlePointerMove}
+    onpointerup={endScrub}
+    onpointercancel={endScrub}
+    onlostpointercapture={endScrub}
+    onkeydown={(event) => {
+      if (isOffline || safeDurationMs <= 0) {
+        return;
+      }
+      const stepMs = event.shiftKey ? 15_000 : 5_000;
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        onSeek(Math.max(0, Math.round(clampedPositionMs - stepMs)));
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        onSeek(
+          Math.min(
+            Math.round(safeDurationMs),
+            Math.round(clampedPositionMs + stepMs),
+          ),
+        );
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        onSeek(0);
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        onSeek(Math.round(safeDurationMs));
+      }
+    }}
+  >
+    <canvas bind:this={canvasEl} class="overview-canvas"></canvas>
 
-  {#each checkpoints as cp (cp.id)}
-    {@const xPx =
-      stageWidth > 0 ? msToX(cp.timestamp_ms, 0, durationMs, stageWidth) : 0}
-    {@const leftPct =
-      durationMs > 0
-        ? Math.max(0, Math.min(100, (cp.timestamp_ms / durationMs) * 100))
-        : 0}
-    <span
-      class="overview-cp-tick"
-      class:is-dimmed={isOffline}
-      style:left={stageWidth > 0 ? `${xPx}px` : `${leftPct}%`}
-      aria-hidden="true"
-    ></span>
-  {/each}
+    {#each checkpoints as cp (cp.id)}
+      {@const xPx =
+        stageWidth > 0 ? msToX(cp.timestamp_ms, 0, durationMs, stageWidth) : 0}
+      {@const leftPct =
+        durationMs > 0
+          ? Math.max(0, Math.min(100, (cp.timestamp_ms / durationMs) * 100))
+          : 0}
+      <span
+        class="overview-cp-tick"
+        class:is-dimmed={isOffline}
+        style:left={stageWidth > 0 ? `${xPx}px` : `${leftPct}%`}
+        aria-hidden="true"
+      ></span>
+    {/each}
 
-  {#if isZoomed}
+    {#if durationMs > 0}
+      <div
+        class="overview-playhead"
+        class:is-dimmed={isOffline}
+        style:left="{playheadPct}%"
+        aria-hidden="true"
+      ></div>
+    {/if}
+  </div>
+
+  {#if showLens}
     <div
       class="viewport-lens"
       class:is-dimmed={isOffline}
@@ -307,54 +437,58 @@
       {#if canResize}
         <div
           class="viewport-lens-handle is-start"
+          class:at-edge={lensLeftPct <= 0}
           class:is-resizing={resizeEdge === 'start'}
           role="slider"
           tabindex="0"
           aria-label="Resize viewport start"
           aria-valuemin={0}
-          aria-valuemax={Math.round(Math.max(0, zoomEndMs - minWindowMs))}
+          aria-valuemax={Math.round(
+            Math.max(0, zoomEndMs - effectiveMinWindowMs),
+          )}
           aria-valuenow={Math.round(zoomStartMs)}
+          aria-valuetext={formatTimecode(zoomStartMs)}
           onpointerdown={(event) => handleResizeStart(event, 'start')}
           onpointermove={handleResizeMove}
           onpointerup={handleResizeEnd}
           onpointercancel={handleResizeEnd}
           onlostpointercapture={handleResizeEnd}
+          onkeydown={(event) => handleResizeKeyDown(event, 'start')}
         ></div>
         <div
           class="viewport-lens-handle is-end"
+          class:at-edge={lensLeftPct + lensWidthPct >= 100}
           class:is-resizing={resizeEdge === 'end'}
           role="slider"
           tabindex="0"
           aria-label="Resize viewport end"
           aria-valuemin={Math.round(
-            Math.min(safeDurationMs, zoomStartMs + minWindowMs),
+            Math.min(safeDurationMs, zoomStartMs + effectiveMinWindowMs),
           )}
           aria-valuemax={Math.round(safeDurationMs)}
           aria-valuenow={Math.round(zoomEndMs)}
+          aria-valuetext={formatTimecode(zoomEndMs)}
           onpointerdown={(event) => handleResizeStart(event, 'end')}
           onpointermove={handleResizeMove}
           onpointerup={handleResizeEnd}
           onpointercancel={handleResizeEnd}
           onlostpointercapture={handleResizeEnd}
+          onkeydown={(event) => handleResizeKeyDown(event, 'end')}
         ></div>
       {/if}
     </div>
   {/if}
-
-  {#if durationMs > 0}
-    <div
-      class="overview-playhead"
-      class:is-dimmed={isOffline}
-      style:left="{playheadPct}%"
-      aria-hidden="true"
-    ></div>
-  {/if}
 </div>
 
 <style>
-  .overview-scrubber {
+  .overview-scrubber-wrap {
     height: 44px;
     flex: none;
+    position: relative;
+  }
+
+  .overview-scrubber {
+    height: 100%;
     position: relative;
     overflow: hidden;
     background: var(--color-surface-panel);
@@ -418,8 +552,16 @@
     left: -4px;
   }
 
+  .viewport-lens-handle.is-start.at-edge {
+    left: 0;
+  }
+
   .viewport-lens-handle.is-end {
     right: -4px;
+  }
+
+  .viewport-lens-handle.is-end.at-edge {
+    right: 0;
   }
 
   .viewport-lens-handle::after {
@@ -453,10 +595,6 @@
   .viewport-lens-handle:focus-visible {
     outline: 2px solid var(--color-accent-primary);
     outline-offset: -2px;
-  }
-
-  .viewport-lens.is-dimmed .viewport-lens-handle {
-    display: none;
   }
 
   .overview-playhead {

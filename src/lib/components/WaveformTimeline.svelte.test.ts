@@ -1184,9 +1184,34 @@ describe('WaveformTimeline', () => {
     expect(ticksBefore[0]).toBe('00:00.0');
     expect(ticksBefore[ticksBefore.length - 1]).toBe('02:13.3');
 
-    // Drag the right handle from the lens edge (~667px) to the far right
-    // (1000px => 200,000ms). The start edge stays anchored at 0 while the
-    // window expands to the full duration.
+    // Drag the left handle to 250px (50,000ms). The window becomes
+    // [50,000, 133,333] so both start and anchored end are verifiable.
+    const startHandle = target.querySelector<HTMLElement>(
+      '.viewport-lens-handle.is-start',
+    )!;
+    dispatchPointer(startHandle, 'pointerdown', {
+      button: 0,
+      buttons: 1,
+      clientX: 0,
+    });
+    dispatchPointer(startHandle, 'pointermove', {
+      button: 0,
+      buttons: 1,
+      clientX: 250,
+    });
+    dispatchPointer(startHandle, 'pointerup', {
+      button: 0,
+      buttons: 0,
+      clientX: 250,
+    });
+
+    const ticksMid = readTicks();
+    expect(ticksMid[0]).toBe('00:50.0');
+    expect(ticksMid[ticksMid.length - 1]).toBe('02:13.3');
+
+    // Drag the right handle out to full duration (1000px => 200,000ms) and back
+    // inward to 750px (150,000ms) within a single hold: the handle stays
+    // mounted while the drag is active.
     const endHandle = target.querySelector<HTMLElement>(
       '.viewport-lens-handle.is-end',
     )!;
@@ -1200,15 +1225,79 @@ describe('WaveformTimeline', () => {
       buttons: 1,
       clientX: 1000,
     });
+    expect(endHandle.isConnected).toBe(true);
+    expect(readTicks()[0]).toBe('00:50.0');
+    expect(readTicks()[readTicks().length - 1]).toBe('03:20.0');
+
+    dispatchPointer(endHandle, 'pointermove', {
+      button: 0,
+      buttons: 1,
+      clientX: 750,
+    });
     dispatchPointer(endHandle, 'pointerup', {
       button: 0,
       buttons: 0,
-      clientX: 1000,
+      clientX: 750,
     });
 
     const ticksAfter = readTicks();
-    expect(ticksAfter[0]).toBe('00:00.0');
-    expect(ticksAfter[ticksAfter.length - 1]).toBe('03:20.0');
+    expect(ticksAfter[0]).toBe('00:50.0');
+    expect(ticksAfter[ticksAfter.length - 1]).toBe('02:30.0');
     expect(onSeek).not.toHaveBeenCalled();
+  });
+
+  it('does not drift the anchored edge when dragging past max zoom on a track longer than 48s', () => {
+    mountTimeline({ durationMs: 200_000, positionMs: 0 });
+
+    const zoomInBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Zoom in waveform"]',
+    )!;
+    zoomInBtn.click();
+    flushSync();
+
+    const overview = target.querySelector<HTMLElement>('.overview-scrubber')!;
+    vi.spyOn(overview, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 44,
+      width: 1000,
+      height: 44,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    const readTicks = () =>
+      Array.from(target.querySelectorAll<HTMLElement>('.ruler-tick')).map(
+        (el) => el.textContent?.trim(),
+      );
+
+    // Track is 200s => maxZoom is 32x => minWindow is 6,250ms.
+    // Drag the left handle repeatedly past endMs - 6,250ms (667px -> ~133.3s).
+    const startHandle = target.querySelector<HTMLElement>(
+      '.viewport-lens-handle.is-start',
+    )!;
+    dispatchPointer(startHandle, 'pointerdown', {
+      button: 0,
+      buttons: 1,
+      clientX: 0,
+    });
+    for (let i = 0; i < 4; i++) {
+      dispatchPointer(startHandle, 'pointermove', {
+        button: 0,
+        buttons: 1,
+        clientX: 660,
+      });
+    }
+    dispatchPointer(startHandle, 'pointerup', {
+      button: 0,
+      buttons: 0,
+      clientX: 660,
+    });
+
+    const ticks = readTicks();
+    expect(ticks[0]).toBe('02:07.0');
+    expect(ticks[ticks.length - 1]).toBe('02:13.3');
   });
 });
