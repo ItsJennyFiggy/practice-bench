@@ -941,6 +941,8 @@
           {beatGridVisible}
           onSeek={(ms) => void handleSeek(ms)}
           onSelectCheckpoint={(cp) => void handleSelectCheckpoint(cp)}
+          onUpdateCheckpoint={(checkpointId, patch) =>
+            workspace.handleUpdateCheckpoint(checkpointId, patch)}
           onHoverTimeChange={(ms) => {
             hoverTimeMs = ms;
           }}

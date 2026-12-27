@@ -15,6 +15,19 @@
     zoomStep,
   } from '../waveform-math';
   import OverviewScrubber from './OverviewScrubber.svelte';
+  import type { CheckpointPatch } from './CheckpointsPanel.svelte';
+
+  const CHECKPOINT_DRAG_THRESHOLD_PX = 4;
+
+  interface CheckpointDragState {
+    checkpointId: string;
+    trackId: string | null;
+    pointerId: number;
+    startClientX: number;
+    originalMs: number;
+    previewMs: number;
+    dragging: boolean;
+  }
 
   interface Props {
     trackId?: string | null;
@@ -29,6 +42,10 @@
     beatGridVisible?: boolean;
     onSeek: (positionMs: number) => void;
     onSelectCheckpoint: (checkpoint: Checkpoint) => void;
+    onUpdateCheckpoint?: (
+      checkpointId: string,
+      patch: CheckpointPatch,
+    ) => Promise<void> | void;
     onHoverTimeChange?: (hoverMs: number | null) => void;
   }
 
@@ -45,6 +62,7 @@
     beatGridVisible = false,
     onSeek,
     onSelectCheckpoint,
+    onUpdateCheckpoint,
     onHoverTimeChange,
   }: Props = $props();
 
@@ -54,6 +72,8 @@
   let canvasEl = $state<HTMLCanvasElement | null>(null);
   let stageWidth = $state(0);
   let scrubbingPointerId: number | null = null;
+  let checkpointDrag = $state<CheckpointDragState | null>(null);
+  let suppressClickForId: string | null = null;
   let lastTrackId: string | null = null;
   let wheelZoomAccum = 0;
   let wheelZoomResetTimer: ReturnType<typeof setTimeout> | null = null;
@@ -61,6 +81,10 @@
   let safeDurationMs = $derived(
     Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0,
   );
+  let canDragCheckpoints = $derived(
+    !isOffline && safeDurationMs > 0 && onUpdateCheckpoint !== undefined,
+  );
+  let isDraggingCheckpoint = $derived(checkpointDrag?.dragging ?? false);
   let maxZoom = $derived(effectiveMaxZoom(safeDurationMs));
   let viewport = $derived(
     computeViewportWindow(safeDurationMs, zoomFactor, centerMs),
@@ -321,6 +345,203 @@
     }
   }
 
+  function effectiveCheckpointMs(cp: Checkpoint): number {
+    if (
+      checkpointDrag !== null &&
+      checkpointDrag.dragging &&
+      checkpointDrag.checkpointId === cp.id
+    ) {
+      return checkpointDrag.previewMs;
+    }
+    return cp.timestamp_ms;
+  }
+
+  function releaseFlagCapture(
+    target: EventTarget | null,
+    pointerId: number,
+  ): void {
+    const el = target as HTMLElement | null;
+    if (typeof el?.releasePointerCapture === 'function') {
+      try {
+        if (
+          typeof el.hasPointerCapture !== 'function' ||
+          el.hasPointerCapture(pointerId)
+        ) {
+          el.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // Ignore in synthetic test environments.
+      }
+    }
+  }
+
+  function cancelCheckpointDrag(
+    target?: EventTarget | null,
+    pointerId?: number,
+  ): void {
+    const active = checkpointDrag;
+    if (!active) {
+      return;
+    }
+    if (active.dragging) {
+      suppressClickForId = active.checkpointId;
+    }
+    checkpointDrag = null;
+    if (target !== undefined && pointerId !== undefined) {
+      releaseFlagCapture(target, pointerId);
+    }
+  }
+
+  $effect(() => {
+    const active = checkpointDrag;
+    if (!active) {
+      return;
+    }
+    if (
+      isOffline ||
+      safeDurationMs <= 0 ||
+      !onUpdateCheckpoint ||
+      trackId !== active.trackId ||
+      !checkpoints.some((cp) => cp.id === active.checkpointId)
+    ) {
+      checkpointDrag = null;
+    }
+  });
+
+  $effect(() => {
+    if (checkpointDrag === null || typeof window === 'undefined') {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      cancelCheckpointDrag();
+    };
+    window.addEventListener('keydown', handleKeyDown, { capture: true });
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, { capture: true });
+    };
+  });
+
+  function handleFlagPointerDown(event: PointerEvent, cp: Checkpoint): void {
+    // Stop propagation so dragging a checkpoint flag never triggers timeline scrubbing.
+    event.stopPropagation();
+    suppressClickForId = null;
+    if (event.button !== 0 || !canDragCheckpoints) {
+      return;
+    }
+    event.preventDefault();
+    checkpointDrag = {
+      checkpointId: cp.id,
+      trackId,
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      originalMs: cp.timestamp_ms,
+      previewMs: cp.timestamp_ms,
+      dragging: false,
+    };
+    const target = event.currentTarget as HTMLElement | null;
+    if (typeof target?.setPointerCapture === 'function') {
+      try {
+        target.setPointerCapture(event.pointerId);
+      } catch {
+        // Ignore in synthetic test environments.
+      }
+    }
+  }
+
+  function handleFlagPointerMove(event: PointerEvent): void {
+    const active = checkpointDrag;
+    if (!active || event.pointerId !== active.pointerId) {
+      return;
+    }
+    event.stopPropagation();
+    if (!canDragCheckpoints || (event.buttons & 1) === 0) {
+      cancelCheckpointDrag(event.currentTarget, event.pointerId);
+      return;
+    }
+    const deltaPx = event.clientX - active.startClientX;
+    if (!active.dragging && Math.abs(deltaPx) < CHECKPOINT_DRAG_THRESHOLD_PX) {
+      return;
+    }
+    const rect = stageEl?.getBoundingClientRect();
+    const width = rect?.width || stageWidth;
+    const span = viewport.endMs - viewport.startMs;
+    if (width <= 0 || span <= 0) {
+      return;
+    }
+    const rawMs = active.originalMs + (deltaPx / width) * span;
+    const previewMs = Math.round(
+      Math.max(viewport.startMs, Math.min(viewport.endMs, rawMs)),
+    );
+    checkpointDrag = {
+      ...active,
+      dragging: true,
+      previewMs,
+    };
+  }
+
+  function handleFlagPointerUp(event: PointerEvent, cp: Checkpoint): void {
+    const active = checkpointDrag;
+    if (!active || event.pointerId !== active.pointerId) {
+      return;
+    }
+    event.stopPropagation();
+    const wasDragging = active.dragging;
+    const finalMs = active.previewMs;
+    const originalMs = active.originalMs;
+    if (wasDragging) {
+      suppressClickForId = active.checkpointId;
+    }
+    checkpointDrag = null;
+    releaseFlagCapture(event.currentTarget, event.pointerId);
+    if (!wasDragging || !onUpdateCheckpoint) {
+      return;
+    }
+    const latest =
+      checkpoints.find((item) => item.id === active.checkpointId) ?? cp;
+    if (finalMs === originalMs || finalMs === latest.timestamp_ms) {
+      return;
+    }
+    void Promise.resolve(
+      onUpdateCheckpoint(latest.id, {
+        name: latest.name,
+        timestampMs: finalMs,
+        bpmOverride: latest.bpm_override,
+        countInBeats: latest.count_in_beats,
+        cueDuringPlayback: latest.cue_during_playback,
+      }),
+    ).catch(() => {});
+  }
+
+  function handleFlagPointerCancel(event: PointerEvent): void {
+    if (!checkpointDrag || event.pointerId !== checkpointDrag.pointerId) {
+      return;
+    }
+    event.stopPropagation();
+    cancelCheckpointDrag(event.currentTarget, event.pointerId);
+  }
+
+  function handleFlagLostPointerCapture(event: PointerEvent): void {
+    if (!checkpointDrag || event.pointerId !== checkpointDrag.pointerId) {
+      return;
+    }
+    cancelCheckpointDrag();
+  }
+
+  function handleFlagClick(event: MouseEvent, cp: Checkpoint): void {
+    if (suppressClickForId === cp.id) {
+      suppressClickForId = null;
+      if (event.detail > 0) {
+        return;
+      }
+    }
+    onSelectCheckpoint(cp);
+  }
+
   function pctInWindow(ms: number): number {
     const span = viewport.endMs - viewport.startMs;
     if (span <= 0) {
@@ -349,13 +570,22 @@
     {/each}
   </div>
 
-  <div class="checkpoint-lane" aria-label="Checkpoint lane">
+  <div
+    class="checkpoint-lane"
+    class:is-dragging={isDraggingCheckpoint}
+    aria-label="Checkpoint lane"
+  >
     {#each visibleCheckpoints as cp, visibleIdx (cp.id)}
       {@const cpIndex = checkpoints.findIndex((item) => item.id === cp.id)}
       {@const isActive = cp.id === activeCheckpointId}
+      {@const isDragging =
+        checkpointDrag !== null &&
+        checkpointDrag.dragging &&
+        checkpointDrag.checkpointId === cp.id}
+      {@const displayMs = effectiveCheckpointMs(cp)}
       {@const xPx =
         stageWidth > 0
-          ? msToX(cp.timestamp_ms, viewport.startMs, viewport.endMs, stageWidth)
+          ? msToX(displayMs, viewport.startMs, viewport.endMs, stageWidth)
           : 0}
       {@const clampedLeftPx = Math.min(
         Math.max(0, xPx),
@@ -365,7 +595,7 @@
       {@const nextPx =
         nextCp && stageWidth > 0
           ? msToX(
-              nextCp.timestamp_ms,
+              effectiveCheckpointMs(nextCp),
               viewport.startMs,
               viewport.endMs,
               stageWidth,
@@ -384,18 +614,25 @@
               ),
             )
           : 120}
-      {@const leftPct = pctInWindow(cp.timestamp_ms)}
+      {@const leftPct = pctInWindow(displayMs)}
       <button
         type="button"
         class="lane-flag tabular-nums"
         class:is-active={isActive}
+        class:is-draggable={canDragCheckpoints}
+        class:is-dragging={isDragging}
         aria-current={isActive ? 'true' : undefined}
         style:left={stageWidth > 0
           ? `${clampedLeftPx}px`
           : `${Math.min(92, leftPct)}%`}
         style:max-width="{flagMaxWidthPx}px"
-        title="{cpIndex + 1} · {cp.name} ({formatTimecode(cp.timestamp_ms)})"
-        onclick={() => onSelectCheckpoint(cp)}
+        title="{cpIndex + 1} · {cp.name} ({formatTimecode(displayMs)})"
+        onpointerdown={(event) => handleFlagPointerDown(event, cp)}
+        onpointermove={handleFlagPointerMove}
+        onpointerup={(event) => handleFlagPointerUp(event, cp)}
+        onpointercancel={handleFlagPointerCancel}
+        onlostpointercapture={handleFlagLostPointerCapture}
+        onclick={(event) => handleFlagClick(event, cp)}
       >
         {cpIndex + 1}
         {cp.name}
@@ -472,11 +709,16 @@
     {/each}
 
     {#each visibleCheckpoints as cp (cp.id)}
+      {@const isDragging =
+        checkpointDrag !== null &&
+        checkpointDrag.dragging &&
+        checkpointDrag.checkpointId === cp.id}
       <div
         class="checkpoint-hairline"
         class:is-active={cp.id === activeCheckpointId}
+        class:is-dragging={isDragging}
         class:is-dimmed={isOffline}
-        style:left="{pctInWindow(cp.timestamp_ms)}%"
+        style:left="{pctInWindow(effectiveCheckpointMs(cp))}%"
         aria-hidden="true"
       ></div>
     {/each}
@@ -576,6 +818,10 @@
     align-items: center;
   }
 
+  .checkpoint-lane.is-dragging {
+    cursor: grabbing;
+  }
+
   .lane-flag {
     position: absolute;
     height: 18px;
@@ -591,6 +837,19 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     cursor: pointer;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .lane-flag.is-draggable {
+    cursor: grab;
+  }
+
+  .lane-flag.is-dragging {
+    cursor: grabbing;
+    z-index: 4;
+    box-shadow: 0 0 0 1px var(--color-accent-primary);
   }
 
   .lane-flag.is-active {
@@ -673,6 +932,11 @@
 
   .checkpoint-hairline.is-active {
     opacity: 0.9;
+  }
+
+  .checkpoint-hairline.is-dragging {
+    opacity: 1;
+    z-index: 4;
   }
 
   .cue-tick-line.is-dimmed,

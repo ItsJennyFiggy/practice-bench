@@ -39,6 +39,7 @@ describe('WaveformTimeline', () => {
   ) {
     const onSeek = vi.fn();
     const onSelectCheckpoint = vi.fn();
+    const onUpdateCheckpoint = vi.fn();
     const onHoverTimeChange = vi.fn();
     mounted = mount(WaveformTimeline, {
       target,
@@ -57,6 +58,7 @@ describe('WaveformTimeline', () => {
         theme: 'dark',
         onSeek,
         onSelectCheckpoint,
+        onUpdateCheckpoint,
         onHoverTimeChange,
         ...props,
       },
@@ -76,7 +78,13 @@ describe('WaveformTimeline', () => {
       y: 0,
       toJSON: () => ({}),
     });
-    return { onSeek, onSelectCheckpoint, onHoverTimeChange, stage };
+    return {
+      onSeek,
+      onSelectCheckpoint,
+      onUpdateCheckpoint,
+      onHoverTimeChange,
+      stage,
+    };
   }
 
   beforeEach(() => {
@@ -534,5 +542,326 @@ describe('WaveformTimeline', () => {
 
     expect(target.querySelectorAll('.cue-tick-line')).toHaveLength(4);
     expect(target.querySelectorAll('.beat-grid-tick-line')).toHaveLength(4);
+  });
+
+  function dispatchPointer(
+    el: Element,
+    type: string,
+    init: PointerEventInit,
+  ): void {
+    el.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 1,
+        ...init,
+      }),
+    );
+    flushSync();
+  }
+
+  it('selects a checkpoint without updating when pointer movement stays under 4px', async () => {
+    const { onSeek, onSelectCheckpoint, onUpdateCheckpoint } = mountTimeline();
+    const flag = target.querySelectorAll<HTMLButtonElement>('.lane-flag')[1];
+
+    dispatchPointer(flag, 'pointerdown', {
+      button: 0,
+      buttons: 1,
+      clientX: 500,
+    });
+    dispatchPointer(flag, 'pointermove', {
+      button: 0,
+      buttons: 1,
+      clientX: 503,
+    });
+    dispatchPointer(flag, 'pointerup', {
+      button: 0,
+      buttons: 0,
+      clientX: 503,
+    });
+    flag.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }),
+    );
+    flushSync();
+
+    expect(onSelectCheckpoint).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'cp2', name: 'Bridge' }),
+    );
+    await vi.waitFor(() => {
+      expect(onUpdateCheckpoint).not.toHaveBeenCalled();
+      expect(onSeek).not.toHaveBeenCalled();
+    });
+  });
+
+  it('previews a checkpoint drag with zero updates during move and commits once on release', async () => {
+    const { onSeek, onSelectCheckpoint, onUpdateCheckpoint } = mountTimeline({
+      durationMs: 200_001,
+      checkpoints: [
+        makeCheckpoint('cp1', 'Intro', 0),
+        makeCheckpoint('cp2', 'Bridge', 100_000, {
+          bpm_override: 96,
+          count_in_beats: 8,
+          cue_during_playback: true,
+        }),
+      ],
+    });
+    const flag = target.querySelectorAll<HTMLButtonElement>('.lane-flag')[1];
+    const hairline = target.querySelectorAll<HTMLElement>(
+      '.checkpoint-hairline',
+    )[1];
+
+    dispatchPointer(flag, 'pointerdown', {
+      button: 0,
+      buttons: 1,
+      clientX: 500,
+    });
+    dispatchPointer(flag, 'pointermove', {
+      button: 0,
+      buttons: 1,
+      clientX: 750,
+    });
+
+    // 100_000 + (250 / 1000) * 200_001 = 150_000.25 -> rounded to 150_000.
+    expect(flag.classList.contains('is-dragging')).toBe(true);
+    expect(hairline.classList.contains('is-dragging')).toBe(true);
+    expect(hairline.style.left).not.toBe('50%');
+    expect(parseFloat(flag.style.left)).toBeCloseTo(75, 0);
+    expect(parseFloat(hairline.style.left)).toBeCloseTo(75, 0);
+    await vi.waitFor(() => {
+      expect(onUpdateCheckpoint).not.toHaveBeenCalled();
+      expect(onSeek).not.toHaveBeenCalled();
+    });
+
+    dispatchPointer(flag, 'pointerup', {
+      button: 0,
+      buttons: 0,
+      clientX: 750,
+    });
+    // Trailing browser click after a drag must not jump/select the checkpoint.
+    flag.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }),
+    );
+    flushSync();
+
+    expect(flag.classList.contains('is-dragging')).toBe(false);
+    expect(onUpdateCheckpoint).toHaveBeenCalledTimes(1);
+    expect(onUpdateCheckpoint).toHaveBeenCalledWith('cp2', {
+      name: 'Bridge',
+      timestampMs: 150_000,
+      bpmOverride: 96,
+      countInBeats: 8,
+      cueDuringPlayback: true,
+    });
+    await vi.waitFor(() => {
+      expect(onSelectCheckpoint).not.toHaveBeenCalled();
+    });
+  });
+
+  it.each([
+    { label: 'before timeline start', endX: -200, expectedMs: 0 },
+    { label: 'past timeline end', endX: 1500, expectedMs: 200_000 },
+  ])('clamps dragged checkpoint timestamp $label', ({ endX, expectedMs }) => {
+    const { onUpdateCheckpoint } = mountTimeline();
+    const flag = target.querySelectorAll<HTMLButtonElement>('.lane-flag')[1];
+
+    dispatchPointer(flag, 'pointerdown', {
+      button: 0,
+      buttons: 1,
+      clientX: 500,
+    });
+    dispatchPointer(flag, 'pointermove', {
+      button: 0,
+      buttons: 1,
+      clientX: endX,
+    });
+    dispatchPointer(flag, 'pointerup', {
+      button: 0,
+      buttons: 0,
+      clientX: endX,
+    });
+
+    expect(onUpdateCheckpoint).toHaveBeenCalledTimes(1);
+    expect(onUpdateCheckpoint).toHaveBeenCalledWith(
+      'cp2',
+      expect.objectContaining({ timestampMs: expectedMs }),
+    );
+  });
+
+  it('does not commit when dragged back to its original timestamp', async () => {
+    const { onUpdateCheckpoint } = mountTimeline();
+    const flag = target.querySelectorAll<HTMLButtonElement>('.lane-flag')[1];
+
+    dispatchPointer(flag, 'pointerdown', {
+      button: 0,
+      buttons: 1,
+      clientX: 500,
+    });
+    dispatchPointer(flag, 'pointermove', {
+      button: 0,
+      buttons: 1,
+      clientX: 700,
+    });
+    // Positive control: drag actually engaged and moved preview.
+    expect(flag.classList.contains('is-dragging')).toBe(true);
+    expect(parseFloat(flag.style.left)).toBeCloseTo(70, 0);
+
+    dispatchPointer(flag, 'pointermove', {
+      button: 0,
+      buttons: 1,
+      clientX: 500,
+    });
+    dispatchPointer(flag, 'pointerup', {
+      button: 0,
+      buttons: 0,
+      clientX: 500,
+    });
+
+    expect(flag.classList.contains('is-dragging')).toBe(false);
+    await vi.waitFor(() => {
+      expect(onUpdateCheckpoint).not.toHaveBeenCalled();
+    });
+  });
+
+  it.each([
+    {
+      label: 'Escape keydown',
+      cancel: () => {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      },
+    },
+    {
+      label: 'pointercancel',
+      cancel: (flag: HTMLButtonElement) => {
+        dispatchPointer(flag, 'pointercancel', { button: 0, buttons: 0 });
+      },
+    },
+    {
+      label: 'lostpointercapture',
+      cancel: (flag: HTMLButtonElement) => {
+        dispatchPointer(flag, 'lostpointercapture', { button: 0, buttons: 0 });
+      },
+    },
+    {
+      label: 'released primary button during move',
+      cancel: (flag: HTMLButtonElement) => {
+        dispatchPointer(flag, 'pointermove', {
+          button: 0,
+          buttons: 0,
+          clientX: 800,
+        });
+      },
+    },
+  ])(
+    'reverts preview without committing when drag is cancelled by $label',
+    async ({ cancel }) => {
+      const { onUpdateCheckpoint } = mountTimeline();
+      const flag = target.querySelectorAll<HTMLButtonElement>('.lane-flag')[1];
+      const hairline = target.querySelectorAll<HTMLElement>(
+        '.checkpoint-hairline',
+      )[1];
+      const initialFlagLeft = flag.style.left;
+      const initialHairlineLeft = hairline.style.left;
+
+      dispatchPointer(flag, 'pointerdown', {
+        button: 0,
+        buttons: 1,
+        clientX: 500,
+      });
+      dispatchPointer(flag, 'pointermove', {
+        button: 0,
+        buttons: 1,
+        clientX: 750,
+      });
+      expect(flag.classList.contains('is-dragging')).toBe(true);
+      expect(parseFloat(hairline.style.left)).toBeCloseTo(75, 0);
+
+      cancel(flag);
+      flushSync();
+
+      expect(flag.classList.contains('is-dragging')).toBe(false);
+      expect(flag.style.left).toBe(initialFlagLeft);
+      expect(hairline.style.left).toBe(initialHairlineLeft);
+      await vi.waitFor(() => {
+        expect(onUpdateCheckpoint).not.toHaveBeenCalled();
+      });
+    },
+  );
+
+  it('ignores non-primary button presses on checkpoint flags', async () => {
+    const { onUpdateCheckpoint } = mountTimeline();
+    const flag = target.querySelectorAll<HTMLButtonElement>('.lane-flag')[1];
+    const initialLeft = flag.style.left;
+
+    dispatchPointer(flag, 'pointerdown', {
+      button: 2,
+      buttons: 2,
+      clientX: 500,
+    });
+    dispatchPointer(flag, 'pointermove', {
+      button: 2,
+      buttons: 2,
+      clientX: 750,
+    });
+    expect(flag.classList.contains('is-dragging')).toBe(false);
+    expect(flag.style.left).toBe(initialLeft);
+
+    dispatchPointer(flag, 'pointerup', {
+      button: 2,
+      buttons: 0,
+      clientX: 750,
+    });
+    await vi.waitFor(() => {
+      expect(onUpdateCheckpoint).not.toHaveBeenCalled();
+    });
+
+    // Positive control: primary button drag commits normally.
+    dispatchPointer(flag, 'pointerdown', {
+      button: 0,
+      buttons: 1,
+      clientX: 500,
+    });
+    dispatchPointer(flag, 'pointermove', {
+      button: 0,
+      buttons: 1,
+      clientX: 600,
+    });
+    dispatchPointer(flag, 'pointerup', {
+      button: 0,
+      buttons: 0,
+      clientX: 600,
+    });
+    expect(onUpdateCheckpoint).toHaveBeenCalledTimes(1);
+  });
+
+  it('prevents dragging checkpoint flags while offline', async () => {
+    const { onUpdateCheckpoint } = mountTimeline({ isOffline: true });
+    const flag = target.querySelectorAll<HTMLButtonElement>('.lane-flag')[1];
+
+    dispatchPointer(flag, 'pointerdown', {
+      button: 0,
+      buttons: 1,
+      clientX: 500,
+    });
+    dispatchPointer(flag, 'pointermove', {
+      button: 0,
+      buttons: 1,
+      clientX: 750,
+    });
+    expect(flag.classList.contains('is-dragging')).toBe(false);
+    dispatchPointer(flag, 'pointerup', {
+      button: 0,
+      buttons: 0,
+      clientX: 750,
+    });
+
+    await vi.waitFor(() => {
+      expect(onUpdateCheckpoint).not.toHaveBeenCalled();
+    });
   });
 });
