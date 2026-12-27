@@ -289,3 +289,212 @@ fn practice_action_rejects_non_canonical_casing() {
         );
     }
 }
+
+#[test]
+fn pedal_combo_triggers_on_held_pedal_plus_single_note_without_stray_note() {
+    let combo = MidiTrigger::pedal_combo(64, vec![60]).expect("valid pedal combo");
+    let mut matcher = matcher_with([
+        (PracticeAction::PlayPause, MidiTrigger::Note(60)),
+        (PracticeAction::LoopToggle, combo),
+    ]);
+
+    // Bare note without pedal fires the Note binding.
+    assert_eq!(
+        matcher.handle_raw(&[0x90, 60, 100], 10),
+        vec![PracticeAction::PlayPause]
+    );
+
+    // Hold sustain pedal and press note 60 -> fires PedalCombo only.
+    assert!(matcher.handle_raw(&[0xB0, 64, 127], 20).is_empty());
+    assert_eq!(
+        matcher.handle_raw(&[0x90, 60, 100], 500),
+        vec![PracticeAction::LoopToggle]
+    );
+    assert!(matcher.poll_expired(1000).is_empty());
+
+    // Release pedal -> bare note fires again.
+    assert!(matcher.handle_raw(&[0xB0, 64, 0], 1100).is_empty());
+    assert_eq!(
+        matcher.handle_raw(&[0x90, 60, 100], 1150),
+        vec![PracticeAction::PlayPause]
+    );
+}
+
+#[test]
+fn pedal_combo_chord_matches_simultaneous_within_window_and_long_held_pedal() {
+    let combo = MidiTrigger::pedal_combo(64, vec![64, 60]).expect("valid pedal combo");
+    let mut matcher = matcher_with([
+        (PracticeAction::PlayPause, MidiTrigger::Note(60)),
+        (PracticeAction::RestartCheckpoint, combo),
+    ]);
+
+    // Simultaneous within chord window.
+    assert!(matcher.handle_raw(&[0xB0, 64, 100], 100).is_empty());
+    assert!(matcher.handle_raw(&[0x90, 60, 90], 110).is_empty());
+    assert_eq!(
+        matcher.handle_raw(&[0x90, 64, 90], 150),
+        vec![PracticeAction::RestartCheckpoint]
+    );
+
+    // Pedal still held long after initial press -> second chord still matches.
+    assert!(matcher.handle_raw(&[0x90, 64, 90], 2000).is_empty());
+    assert_eq!(
+        matcher.handle_raw(&[0x90, 60, 90], 2070),
+        vec![PracticeAction::RestartCheckpoint]
+    );
+    assert!(matcher.poll_expired(2500).is_empty());
+}
+
+#[test]
+fn pedal_combo_precedence_prefers_longest_pedal_combo_over_chord_and_note() {
+    let one_note = MidiTrigger::pedal_combo(64, vec![60]).expect("1-note combo");
+    let two_note = MidiTrigger::pedal_combo(64, vec![60, 64]).expect("2-note combo");
+    let bare_chord = MidiTrigger::chord(vec![60, 64]).expect("bare chord");
+    let mut matcher = matcher_with([
+        (PracticeAction::PlayPause, MidiTrigger::Note(60)),
+        (PracticeAction::PreviousTrack, bare_chord),
+        (PracticeAction::NextTrack, one_note),
+        (PracticeAction::LoopToggle, two_note),
+    ]);
+
+    // Hold pedal, press 60 + 64 within window -> 2-note PedalCombo wins over 1-note combo & bare chord.
+    assert!(matcher.handle_raw(&[0xB0, 64, 127], 10).is_empty());
+    assert!(matcher.handle_raw(&[0x90, 60, 90], 100).is_empty());
+    assert_eq!(
+        matcher.handle_raw(&[0x90, 64, 90], 140),
+        vec![PracticeAction::LoopToggle]
+    );
+    assert!(matcher.poll_expired(500).is_empty());
+
+    // Hold pedal, press 60 alone -> after window expires, 1-note PedalCombo fires (suppressing bare Note).
+    assert!(matcher.handle_raw(&[0x90, 60, 90], 600).is_empty());
+    assert_eq!(matcher.poll_expired(681), vec![PracticeAction::NextTrack]);
+}
+
+#[test]
+fn pedal_release_drops_pending_pedal_combo_without_stray_single_note() {
+    let combo = MidiTrigger::pedal_combo(64, vec![60, 64]).expect("2-note combo");
+    let mut matcher = matcher_with([
+        (PracticeAction::PlayPause, MidiTrigger::Note(60)),
+        (PracticeAction::LoopToggle, combo),
+    ]);
+
+    assert!(matcher.handle_raw(&[0xB0, 64, 127], 10).is_empty());
+    assert!(matcher.handle_raw(&[0x90, 60, 90], 100).is_empty());
+    // Release pedal before window expires or second note arrives.
+    assert!(matcher.handle_raw(&[0xB0, 64, 0], 120).is_empty());
+    assert!(matcher.poll_expired(250).is_empty());
+}
+
+#[test]
+fn note_off_cancels_pending_pedal_combo_without_altering_plain_chord() {
+    let combo = MidiTrigger::pedal_combo(64, vec![60, 64]).expect("2-note combo");
+    let bare_chord = MidiTrigger::chord(vec![21, 22]).expect("bare chord");
+    let mut matcher = matcher_with([
+        (PracticeAction::LoopToggle, combo),
+        (PracticeAction::NextCheckpoint, bare_chord),
+    ]);
+
+    // Pedal combo: NoteOff(60) drops buffered 60 so pressing 64 does not fire.
+    assert!(matcher.handle_raw(&[0xB0, 64, 127], 10).is_empty());
+    assert!(matcher.handle_raw(&[0x90, 60, 90], 100).is_empty());
+    assert!(matcher.handle_raw(&[0x80, 60, 0], 120).is_empty());
+    assert!(matcher.handle_raw(&[0x90, 64, 90], 140).is_empty());
+
+    // Plain chord: NoteOff(21) does not cancel pending 21 (backwards compatible).
+    assert!(matcher.handle_raw(&[0xB0, 64, 0], 200).is_empty());
+    assert!(matcher.handle_raw(&[0x90, 21, 90], 300).is_empty());
+    assert!(matcher.handle_raw(&[0x80, 21, 0], 320).is_empty());
+    assert_eq!(
+        matcher.handle_raw(&[0x90, 22, 90], 340),
+        vec![PracticeAction::NextCheckpoint]
+    );
+}
+
+#[test]
+fn standalone_cc_and_pedal_combo_on_same_pedal_avoid_double_fire() {
+    let combo = MidiTrigger::pedal_combo(64, vec![60]).expect("combo");
+    let mut matcher = matcher_with([
+        (PracticeAction::NextCheckpoint, MidiTrigger::pedal(64)),
+        (PracticeAction::LoopToggle, combo),
+    ]);
+
+    // Tap pedal alone -> deferred until release, then fires standalone CC.
+    assert!(matcher.handle_raw(&[0xB0, 64, 127], 10).is_empty());
+    assert_eq!(
+        matcher.handle_raw(&[0xB0, 64, 0], 50),
+        vec![PracticeAction::NextCheckpoint]
+    );
+
+    // Hold pedal + press note -> fires PedalCombo only; releasing pedal does NOT fire CC.
+    assert!(matcher.handle_raw(&[0xB0, 64, 127], 100).is_empty());
+    assert_eq!(
+        matcher.handle_raw(&[0x90, 60, 90], 120),
+        vec![PracticeAction::LoopToggle]
+    );
+    assert!(matcher.handle_raw(&[0xB0, 64, 0], 150).is_empty());
+
+    // Subsequent pedal tap alone works again.
+    assert!(matcher.handle_raw(&[0xB0, 64, 127], 200).is_empty());
+    assert_eq!(
+        matcher.handle_raw(&[0xB0, 64, 0], 250),
+        vec![PracticeAction::NextCheckpoint]
+    );
+}
+
+#[test]
+fn multi_threshold_cc_and_pedal_combo_on_same_controller_track_thresholds_cleanly() {
+    let combo = MidiTrigger::pedal_combo_with_threshold(64, 80, vec![60]).expect("combo");
+    let mut matcher = matcher_with([
+        (
+            PracticeAction::NextCheckpoint,
+            MidiTrigger::ControlChange {
+                controller: 64,
+                threshold: 64,
+            },
+        ),
+        (PracticeAction::LoopToggle, combo),
+    ]);
+
+    // Half-press (70) crosses CC threshold 64 but not combo threshold 80; note 60 does not fire combo.
+    assert!(matcher.handle_raw(&[0xB0, 64, 70], 10).is_empty());
+    assert!(matcher.handle_raw(&[0x90, 60, 90], 20).is_empty());
+    assert_eq!(
+        matcher.handle_raw(&[0xB0, 64, 0], 30),
+        vec![PracticeAction::NextCheckpoint]
+    );
+
+    // Full press (90) fires combo, then gradual release (90 -> 70 -> 0) suppresses standalone CC.
+    assert!(matcher.handle_raw(&[0xB0, 64, 70], 100).is_empty());
+    assert!(matcher.handle_raw(&[0xB0, 64, 90], 110).is_empty());
+    assert_eq!(
+        matcher.handle_raw(&[0x90, 60, 90], 120),
+        vec![PracticeAction::LoopToggle]
+    );
+    assert!(matcher.handle_raw(&[0xB0, 64, 70], 130).is_empty());
+    assert!(matcher.handle_raw(&[0xB0, 64, 0], 140).is_empty());
+}
+
+#[test]
+fn pedal_combo_json_format_is_externally_tagged_and_preserves_legacy_variants() {
+    let combo = MidiTrigger::pedal_combo(64, vec![64, 60, 60]).expect("normalized combo");
+    assert_eq!(
+        serde_json::to_string(&combo).expect("serialize"),
+        r#"{"PedalCombo":{"controller":64,"threshold":64,"notes":[60,64]}}"#
+    );
+    assert_eq!(
+        serde_json::from_str::<MidiTrigger>(r#"{"Note":60}"#).expect("note"),
+        MidiTrigger::Note(60)
+    );
+    assert_eq!(
+        serde_json::from_str::<MidiTrigger>(r#"{"Chord":[60,64]}"#).expect("chord"),
+        MidiTrigger::Chord(vec![60, 64])
+    );
+    assert_eq!(
+        serde_json::from_str::<MidiTrigger>(
+            r#"{"ControlChange":{"controller":64,"threshold":64}}"#
+        )
+        .expect("cc"),
+        MidiTrigger::pedal(64)
+    );
+}

@@ -200,5 +200,10 @@ fn normalize_trigger(trigger: MidiTrigger) -> Option<MidiTrigger> {
                 threshold,
             },
         ),
+        MidiTrigger::PedalCombo {
+            controller,
+            threshold,
+            notes,
+        } => MidiTrigger::pedal_combo_with_threshold(controller, threshold, notes),
     }
 }

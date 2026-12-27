@@ -165,3 +165,75 @@ fn clear_pending_notes_drops_buffered_chord_input_so_it_never_dispatches() {
         vec![PracticeAction::NextCheckpoint]
     );
 }
+
+#[test]
+fn resolve_binding_specs_normalizes_pedal_combo_and_ignores_invalid_specs() {
+    let rows = vec![
+        row(
+            None,
+            "PlayPause",
+            Some(r#"{"PedalCombo":{"controller":64,"threshold":64,"notes":[64,60,64]}}"#.into()),
+            false,
+        ),
+        row(
+            None,
+            "LoopToggle",
+            Some(r#"{"PedalCombo":{"controller":64,"threshold":64,"notes":[]}}"#.into()),
+            false,
+        ),
+        row(
+            None,
+            "NextCheckpoint",
+            Some(r#"{"PedalCombo":{"controller":128,"threshold":64,"notes":[60]}}"#.into()),
+            false,
+        ),
+    ];
+
+    let resolved = resolve_binding_specs(&rows, None);
+    assert_eq!(resolved.len(), 1);
+    assert_eq!(
+        resolved.get(&PracticeAction::PlayPause),
+        Some(&MidiTrigger::pedal_combo(64, vec![60, 64]).expect("combo"))
+    );
+}
+
+#[test]
+fn clear_pending_notes_preserves_held_pedal_state_for_subsequent_pedal_combo() {
+    let mut runtime = MidiRuntime::new();
+    let mut bindings = std::collections::BTreeMap::new();
+    bindings.insert(
+        PracticeAction::LoopToggle,
+        MidiTrigger::pedal_combo(64, vec![60, 64]).expect("combo"),
+    );
+    runtime.set_bindings(bindings);
+
+    assert!(
+        runtime
+            .ingest_raw_bytes(&[0xB0, 64, 127], 10)
+            .triggered_actions
+            .is_empty()
+    );
+    assert!(
+        runtime
+            .ingest_raw_bytes(&[0x90, 60, 90], 20)
+            .triggered_actions
+            .is_empty()
+    );
+
+    // Clearing pending notes drops buffered 60 while keeping CC64 held.
+    runtime.clear_pending_notes();
+    assert!(
+        runtime
+            .ingest_raw_bytes(&[0x90, 64, 90], 40)
+            .triggered_actions
+            .is_empty()
+    );
+
+    // Positive control: fresh chord with still-held pedal matches immediately.
+    assert_eq!(
+        runtime
+            .ingest_raw_bytes(&[0x90, 60, 90], 60)
+            .triggered_actions,
+        vec![PracticeAction::LoopToggle]
+    );
+}
