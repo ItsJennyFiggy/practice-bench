@@ -1,13 +1,17 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import type { Checkpoint } from '../api';
-  import { formatTimecode, isImeConfirmKey, parseTimecodeMs } from '../format';
+  import {
+    DEFAULT_CHECKPOINT_NAME,
+    formatTimecode,
+    isImeConfirmKey,
+    parseTimecodeMs,
+  } from '../format';
   import { TapTempoTracker } from '../tap-tempo';
   import NumericScrubber from './NumericScrubber.svelte';
 
   const CUE_TOOLTIP =
     'Plays audible beats right before continuous playback reaches this checkpoint; leave off for rubato or tempo changes';
-  const DEFAULT_CHECKPOINT_NAME = 'Checkpoint';
   const MAX_COUNT_IN_BEATS = 64;
 
   export interface CheckpointPatch {
@@ -171,6 +175,7 @@
 
   function handleNamePointerDown(event: PointerEvent, cp: Checkpoint): void {
     selectDefaultOnMouseUp =
+      event.button === 0 &&
       document.activeElement !== event.currentTarget &&
       isUneditedDefaultName(cp);
   }

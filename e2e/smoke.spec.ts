@@ -90,11 +90,19 @@ test('when starting empty and importing audio, playback works and checkpoints ca
 
   const earlierCheckpointButton = checkpointRows.nth(0);
   const laterCheckpointButton = checkpointRows.nth(1);
-  await expect(earlierCheckpointButton).toContainText('1');
-  await expect(earlierCheckpointButton).toContainText('Checkpoint');
+  await expect(earlierCheckpointButton.locator('.checkpoint-badge')).toHaveText(
+    '1',
+  );
+  await expect(earlierCheckpointButton.locator('.checkpoint-name')).toHaveText(
+    'Checkpoint',
+  );
   await expect(earlierCheckpointButton).toContainText('00:00.0');
-  await expect(laterCheckpointButton).toContainText('2');
-  await expect(laterCheckpointButton).toContainText('Checkpoint');
+  await expect(laterCheckpointButton.locator('.checkpoint-badge')).toHaveText(
+    '2',
+  );
+  await expect(laterCheckpointButton.locator('.checkpoint-name')).toHaveText(
+    'Checkpoint',
+  );
   await expect(laterCheckpointButton).toContainText('00:34.2');
 
   const mainTimecode = page.locator('#main-timecode');

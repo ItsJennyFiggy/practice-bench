@@ -848,7 +848,11 @@ describe('CheckpointsPanel', () => {
     input.value = '  Chorus Drop  ';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+      }),
     );
     flushSync();
 
@@ -874,6 +878,7 @@ describe('CheckpointsPanel', () => {
       new PointerEvent('pointerdown', {
         bubbles: true,
         cancelable: true,
+        button: 0,
         pointerId: 1,
         buttons: 1,
         detail: 1,
@@ -886,16 +891,20 @@ describe('CheckpointsPanel', () => {
     const firstMouseUp = new MouseEvent('mouseup', {
       bubbles: true,
       cancelable: true,
+      button: 0,
       detail: 1,
     });
     input.dispatchEvent(firstMouseUp);
     expect(firstMouseUp.defaultPrevented).toBe(true);
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe('Checkpoint'.length);
 
     // Subsequent click while already focused is left untouched for caret placement.
     input.dispatchEvent(
       new PointerEvent('pointerdown', {
         bubbles: true,
         cancelable: true,
+        button: 0,
         pointerId: 1,
         buttons: 1,
         detail: 1,
@@ -904,10 +913,41 @@ describe('CheckpointsPanel', () => {
     const secondMouseUp = new MouseEvent('mouseup', {
       bubbles: true,
       cancelable: true,
+      button: 0,
       detail: 1,
     });
     input.dispatchEvent(secondMouseUp);
     expect(secondMouseUp.defaultPrevented).toBe(false);
+  });
+
+  it('leaves the default Checkpoint mouseup unprevented on non-primary pointer clicks', () => {
+    mountPanel({
+      checkpoints: [makeCheckpoint('cp-default', 'Checkpoint', 10_000)],
+      activeCheckpointId: 'cp-default',
+    });
+
+    const input = target.querySelector<HTMLInputElement>(
+      'input[aria-label="Checkpoint name"]',
+    ) as HTMLInputElement;
+    input.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+        pointerId: 1,
+        buttons: 2,
+        detail: 1,
+      }),
+    );
+    const rightMouseUp = new MouseEvent('mouseup', {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+      detail: 1,
+    });
+    input.dispatchEvent(rightMouseUp);
+
+    expect(rightMouseUp.defaultPrevented).toBe(false);
   });
 
   it('does not select all text when focusing a custom checkpoint name including Checkpoint 2', () => {

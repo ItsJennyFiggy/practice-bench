@@ -1,4 +1,10 @@
 /**
+ * Neutral default label assigned to newly created checkpoints; UI lists and
+ * waveform flags display the 1-based positional index alongside the name.
+ */
+export const DEFAULT_CHECKPOINT_NAME = 'Checkpoint';
+
+/**
  * Clamps `value` to `[min, max]`, falling back to `min` when non-finite.
  */
 export function clampNumeric(value: number, min: number, max: number): number {
