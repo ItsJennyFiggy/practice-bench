@@ -1,7 +1,12 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import type { Checkpoint } from '../api';
-  import { formatTimecode, isImeConfirmKey, parseTimecodeMs } from '../format';
+  import {
+    DEFAULT_CHECKPOINT_NAME,
+    formatTimecode,
+    isImeConfirmKey,
+    parseTimecodeMs,
+  } from '../format';
   import { TapTempoTracker } from '../tap-tempo';
   import NumericScrubber from './NumericScrubber.svelte';
 
@@ -52,6 +57,7 @@
   let previousExpandedId: string | null = null;
   let previousActiveId: string | null = null;
   let suppressNameBlur = false;
+  let selectDefaultOnMouseUp = false;
   let inFlightPatches: Record<string, Partial<CheckpointPatch>> = {};
 
   $effect(() => {
@@ -160,7 +166,35 @@
     expandedId = expandedId === cp.id ? null : cp.id;
   }
 
+  function isUneditedDefaultName(cp: Checkpoint): boolean {
+    return (
+      cp.name === DEFAULT_CHECKPOINT_NAME &&
+      nameDraft === DEFAULT_CHECKPOINT_NAME
+    );
+  }
+
+  function handleNamePointerDown(event: PointerEvent, cp: Checkpoint): void {
+    selectDefaultOnMouseUp =
+      event.button === 0 &&
+      document.activeElement !== event.currentTarget &&
+      isUneditedDefaultName(cp);
+  }
+
+  function handleNameFocus(event: FocusEvent, cp: Checkpoint): void {
+    if (isUneditedDefaultName(cp)) {
+      (event.currentTarget as HTMLInputElement).select();
+    }
+  }
+
+  function handleNameMouseUp(event: MouseEvent): void {
+    if (selectDefaultOnMouseUp) {
+      selectDefaultOnMouseUp = false;
+      event.preventDefault();
+    }
+  }
+
   function commitName(cp: Checkpoint): void {
+    selectDefaultOnMouseUp = false;
     if (suppressNameBlur) {
       return;
     }
@@ -316,6 +350,9 @@
                   class="editor-text-input"
                   aria-label="Checkpoint name"
                   bind:value={nameDraft}
+                  onpointerdown={(event) => handleNamePointerDown(event, cp)}
+                  onfocus={(event) => handleNameFocus(event, cp)}
+                  onmouseup={handleNameMouseUp}
                   onkeydown={(event) => handleNameKeydown(event, cp)}
                   onblur={() => commitName(cp)}
                 />

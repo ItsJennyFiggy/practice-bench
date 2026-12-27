@@ -813,4 +813,172 @@ describe('CheckpointsPanel', () => {
     target.querySelector<HTMLButtonElement>('.delete-cp-btn')?.click();
     expect(onDeleteCheckpoint).toHaveBeenCalledWith('cp2');
   });
+
+  it('numbers checkpoints dynamically by list position while preserving custom names verbatim', () => {
+    mountPanel({
+      checkpoints: [
+        makeCheckpoint('cp-early', 'Checkpoint', 5_000, { sort_order: 1 }),
+        makeCheckpoint('cp-mid', 'Checkpoint', 15_000, { sort_order: 2 }),
+        makeCheckpoint('cp-custom', 'Checkpoint 2', 40_000, { sort_order: 0 }),
+      ],
+      activeCheckpointId: 'cp-early',
+    });
+
+    const rows = Array.from(
+      target.querySelectorAll<HTMLElement>('.checkpoint-row-btn'),
+    ).map((row) => ({
+      badge: row.querySelector('.checkpoint-badge')?.textContent?.trim(),
+      name: row.querySelector('.checkpoint-name')?.textContent?.trim(),
+    }));
+
+    expect(rows).toEqual([
+      { badge: '1', name: 'Checkpoint' },
+      { badge: '2', name: 'Checkpoint' },
+      { badge: '3', name: 'Checkpoint 2' },
+    ]);
+  });
+
+  it('trims surrounding whitespace when committing an edited checkpoint name', () => {
+    const { onUpdateCheckpoint } = mountPanel();
+
+    const input = target.querySelector<HTMLInputElement>(
+      'input[aria-label="Checkpoint name"]',
+    ) as HTMLInputElement;
+    input.focus();
+    input.value = '  Chorus Drop  ';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    flushSync();
+
+    expect(onUpdateCheckpoint).toHaveBeenCalledWith('cp2', {
+      name: 'Chorus Drop',
+      timestampMs: 34_200,
+      bpmOverride: 112,
+      countInBeats: 4,
+      cueDuringPlayback: true,
+    });
+  });
+
+  it('selects the entire default Checkpoint name on initial focus and preserves selection across the opening mouse click', () => {
+    mountPanel({
+      checkpoints: [makeCheckpoint('cp-default', 'Checkpoint', 10_000)],
+      activeCheckpointId: 'cp-default',
+    });
+
+    const input = target.querySelector<HTMLInputElement>(
+      'input[aria-label="Checkpoint name"]',
+    ) as HTMLInputElement;
+    input.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        pointerId: 1,
+        buttons: 1,
+        detail: 1,
+      }),
+    );
+    input.focus();
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe('Checkpoint'.length);
+
+    const firstMouseUp = new MouseEvent('mouseup', {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      detail: 1,
+    });
+    input.dispatchEvent(firstMouseUp);
+    expect(firstMouseUp.defaultPrevented).toBe(true);
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe('Checkpoint'.length);
+
+    // Subsequent click while already focused is left untouched for caret placement.
+    input.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        pointerId: 1,
+        buttons: 1,
+        detail: 1,
+      }),
+    );
+    const secondMouseUp = new MouseEvent('mouseup', {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      detail: 1,
+    });
+    input.dispatchEvent(secondMouseUp);
+    expect(secondMouseUp.defaultPrevented).toBe(false);
+  });
+
+  it('leaves the default Checkpoint mouseup unprevented on non-primary pointer clicks', () => {
+    mountPanel({
+      checkpoints: [makeCheckpoint('cp-default', 'Checkpoint', 10_000)],
+      activeCheckpointId: 'cp-default',
+    });
+
+    const input = target.querySelector<HTMLInputElement>(
+      'input[aria-label="Checkpoint name"]',
+    ) as HTMLInputElement;
+    input.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+        pointerId: 1,
+        buttons: 2,
+        detail: 1,
+      }),
+    );
+    const rightMouseUp = new MouseEvent('mouseup', {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+      detail: 1,
+    });
+    input.dispatchEvent(rightMouseUp);
+
+    expect(rightMouseUp.defaultPrevented).toBe(false);
+  });
+
+  it('does not select all text when focusing a custom checkpoint name including Checkpoint 2', () => {
+    mountPanel({
+      checkpoints: [makeCheckpoint('cp-custom', 'Checkpoint 2', 10_000)],
+      activeCheckpointId: 'cp-custom',
+    });
+
+    const input = target.querySelector<HTMLInputElement>(
+      'input[aria-label="Checkpoint name"]',
+    ) as HTMLInputElement;
+    const selectSpy = vi.spyOn(input, 'select');
+    input.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 1,
+        buttons: 1,
+        detail: 1,
+      }),
+    );
+    input.focus();
+
+    const mouseUp = new MouseEvent('mouseup', {
+      bubbles: true,
+      cancelable: true,
+      detail: 1,
+    });
+    input.dispatchEvent(mouseUp);
+
+    expect(selectSpy).not.toHaveBeenCalled();
+    expect(mouseUp.defaultPrevented).toBe(false);
+  });
 });

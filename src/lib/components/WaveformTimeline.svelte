@@ -382,7 +382,7 @@
           ? `${clampedLeftPx}px`
           : `${Math.min(92, leftPct)}%`}
         style:max-width="{flagMaxWidthPx}px"
-        title="{cp.name} ({formatTimecode(cp.timestamp_ms)})"
+        title="{cpIndex + 1} · {cp.name} ({formatTimecode(cp.timestamp_ms)})"
         onclick={() => onSelectCheckpoint(cp)}
       >
         {cpIndex + 1}

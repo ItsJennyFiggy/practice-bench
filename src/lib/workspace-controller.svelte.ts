@@ -10,6 +10,7 @@ import type {
 import type { CheckpointPatch } from './components/CheckpointsPanel.svelte';
 import type { PendingConfirmation } from './components/ConfirmDialog.svelte';
 import { planAudioDrop, type DropTarget } from './drop-routing';
+import { DEFAULT_CHECKPOINT_NAME } from './format';
 import type { PreviewSession } from './preview-session.svelte';
 import type { LibraryStore } from './stores/library.svelte';
 import type { TransportStore } from './stores/transport.svelte';
@@ -507,10 +508,9 @@ export class WorkspaceController {
     }
     this.#clearAllErrors();
     try {
-      const count = this.checkpoints.length + 1;
       const created = await this.#library.addCheckpoint({
         trackId: this.activeTrack.id,
-        name: `Checkpoint ${count}`,
+        name: DEFAULT_CHECKPOINT_NAME,
         timestampMs: Math.max(0, Math.round(this.#getDisplayPositionMs())),
         bpmOverride: null,
         countInBeats: 4,
