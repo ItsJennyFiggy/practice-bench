@@ -19,7 +19,7 @@ export const SETTINGS_KEYS = {
   midiPreferredPort: 'midi.preferredPort',
   practiceDefaultTrackVolume: 'practice.defaultTrackVolume',
   practiceDefaultCueVolume: 'practice.defaultCueVolume',
-  waveformBeatGridVisible: 'waveform_beat_grid_visible',
+  waveformBeatGridVisible: 'waveform.beatGridVisible',
 } as const;
 
 /**

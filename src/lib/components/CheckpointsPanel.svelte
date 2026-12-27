@@ -286,7 +286,7 @@
       aria-label="Show beat grid on waveform"
       onclick={() => onToggleBeatGrid?.(!beatGridVisible)}
     >
-      <span class="tabular-nums">{beatGridVisible ? 'On' : 'Off'}</span>
+      <span>{beatGridVisible ? 'On' : 'Off'}</span>
       <span
         class="beat-grid-indicator"
         class:is-on={beatGridVisible}
@@ -584,6 +584,7 @@
   }
 
   .beat-grid-switch {
+    min-width: 56px;
     height: 24px;
     padding: 0 var(--space-sm);
     border-radius: var(--radius-sm);

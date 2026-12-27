@@ -818,9 +818,9 @@ describe('SettingsStore', () => {
 
   it.each<{ saved: Record<string, string>; label: string }>([
     { saved: {}, label: 'missing' },
-    { saved: { waveform_beat_grid_visible: 'yes' }, label: 'corrupt' },
-    { saved: { waveform_beat_grid_visible: 'TRUE' }, label: 'wrongly cased' },
-    { saved: { waveform_beat_grid_visible: '1' }, label: 'non-boolean' },
+    { saved: { 'waveform.beatGridVisible': 'yes' }, label: 'corrupt' },
+    { saved: { 'waveform.beatGridVisible': 'TRUE' }, label: 'wrongly cased' },
+    { saved: { 'waveform.beatGridVisible': '1' }, label: 'non-boolean' },
   ])(
     'keeps the beat grid overlay hidden on startup when the saved value is $label',
     async ({ saved }) => {
@@ -836,8 +836,8 @@ describe('SettingsStore', () => {
   );
 
   it.each<{ saved: Record<string, string>; expected: boolean }>([
-    { saved: { waveform_beat_grid_visible: 'true' }, expected: true },
-    { saved: { waveform_beat_grid_visible: 'false' }, expected: false },
+    { saved: { 'waveform.beatGridVisible': 'true' }, expected: true },
+    { saved: { 'waveform.beatGridVisible': 'false' }, expected: false },
   ])(
     'loads a saved beat grid overlay value of $expected on startup',
     async ({ saved, expected }) => {
@@ -858,15 +858,12 @@ describe('SettingsStore', () => {
     const store = createSettingsStore(createFakeApi({ setSetting }));
 
     await store.setWaveformBeatGridVisible(true);
-    expect(setSetting).toHaveBeenCalledWith(
-      'waveform_beat_grid_visible',
-      'true',
-    );
+    expect(setSetting).toHaveBeenCalledWith('waveform.beatGridVisible', 'true');
     expect(store.waveformBeatGridVisible).toBe(true);
 
     await store.setWaveformBeatGridVisible(false);
     expect(setSetting).toHaveBeenCalledWith(
-      'waveform_beat_grid_visible',
+      'waveform.beatGridVisible',
       'false',
     );
     expect(store.waveformBeatGridVisible).toBe(false);

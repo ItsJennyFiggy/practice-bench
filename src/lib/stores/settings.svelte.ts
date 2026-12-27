@@ -69,7 +69,8 @@ interface RunOptions {
  * - Per-field epoch & pending-write invariant: numeric setters
  *   (`setChordWindowMs`, `setDefaultTrackVolume`, `setDefaultCueVolume`)
  *   validate their input synchronously first (while `setPreferredPort`
- *   accepts `string | null`), then synchronously increment
+ *   accepts `string | null` and `setWaveformBeatGridVisible` accepts
+ *   `boolean`), then synchronously increment
  *   `#pendingWrites[field]` and clear `loading[field]` before awaiting IPC.
  *   `#committedEpochs[field]` increments only after persistence succeeds, and
  *   `#pendingWrites[field]` decrements in `finally`, so a rejected or failed
@@ -384,7 +385,7 @@ export class SettingsStore {
 
   /**
    * Persists the waveform beat-grid overlay visibility
-   * (`waveform_beat_grid_visible`) as a `'true'`/`'false'` string. Same
+   * (`waveform.beatGridVisible`) as a `'true'`/`'false'` string. Same
    * serialization and last-known-good policy as the other setters; the boolean
    * type makes synchronous validation unnecessary.
    *

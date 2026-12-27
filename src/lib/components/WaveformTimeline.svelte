@@ -451,8 +451,6 @@
 
     <div class="zero-crossing-line" aria-hidden="true"></div>
 
-    <canvas bind:this={canvasEl} class="waveform-canvas"></canvas>
-
     {#each beatGridTickPositions as tickMs, i (`${tickMs}-${i}`)}
       <div
         class="beat-grid-tick-line"
@@ -461,6 +459,8 @@
         aria-hidden="true"
       ></div>
     {/each}
+
+    <canvas bind:this={canvasEl} class="waveform-canvas"></canvas>
 
     {#each cueTickPositions as cueMs, i (`${cueMs}-${i}`)}
       <div
@@ -647,8 +647,9 @@
     z-index: 2;
   }
 
-  /* Neutral solid hairlines (DESIGN.md waveform Z-order: subtle border-strong
-     beat/time ticks), visually distinct from the amber dotted cue ticks. */
+  /* Neutral solid hairlines (DESIGN.md waveform Z-order Layer 1: subtle
+     border-strong beat/time ticks behind the waveform canvas), visually
+     distinct from the amber dotted cue ticks. */
   .beat-grid-tick-line {
     position: absolute;
     top: 0;
@@ -656,7 +657,7 @@
     border-left: 1px solid var(--color-border-strong);
     opacity: 0.35;
     pointer-events: none;
-    z-index: 2;
+    z-index: 0;
   }
 
   .checkpoint-hairline {

@@ -503,17 +503,36 @@ describe('WaveformTimeline', () => {
   });
 
   it('renders cue ticks from cue during playback regardless of the beat-grid overlay', () => {
-    mountTimeline({
-      beatGridVisible: false,
+    const props = $state({
+      trackId: 't1',
+      waveform: sampleWaveform,
+      positionMs: 40_000,
+      durationMs: 200_000,
       checkpoints: [
         makeCheckpoint('cp1', 'Intro', 0),
         makeCheckpoint('cp2', 'Bridge', 100_000, {
           cue_during_playback: true,
         }),
       ],
+      activeCheckpointId: 'cp1' as string | null,
+      trackDefaultBpm: 120 as number | null,
+      isOffline: false,
+      theme: 'dark' as 'dark' | 'light',
+      beatGridVisible: false,
+      onSeek: vi.fn(),
+      onSelectCheckpoint: vi.fn(),
+      onHoverTimeChange: vi.fn(),
     });
+    mounted = mount(WaveformTimeline, { target, props });
+    flushSync();
 
     expect(target.querySelectorAll('.cue-tick-line')).toHaveLength(4);
     expect(target.querySelectorAll('.beat-grid-tick-line')).toHaveLength(0);
+
+    props.beatGridVisible = true;
+    flushSync();
+
+    expect(target.querySelectorAll('.cue-tick-line')).toHaveLength(4);
+    expect(target.querySelectorAll('.beat-grid-tick-line')).toHaveLength(4);
   });
 });
