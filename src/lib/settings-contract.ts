@@ -19,6 +19,7 @@ export const SETTINGS_KEYS = {
   midiPreferredPort: 'midi.preferredPort',
   practiceDefaultTrackVolume: 'practice.defaultTrackVolume',
   practiceDefaultCueVolume: 'practice.defaultCueVolume',
+  waveformBeatGridVisible: 'waveform.beatGridVisible',
 } as const;
 
 /**
@@ -42,6 +43,9 @@ export const DEFAULT_CHORD_WINDOW_MS = 80;
 export const DEFAULT_TRACK_VOLUME = 1;
 export const DEFAULT_CUE_VOLUME = 0.8;
 export const DEFAULT_CLICK_SOUND: ClickSound = 'Woodblock';
+
+/** Factory default for the waveform beat-grid overlay (hidden). */
+export const DEFAULT_BEAT_GRID_VISIBLE = false;
 
 /**
  * Parses a persisted chord window. The encoding is a base-10 integer string
@@ -73,6 +77,22 @@ export function parsePreferredPort(raw: string | undefined): string | null {
   }
   const trimmed = raw.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Parses a persisted boolean flag. The encoding is the exact lowercase string
+ * `"true"` or `"false"`; anything else (missing, differently cased, padded,
+ * or hand-edited junk) returns `null` so callers fall back to the default
+ * silently.
+ */
+export function parseBooleanFlag(raw: string | undefined): boolean | null {
+  if (raw === 'true') {
+    return true;
+  }
+  if (raw === 'false') {
+    return false;
+  }
+  return null;
 }
 
 /**

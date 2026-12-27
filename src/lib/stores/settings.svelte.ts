@@ -1,12 +1,14 @@
 import * as api from '../api';
 import type { AppError } from '../api';
 import {
+  DEFAULT_BEAT_GRID_VISIBLE,
   DEFAULT_CHORD_WINDOW_MS,
   DEFAULT_CUE_VOLUME,
   DEFAULT_TRACK_VOLUME,
   MAX_CHORD_WINDOW_MS,
   MIN_CHORD_WINDOW_MS,
   SETTINGS_KEYS,
+  parseBooleanFlag,
   parseChordWindowMs,
   parsePreferredPort,
   parseVolume01,
@@ -18,7 +20,11 @@ export type SettingsStoreApi = Pick<
 >;
 
 export type SettingField =
-  'chordWindowMs' | 'preferredPort' | 'defaultTrackVolume' | 'defaultCueVolume';
+  | 'chordWindowMs'
+  | 'preferredPort'
+  | 'defaultTrackVolume'
+  | 'defaultCueVolume'
+  | 'waveformBeatGridVisible';
 
 export type SettingFieldMap<T> = Record<SettingField, T>;
 
@@ -27,6 +33,7 @@ export const DEFAULT_SETTINGS_LOADING: Readonly<SettingFieldMap<boolean>> = {
   preferredPort: false,
   defaultTrackVolume: false,
   defaultCueVolume: false,
+  waveformBeatGridVisible: false,
 };
 
 const SETTING_FIELDS: readonly SettingField[] = [
@@ -34,6 +41,7 @@ const SETTING_FIELDS: readonly SettingField[] = [
   'preferredPort',
   'defaultTrackVolume',
   'defaultCueVolume',
+  'waveformBeatGridVisible',
 ];
 
 interface RunOptions {
@@ -61,7 +69,8 @@ interface RunOptions {
  * - Per-field epoch & pending-write invariant: numeric setters
  *   (`setChordWindowMs`, `setDefaultTrackVolume`, `setDefaultCueVolume`)
  *   validate their input synchronously first (while `setPreferredPort`
- *   accepts `string | null`), then synchronously increment
+ *   accepts `string | null` and `setWaveformBeatGridVisible` accepts
+ *   `boolean`), then synchronously increment
  *   `#pendingWrites[field]` and clear `loading[field]` before awaiting IPC.
  *   `#committedEpochs[field]` increments only after persistence succeeds, and
  *   `#pendingWrites[field]` decrements in `finally`, so a rejected or failed
@@ -77,12 +86,14 @@ export class SettingsStore {
     preferredPort: 0,
     defaultTrackVolume: 0,
     defaultCueVolume: 0,
+    waveformBeatGridVisible: 0,
   };
   #pendingWrites: SettingFieldMap<number> = {
     chordWindowMs: 0,
     preferredPort: 0,
     defaultTrackVolume: 0,
     defaultCueVolume: 0,
+    waveformBeatGridVisible: 0,
   };
   #writeQueues = new Map<string, Promise<void>>();
 
@@ -90,11 +101,13 @@ export class SettingsStore {
   preferredPort = $state<string | null>(null);
   defaultTrackVolume = $state(DEFAULT_TRACK_VOLUME);
   defaultCueVolume = $state(DEFAULT_CUE_VOLUME);
+  waveformBeatGridVisible = $state(DEFAULT_BEAT_GRID_VISIBLE);
   loading = $state<SettingFieldMap<boolean>>({
     chordWindowMs: false,
     preferredPort: false,
     defaultTrackVolume: false,
     defaultCueVolume: false,
+    waveformBeatGridVisible: false,
   });
   error = $state<AppError | null>(null);
 
@@ -177,6 +190,7 @@ export class SettingsStore {
       preferredPort: false,
       defaultTrackVolume: false,
       defaultCueVolume: false,
+      waveformBeatGridVisible: false,
     };
 
     let saved: Record<string, string> = {};
@@ -218,6 +232,12 @@ export class SettingsStore {
         parseVolume01(saved[SETTINGS_KEYS.practiceDefaultCueVolume]) ??
         DEFAULT_CUE_VOLUME;
       applied.defaultCueVolume = true;
+    }
+    if (canApply('waveformBeatGridVisible')) {
+      this.waveformBeatGridVisible =
+        parseBooleanFlag(saved[SETTINGS_KEYS.waveformBeatGridVisible]) ??
+        DEFAULT_BEAT_GRID_VISIBLE;
+      applied.waveformBeatGridVisible = true;
     }
 
     return applied;
@@ -358,6 +378,32 @@ export class SettingsStore {
           this.#committedEpochs.defaultCueVolume += 1;
         } finally {
           this.#pendingWrites.defaultCueVolume -= 1;
+        }
+      }),
+    );
+  }
+
+  /**
+   * Persists the waveform beat-grid overlay visibility
+   * (`waveform.beatGridVisible`) as a `'true'`/`'false'` string. Same
+   * serialization and last-known-good policy as the other setters; the boolean
+   * type makes synchronous validation unnecessary.
+   *
+   * This is a visual-only preference: it never alters audio cue scheduling.
+   */
+  setWaveformBeatGridVisible(visible: boolean): Promise<void> {
+    this.#beginFieldWrite('waveformBeatGridVisible');
+    return this.#enqueueWrite(SETTINGS_KEYS.waveformBeatGridVisible, () =>
+      this.#run(async () => {
+        try {
+          await this.#api.setSetting(
+            SETTINGS_KEYS.waveformBeatGridVisible,
+            String(visible),
+          );
+          this.waveformBeatGridVisible = visible;
+          this.#committedEpochs.waveformBeatGridVisible += 1;
+        } finally {
+          this.#pendingWrites.waveformBeatGridVisible -= 1;
         }
       }),
     );

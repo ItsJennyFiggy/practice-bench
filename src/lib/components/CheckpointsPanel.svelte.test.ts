@@ -981,4 +981,58 @@ describe('CheckpointsPanel', () => {
     expect(selectSpy).not.toHaveBeenCalled();
     expect(mouseUp.defaultPrevented).toBe(false);
   });
+
+  it('renders the beat grid toggle with a sentence-case label reflecting its state', () => {
+    mountPanel({ beatGridVisible: false });
+
+    const label = Array.from(
+      target.querySelectorAll<HTMLSpanElement>('.beat-grid-label'),
+    ).find((el) => el.textContent?.trim() === 'Show beat grid on waveform');
+    expect(label).toBeDefined();
+
+    const offSwitch = target.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Show beat grid on waveform"]',
+    ) as HTMLButtonElement;
+    expect(offSwitch).not.toBeNull();
+    expect(offSwitch.getAttribute('aria-checked')).toBe('false');
+    expect(offSwitch.textContent).toContain('Off');
+
+    unmount(mounted!);
+    mounted = null;
+    mountPanel({ beatGridVisible: true });
+
+    const onSwitch = target.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Show beat grid on waveform"]',
+    ) as HTMLButtonElement;
+    expect(onSwitch.getAttribute('aria-checked')).toBe('true');
+    expect(onSwitch.textContent).toContain('On');
+  });
+
+  it('requests beat grid visibility changes independently of cue during playback', () => {
+    const onToggleBeatGrid = vi.fn();
+    const { onUpdateCheckpoint } = mountPanel({
+      beatGridVisible: false,
+      onToggleBeatGrid,
+    });
+
+    const beatGridSwitch = target.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Show beat grid on waveform"]',
+    ) as HTMLButtonElement;
+    beatGridSwitch.click();
+    flushSync();
+
+    expect(onToggleBeatGrid).toHaveBeenCalledTimes(1);
+    expect(onToggleBeatGrid).toHaveBeenCalledWith(true);
+    expect(onUpdateCheckpoint).not.toHaveBeenCalled();
+
+    // Positive control: the per-checkpoint cue switch still routes through
+    // onUpdateCheckpoint, so the silence above is genuine independence.
+    const cueSwitch = target.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Cue during playback"]',
+    ) as HTMLButtonElement;
+    cueSwitch.click();
+    flushSync();
+    expect(onUpdateCheckpoint).toHaveBeenCalledTimes(1);
+    expect(onToggleBeatGrid).toHaveBeenCalledTimes(1);
+  });
 });

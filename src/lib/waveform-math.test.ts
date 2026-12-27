@@ -3,6 +3,7 @@ import type { Checkpoint } from './api';
 import {
   advanceInterpolatedPosition,
   anchorZoomCenter,
+  computeBeatGridTickPositionsMs,
   computeCueTickPositionsMs,
   computeViewportWindow,
   effectiveMaxZoom,
@@ -138,6 +139,44 @@ describe('waveform math helpers', () => {
       }),
     ];
     expect(computeCueTickPositionsMs(cps, 120)).toEqual([]);
+  });
+
+  it('computes visual beat-grid ticks for cue-enabled and cue-disabled checkpoints alike', () => {
+    const cps = [
+      makeCp('cued', 10_000, { cue_during_playback: true, count_in_beats: 4 }),
+      makeCp('uncued', 20_000, {
+        cue_during_playback: false,
+        count_in_beats: 2,
+      }),
+      makeCp('no-count-in', 30_000, {
+        cue_during_playback: false,
+        count_in_beats: 0,
+      }),
+    ];
+    // 120 BPM -> 500ms per beat. The cue-disabled checkpoint still contributes
+    // its two count-in beats to the visual grid; the zero-count-in checkpoint
+    // contributes nothing.
+    expect(computeBeatGridTickPositionsMs(cps, 120)).toEqual([
+      8_000, 8_500, 9_000, 9_500, 19_000, 19_500,
+    ]);
+    // Audible cue scheduling is untouched: only the cue-enabled checkpoint.
+    expect(computeCueTickPositionsMs(cps, 120)).toEqual([
+      8_000, 8_500, 9_000, 9_500,
+    ]);
+  });
+
+  it('applies the same prior-checkpoint gap rule to visual beat-grid ticks', () => {
+    const cps = [
+      makeCp('fits', 10_000, { count_in_beats: 4 }),
+      // 4 beats at 120 BPM need 2000ms, but only 500ms follow the prior
+      // checkpoint, so this count-in is skipped for the grid exactly like it
+      // would be for audible cues.
+      makeCp('overlaps', 10_500, { count_in_beats: 4 }),
+    ];
+    expect(computeBeatGridTickPositionsMs(cps, 120)).toEqual([
+      8_000, 8_500, 9_000, 9_500,
+    ]);
+    expect(computeBeatGridTickPositionsMs(cps, null)).toEqual([]);
   });
 
   it('advances playback interpolation smoothly without overshooting large deltas or track end', () => {
