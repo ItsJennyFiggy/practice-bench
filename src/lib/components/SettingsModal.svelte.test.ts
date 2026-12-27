@@ -481,6 +481,7 @@ describe('SettingsModal', () => {
         preferredPort: false,
         defaultTrackVolume: true,
         defaultCueVolume: false,
+        waveformBeatGridVisible: false,
       },
     });
     instance.open();

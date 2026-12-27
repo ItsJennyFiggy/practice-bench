@@ -198,6 +198,13 @@
   let settingsLoading = $derived<Readonly<SettingFieldMap<boolean>>>(
     preview ? DEFAULT_SETTINGS_LOADING : settings.loading,
   );
+  // Beat-grid overlay visibility: a visual-only persisted preference. Preview
+  // fixtures carry no settings store, so preview mode keeps a local copy to
+  // keep the toggle live.
+  let previewBeatGridVisible = $state(false);
+  let beatGridVisible = $derived(
+    preview ? previewBeatGridVisible : settings.waveformBeatGridVisible,
+  );
   let showInspector = $derived(songs.length > 0 || midiMapOpen);
   let activeErrorMessage = $derived(
     preview
@@ -481,6 +488,19 @@
     if (patch.cue_volume !== undefined) {
       await settings.setDefaultCueVolume(patch.cue_volume);
     }
+  }
+
+  /**
+   * Beat-grid overlay toggle: persists the visual-only preference via the
+   * settings store. Write failures surface through the store's error state,
+   * which feeds the active error strip.
+   */
+  function handleToggleBeatGrid(visible: boolean): void {
+    if (preview) {
+      previewBeatGridVisible = visible;
+      return;
+    }
+    void settings.setWaveformBeatGridVisible(visible).catch(() => {});
   }
 
   async function handleSelectClickSound(sound: ClickSound): Promise<void> {
@@ -918,6 +938,7 @@
           trackDefaultBpm={activeTrack?.default_bpm ?? null}
           isOffline={isActiveTrackOffline}
           {theme}
+          {beatGridVisible}
           onSeek={(ms) => void handleSeek(ms)}
           onSelectCheckpoint={(cp) => void handleSelectCheckpoint(cp)}
           onHoverTimeChange={(ms) => {
@@ -963,12 +984,14 @@
             hasActiveTrack={activeTrack !== null}
             {durationMs}
             trackDefaultBpm={activeTrack?.default_bpm ?? null}
+            {beatGridVisible}
             onSelectCheckpoint={(cp) => void handleSelectCheckpoint(cp)}
             onAddCheckpoint={() => workspace.handleAddCheckpoint()}
             onUpdateCheckpoint={(checkpointId, patch) =>
               workspace.handleUpdateCheckpoint(checkpointId, patch)}
             onDeleteCheckpoint={(checkpointId) =>
               workspace.handleDeleteCheckpoint(checkpointId)}
+            onToggleBeatGrid={handleToggleBeatGrid}
           />
         {/if}
       </div>

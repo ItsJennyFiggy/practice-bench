@@ -154,12 +154,16 @@ export function getVisibleCheckpoints(
 }
 
 /**
- * Computes audible pre-cue beat timestamps (`ms`) preceding cue-enabled checkpoints,
- * mirroring Rust `schedule_playback_cues` gap checks against the prior checkpoint.
+ * Shared pre-checkpoint beat-tick math: resolves each included checkpoint's
+ * tempo (BPM override, then track default), lays out its count-in beats at
+ * `60_000 / bpm` millisecond spacing ending at the checkpoint timestamp, and
+ * skips the checkpoint when the count-in would reach before the prior
+ * checkpoint (mirroring Rust `schedule_playback_cues` gap checks).
  */
-export function computeCueTickPositionsMs(
+function computeTickPositionsMs(
   checkpoints: readonly Checkpoint[],
   trackDefaultBpm: number | null,
+  includeCheckpoint: (cp: Checkpoint) => boolean,
 ): number[] {
   if (checkpoints.length === 0) {
     return [];
@@ -174,7 +178,7 @@ export function computeCueTickPositionsMs(
   for (let i = 0; i < sorted.length; i += 1) {
     const cp = sorted[i];
     if (
-      !cp.cue_during_playback ||
+      !includeCheckpoint(cp) ||
       !Number.isFinite(cp.count_in_beats) ||
       cp.count_in_beats <= 0 ||
       cp.count_in_beats > MAX_COUNT_IN_BEATS
@@ -212,6 +216,35 @@ export function computeCueTickPositionsMs(
     }
   }
   return ticks;
+}
+
+/**
+ * Computes audible pre-cue beat timestamps (`ms`) preceding cue-enabled checkpoints,
+ * mirroring Rust `schedule_playback_cues` gap checks against the prior checkpoint.
+ */
+export function computeCueTickPositionsMs(
+  checkpoints: readonly Checkpoint[],
+  trackDefaultBpm: number | null,
+): number[] {
+  return computeTickPositionsMs(
+    checkpoints,
+    trackDefaultBpm,
+    (cp) => cp.cue_during_playback,
+  );
+}
+
+/**
+ * Computes visual beat-grid tick timestamps (`ms`) for every checkpoint with a
+ * usable count-in and tempo, regardless of `cue_during_playback`. Reuses the
+ * exact same tempo/count-in/gap math as `computeCueTickPositionsMs` so the
+ * overlay always agrees with audible cue scheduling; it is purely visual and
+ * never feeds audio cue scheduling.
+ */
+export function computeBeatGridTickPositionsMs(
+  checkpoints: readonly Checkpoint[],
+  trackDefaultBpm: number | null,
+): number[] {
+  return computeTickPositionsMs(checkpoints, trackDefaultBpm, () => true);
 }
 
 export function advanceInterpolatedPosition(

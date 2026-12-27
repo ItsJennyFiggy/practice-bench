@@ -28,6 +28,7 @@
     hasActiveTrack?: boolean;
     durationMs?: number | null;
     trackDefaultBpm?: number | null;
+    beatGridVisible?: boolean;
     onSelectCheckpoint: (checkpoint: Checkpoint) => void;
     onAddCheckpoint: () => Promise<void> | void;
     onUpdateCheckpoint: (
@@ -35,6 +36,7 @@
       patch: CheckpointPatch,
     ) => Promise<void> | void;
     onDeleteCheckpoint: (checkpointId: string) => Promise<void> | void;
+    onToggleBeatGrid?: (visible: boolean) => void;
   }
 
   let {
@@ -43,10 +45,12 @@
     hasActiveTrack = true,
     durationMs = null,
     trackDefaultBpm = null,
+    beatGridVisible = false,
     onSelectCheckpoint,
     onAddCheckpoint,
     onUpdateCheckpoint,
     onDeleteCheckpoint,
+    onToggleBeatGrid,
   }: Props = $props();
 
   const tapTempo = new TapTempoTracker();
@@ -268,6 +272,26 @@
     >
       <span class="add-cp-plus" aria-hidden="true">+</span>
       <span>Add</span>
+    </button>
+  </div>
+
+  <div class="beat-grid-row">
+    <span class="beat-grid-label">Show beat grid on waveform</span>
+    <button
+      type="button"
+      role="switch"
+      class="beat-grid-switch"
+      class:is-on={beatGridVisible}
+      aria-checked={beatGridVisible}
+      aria-label="Show beat grid on waveform"
+      onclick={() => onToggleBeatGrid?.(!beatGridVisible)}
+    >
+      <span class="tabular-nums">{beatGridVisible ? 'On' : 'Off'}</span>
+      <span
+        class="beat-grid-indicator"
+        class:is-on={beatGridVisible}
+        aria-hidden="true"
+      ></span>
     </button>
   </div>
 
@@ -533,6 +557,71 @@
     letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--color-ink-subtle);
+  }
+
+  /* Panel-level beat-grid toggle: deliberately distinct from the per-checkpoint
+     Cue during playback switch (neutral tones + square indicator vs amber +
+     round dot) so the global view preference never reads as a checkpoint field. */
+  .beat-grid-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-sm);
+    padding: var(--space-sm);
+    border-bottom: 1px solid var(--color-border-subtle);
+    flex: none;
+  }
+
+  .beat-grid-label {
+    font-family: var(--font-sans);
+    font-size: var(--text-label-md-size);
+    line-height: var(--text-label-md-line);
+    color: var(--color-ink-muted);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .beat-grid-switch {
+    height: 24px;
+    padding: 0 var(--space-sm);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border-subtle);
+    background: var(--color-surface-canvas);
+    color: var(--color-ink-muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-keycap-size);
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-sm);
+    flex: none;
+    cursor: pointer;
+    transition:
+      border-color var(--motion-state-change),
+      color var(--motion-state-change);
+  }
+
+  .beat-grid-switch.is-on {
+    border-color: var(--color-border-strong);
+    color: var(--color-ink-primary);
+  }
+
+  .beat-grid-switch:focus-visible {
+    outline: 2px solid var(--color-accent-primary);
+    outline-offset: 2px;
+  }
+
+  .beat-grid-indicator {
+    width: 8px;
+    height: 8px;
+    border-radius: var(--radius-xs);
+    background: var(--color-ink-subtle);
+  }
+
+  .beat-grid-indicator.is-on {
+    background: var(--color-ink-primary);
   }
 
   .add-cp-btn {

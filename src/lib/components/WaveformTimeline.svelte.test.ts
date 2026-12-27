@@ -15,6 +15,7 @@ function makeCheckpoint(
   id: string,
   name: string,
   timestampMs: number,
+  overrides: Partial<Checkpoint> = {},
 ): Checkpoint {
   return {
     id,
@@ -25,6 +26,7 @@ function makeCheckpoint(
     count_in_beats: 4,
     cue_during_playback: false,
     sort_order: 0,
+    ...overrides,
   };
 }
 
@@ -457,5 +459,61 @@ describe('WaveformTimeline', () => {
     } finally {
       input.remove();
     }
+  });
+
+  it('renders beat-grid ticks when the overlay is enabled even when cue during playback is off', () => {
+    mountTimeline({ beatGridVisible: true });
+
+    // Both default checkpoints have cue_during_playback: false. The checkpoint
+    // at 100s with a 4-beat count-in at 120 BPM yields grid ticks at
+    // 98.0s/98.5s/99.0s/99.5s; the one at 0s cannot fit a count-in before 0.
+    expect(target.querySelectorAll('.beat-grid-tick-line')).toHaveLength(4);
+    expect(target.querySelectorAll('.cue-tick-line')).toHaveLength(0);
+  });
+
+  it('hides beat-grid ticks when the overlay and cue during playback are both off', () => {
+    const props = $state({
+      trackId: 't1',
+      waveform: sampleWaveform,
+      positionMs: 40_000,
+      durationMs: 200_000,
+      checkpoints: [
+        makeCheckpoint('cp1', 'Intro', 0),
+        makeCheckpoint('cp2', 'Bridge', 100_000),
+      ],
+      activeCheckpointId: 'cp1' as string | null,
+      trackDefaultBpm: 120 as number | null,
+      isOffline: false,
+      theme: 'dark' as 'dark' | 'light',
+      beatGridVisible: false,
+      onSeek: vi.fn(),
+      onSelectCheckpoint: vi.fn(),
+      onHoverTimeChange: vi.fn(),
+    });
+    mounted = mount(WaveformTimeline, { target, props });
+    flushSync();
+
+    expect(target.querySelectorAll('.beat-grid-tick-line')).toHaveLength(0);
+    expect(target.querySelectorAll('.cue-tick-line')).toHaveLength(0);
+
+    // Positive control: enabling the overlay reveals the grid ticks.
+    props.beatGridVisible = true;
+    flushSync();
+    expect(target.querySelectorAll('.beat-grid-tick-line')).toHaveLength(4);
+  });
+
+  it('renders cue ticks from cue during playback regardless of the beat-grid overlay', () => {
+    mountTimeline({
+      beatGridVisible: false,
+      checkpoints: [
+        makeCheckpoint('cp1', 'Intro', 0),
+        makeCheckpoint('cp2', 'Bridge', 100_000, {
+          cue_during_playback: true,
+        }),
+      ],
+    });
+
+    expect(target.querySelectorAll('.cue-tick-line')).toHaveLength(4);
+    expect(target.querySelectorAll('.beat-grid-tick-line')).toHaveLength(0);
   });
 });

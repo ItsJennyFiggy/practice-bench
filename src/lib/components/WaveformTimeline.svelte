@@ -4,6 +4,7 @@
   import { formatTimecode } from '../format';
   import {
     anchorZoomCenter,
+    computeBeatGridTickPositionsMs,
     computeCueTickPositionsMs,
     computeViewportWindow,
     effectiveMaxZoom,
@@ -25,6 +26,7 @@
     trackDefaultBpm: number | null;
     isOffline?: boolean;
     theme?: 'dark' | 'light';
+    beatGridVisible?: boolean;
     onSeek: (positionMs: number) => void;
     onSelectCheckpoint: (checkpoint: Checkpoint) => void;
     onHoverTimeChange?: (hoverMs: number | null) => void;
@@ -40,6 +42,7 @@
     trackDefaultBpm,
     isOffline = false,
     theme = 'dark',
+    beatGridVisible = false,
     onSeek,
     onSelectCheckpoint,
     onHoverTimeChange,
@@ -69,6 +72,15 @@
     computeCueTickPositionsMs(checkpoints, trackDefaultBpm).filter(
       (ms) => ms >= viewport.startMs && ms <= viewport.endMs,
     ),
+  );
+  // Visual-only overlay: computed independently of cue_during_playback and
+  // never fed back into audio cue scheduling.
+  let beatGridTickPositions = $derived(
+    beatGridVisible
+      ? computeBeatGridTickPositionsMs(checkpoints, trackDefaultBpm).filter(
+          (ms) => ms >= viewport.startMs && ms <= viewport.endMs,
+        )
+      : [],
   );
   let rulerTicks = $derived.by(() => {
     const start = viewport.startMs;
@@ -441,6 +453,15 @@
 
     <canvas bind:this={canvasEl} class="waveform-canvas"></canvas>
 
+    {#each beatGridTickPositions as tickMs, i (`${tickMs}-${i}`)}
+      <div
+        class="beat-grid-tick-line"
+        class:is-dimmed={isOffline}
+        style:left="{pctInWindow(tickMs)}%"
+        aria-hidden="true"
+      ></div>
+    {/each}
+
     {#each cueTickPositions as cueMs, i (`${cueMs}-${i}`)}
       <div
         class="cue-tick-line"
@@ -626,6 +647,18 @@
     z-index: 2;
   }
 
+  /* Neutral solid hairlines (DESIGN.md waveform Z-order: subtle border-strong
+     beat/time ticks), visually distinct from the amber dotted cue ticks. */
+  .beat-grid-tick-line {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border-left: 1px solid var(--color-border-strong);
+    opacity: 0.35;
+    pointer-events: none;
+    z-index: 2;
+  }
+
   .checkpoint-hairline {
     position: absolute;
     top: 0;
@@ -642,6 +675,7 @@
   }
 
   .cue-tick-line.is-dimmed,
+  .beat-grid-tick-line.is-dimmed,
   .checkpoint-hairline.is-dimmed,
   .playhead-needle.is-dimmed {
     opacity: 0.3;

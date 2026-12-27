@@ -556,6 +556,7 @@ describe('SettingsStore', () => {
       chordWindowMs: true,
       defaultTrackVolume: true,
       defaultCueVolume: true,
+      waveformBeatGridVisible: true,
     });
     expect(store.preferredPort).toBe('KeyLab 61');
     expect(store.chordWindowMs).toBe(140);
@@ -579,6 +580,7 @@ describe('SettingsStore', () => {
       preferredPort: true,
       defaultTrackVolume: true,
       defaultCueVolume: true,
+      waveformBeatGridVisible: true,
     });
 
     const edit = store.setChordWindowMs(150);
@@ -588,6 +590,7 @@ describe('SettingsStore', () => {
       preferredPort: true,
       defaultTrackVolume: true,
       defaultCueVolume: true,
+      waveformBeatGridVisible: true,
     });
 
     read.resolve({
@@ -601,6 +604,7 @@ describe('SettingsStore', () => {
       preferredPort: false,
       defaultTrackVolume: false,
       defaultCueVolume: false,
+      waveformBeatGridVisible: false,
     });
     expect(store.preferredPort).toBe('Nord Stage');
     expect(store.chordWindowMs).toBe(80);
@@ -637,12 +641,14 @@ describe('SettingsStore', () => {
       preferredPort: false,
       defaultTrackVolume: false,
       defaultCueVolume: false,
+      waveformBeatGridVisible: false,
     });
     expect(store.loading).toEqual({
       chordWindowMs: true,
       preferredPort: true,
       defaultTrackVolume: true,
       defaultCueVolume: true,
+      waveformBeatGridVisible: true,
     });
     expect(store.chordWindowMs).toBe(80);
     expect(store.preferredPort).toBeNull();
@@ -658,12 +664,14 @@ describe('SettingsStore', () => {
       preferredPort: true,
       defaultTrackVolume: true,
       defaultCueVolume: true,
+      waveformBeatGridVisible: true,
     });
     expect(store.loading).toEqual({
       chordWindowMs: false,
       preferredPort: false,
       defaultTrackVolume: false,
       defaultCueVolume: false,
+      waveformBeatGridVisible: false,
     });
     expect(store.chordWindowMs).toBe(190);
     expect(store.preferredPort).toBe('New Port');
@@ -732,6 +740,7 @@ describe('SettingsStore', () => {
       preferredPort: true,
       defaultTrackVolume: true,
       defaultCueVolume: true,
+      waveformBeatGridVisible: true,
     });
 
     read.resolve({
@@ -805,5 +814,100 @@ describe('SettingsStore', () => {
     expect(store.chordWindowMs).toBe(130);
     expect(store.loading.preferredPort).toBe(false);
     expect(store.loading.chordWindowMs).toBe(false);
+  });
+
+  it.each<{ saved: Record<string, string>; label: string }>([
+    { saved: {}, label: 'missing' },
+    { saved: { waveform_beat_grid_visible: 'yes' }, label: 'corrupt' },
+    { saved: { waveform_beat_grid_visible: 'TRUE' }, label: 'wrongly cased' },
+    { saved: { waveform_beat_grid_visible: '1' }, label: 'non-boolean' },
+  ])(
+    'keeps the beat grid overlay hidden on startup when the saved value is $label',
+    async ({ saved }) => {
+      const store = createSettingsStore(
+        createFakeApi({ listSettings: async () => saved }),
+      );
+
+      await store.hydrate();
+
+      expect(store.waveformBeatGridVisible).toBe(false);
+      expect(store.error).toBeNull();
+    },
+  );
+
+  it.each<{ saved: Record<string, string>; expected: boolean }>([
+    { saved: { waveform_beat_grid_visible: 'true' }, expected: true },
+    { saved: { waveform_beat_grid_visible: 'false' }, expected: false },
+  ])(
+    'loads a saved beat grid overlay value of $expected on startup',
+    async ({ saved, expected }) => {
+      const store = createSettingsStore(
+        createFakeApi({ listSettings: async () => saved }),
+      );
+
+      await store.hydrate();
+
+      expect(store.waveformBeatGridVisible).toBe(expected);
+    },
+  );
+
+  it('persists beat grid overlay changes as boolean strings and updates the current value', async () => {
+    const setSetting = vi
+      .fn<SettingsStoreApi['setSetting']>()
+      .mockResolvedValue(undefined);
+    const store = createSettingsStore(createFakeApi({ setSetting }));
+
+    await store.setWaveformBeatGridVisible(true);
+    expect(setSetting).toHaveBeenCalledWith(
+      'waveform_beat_grid_visible',
+      'true',
+    );
+    expect(store.waveformBeatGridVisible).toBe(true);
+
+    await store.setWaveformBeatGridVisible(false);
+    expect(setSetting).toHaveBeenCalledWith(
+      'waveform_beat_grid_visible',
+      'false',
+    );
+    expect(store.waveformBeatGridVisible).toBe(false);
+    expect(store.error).toBeNull();
+  });
+
+  it('round-trips the beat grid overlay value through persistence into a fresh store', async () => {
+    const saved: Record<string, string> = {};
+    const store = createSettingsStore(
+      createFakeApi({
+        listSettings: async () => ({ ...saved }),
+        setSetting: async (key, value) => {
+          saved[key] = value;
+        },
+      }),
+    );
+
+    await store.setWaveformBeatGridVisible(true);
+
+    const reloaded = createSettingsStore(
+      createFakeApi({ listSettings: async () => ({ ...saved }) }),
+    );
+    await reloaded.hydrate();
+
+    expect(reloaded.waveformBeatGridVisible).toBe(true);
+  });
+
+  it('when saving the beat grid overlay fails, shows the error and keeps the last saved value', async () => {
+    const setSetting = vi
+      .fn<SettingsStoreApi['setSetting']>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce({ code: 'db', message: 'write failed' });
+    const store = createSettingsStore(createFakeApi({ setSetting }));
+    await store.setWaveformBeatGridVisible(true);
+    expect(store.waveformBeatGridVisible).toBe(true);
+
+    await expect(store.setWaveformBeatGridVisible(false)).rejects.toMatchObject(
+      { code: 'db' },
+    );
+
+    expect(store.error?.code).toBe('db');
+    expect(store.waveformBeatGridVisible).toBe(true);
   });
 });

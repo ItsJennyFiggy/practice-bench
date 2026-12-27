@@ -9,6 +9,7 @@ import {
   DEFAULT_TRACK_VOLUME,
   MAX_CHORD_WINDOW_MS,
   MIN_CHORD_WINDOW_MS,
+  parseBooleanFlag,
   parseChordWindowMs,
   parseVolume01,
 } from './settings-contract';
@@ -103,6 +104,28 @@ describe('parseChordWindowMs', () => {
     // Positive control: the same parser accepts the unpadded value, so the
     // rejection above is strict matching rather than a dead parser.
     expect(parseChordWindowMs('80')).toBe(80);
+  });
+});
+
+describe('parseBooleanFlag', () => {
+  it.each([
+    { raw: undefined, expected: null },
+    { raw: '', expected: null },
+    { raw: 'true', expected: true },
+    { raw: 'false', expected: false },
+    { raw: 'TRUE', expected: null },
+    { raw: 'False', expected: null },
+    { raw: ' true ', expected: null },
+    { raw: '1', expected: null },
+    { raw: '0', expected: null },
+    { raw: 'yes', expected: null },
+  ])('parses $raw as $expected', ({ raw, expected }) => {
+    expect(parseBooleanFlag(raw)).toBe(expected);
+  });
+
+  it('round-trips both boolean values through String(value)', () => {
+    expect(parseBooleanFlag(String(true))).toBe(true);
+    expect(parseBooleanFlag(String(false))).toBe(false);
   });
 });
 
