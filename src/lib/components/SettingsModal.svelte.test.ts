@@ -23,6 +23,7 @@ describe('SettingsModal', () => {
   ) {
     const callbacks = {
       onDefaultVolumeChange: vi.fn(),
+      onWaveformWheelModeChange: vi.fn(),
       onSelectClickSound: vi.fn(),
       onSelectOutputDevice: vi.fn(),
       onRefreshOutputDevices: vi.fn(),
@@ -482,6 +483,7 @@ describe('SettingsModal', () => {
         defaultTrackVolume: true,
         defaultCueVolume: false,
         waveformBeatGridVisible: false,
+        waveformWheelMode: true,
       },
     });
     instance.open();
@@ -526,5 +528,44 @@ describe('SettingsModal', () => {
     expect(callbacks.onDefaultVolumeChange).toHaveBeenCalledWith({
       track_volume: 0.5,
     });
+
+    const wheelGroup = practiceSectionRow('Vertical scroll on waveform');
+    expect(wheelGroup?.getAttribute('aria-busy')).toBe('true');
+    const panBtn = target.querySelector<HTMLButtonElement>(
+      '[aria-label="Vertical scroll on waveform"] button:last-child',
+    )!;
+    expect(panBtn.disabled).toBe(false);
+    panBtn.click();
+    expect(callbacks.onWaveformWheelModeChange).toHaveBeenCalledWith('pan');
+  });
+
+  function practiceSectionRow(label: string): Element | null {
+    const labels = [...target.querySelectorAll('.row-label')];
+    return (
+      labels.find((el) => el.textContent?.trim() === label)?.closest('.row') ??
+      null
+    );
+  }
+
+  it('renders the waveform vertical scroll preference and requests mode changes when toggled', () => {
+    const { instance, callbacks } = mountModal({ waveformWheelMode: 'zoom' });
+    instance.open();
+    flushSync();
+    categoryButton('Practice defaults').click();
+    flushSync();
+
+    const group = target.querySelector<HTMLElement>(
+      '[aria-label="Vertical scroll on waveform"]',
+    )!;
+    const [zoomBtn, panBtn] = [
+      ...group.querySelectorAll<HTMLButtonElement>('button'),
+    ];
+    expect(zoomBtn.textContent?.trim()).toBe('Zoom timeline');
+    expect(panBtn.textContent?.trim()).toBe('Pan timeline');
+    expect(zoomBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(panBtn.getAttribute('aria-pressed')).toBe('false');
+
+    panBtn.click();
+    expect(callbacks.onWaveformWheelModeChange).toHaveBeenCalledWith('pan');
   });
 });

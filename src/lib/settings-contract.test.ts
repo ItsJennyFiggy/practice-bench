@@ -7,11 +7,13 @@ import {
   DEFAULT_CLICK_SOUND,
   DEFAULT_CUE_VOLUME,
   DEFAULT_TRACK_VOLUME,
+  DEFAULT_WAVEFORM_WHEEL_MODE,
   MAX_CHORD_WINDOW_MS,
   MIN_CHORD_WINDOW_MS,
   parseBooleanFlag,
   parseChordWindowMs,
   parseVolume01,
+  parseWaveformWheelMode,
 } from './settings-contract';
 import {
   AudioSettingsStore,
@@ -126,6 +128,26 @@ describe('parseBooleanFlag', () => {
   it('round-trips both boolean values through String(value)', () => {
     expect(parseBooleanFlag(String(true))).toBe(true);
     expect(parseBooleanFlag(String(false))).toBe(false);
+  });
+});
+
+describe('parseWaveformWheelMode', () => {
+  it.each([
+    { raw: undefined, expected: null },
+    { raw: '', expected: null },
+    { raw: 'zoom', expected: 'zoom' },
+    { raw: 'pan', expected: 'pan' },
+    { raw: 'ZOOM', expected: null },
+    { raw: 'Pan', expected: null },
+    { raw: ' pan ', expected: null },
+    { raw: 'scroll', expected: null },
+    { raw: 'true', expected: null },
+  ])('parses $raw as $expected', ({ raw, expected }) => {
+    expect(parseWaveformWheelMode(raw)).toBe(expected);
+  });
+
+  it('defaults to zoom mode', () => {
+    expect(DEFAULT_WAVEFORM_WHEEL_MODE).toBe('zoom');
   });
 });
 

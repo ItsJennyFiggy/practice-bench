@@ -31,6 +31,10 @@
     DEFAULT_SETTINGS_LOADING,
     type SettingFieldMap,
   } from './lib/stores/settings.svelte';
+  import {
+    DEFAULT_WAVEFORM_WHEEL_MODE,
+    type WaveformWheelMode,
+  } from './lib/settings-contract';
   import { createTransportStore } from './lib/stores/transport.svelte';
   import {
     applyTheme,
@@ -204,6 +208,12 @@
   let previewBeatGridVisible = $state(false);
   let beatGridVisible = $derived(
     preview ? previewBeatGridVisible : settings.waveformBeatGridVisible,
+  );
+  let previewWaveformWheelMode = $state<WaveformWheelMode>(
+    DEFAULT_WAVEFORM_WHEEL_MODE,
+  );
+  let waveformWheelMode = $derived<WaveformWheelMode>(
+    preview ? previewWaveformWheelMode : settings.waveformWheelMode,
   );
   let showInspector = $derived(songs.length > 0 || midiMapOpen);
   let activeErrorMessage = $derived(
@@ -501,6 +511,21 @@
       return;
     }
     void settings.setWaveformBeatGridVisible(visible).catch(() => {});
+  }
+
+  /**
+   * Waveform vertical-wheel mode: persists `'zoom'` or `'pan'` via the
+   * settings store. Write failures surface through the store's error state,
+   * which feeds the active error strip.
+   */
+  async function handleWaveformWheelModeChange(
+    mode: WaveformWheelMode,
+  ): Promise<void> {
+    if (preview) {
+      previewWaveformWheelMode = mode;
+      return;
+    }
+    await settings.setWaveformWheelMode(mode);
   }
 
   async function handleSelectClickSound(sound: ClickSound): Promise<void> {
@@ -939,6 +964,7 @@
           isOffline={isActiveTrackOffline}
           {theme}
           {beatGridVisible}
+          wheelMode={waveformWheelMode}
           onSeek={(ms) => void handleSeek(ms)}
           onSelectCheckpoint={(cp) => void handleSelectCheckpoint(cp)}
           onUpdateCheckpoint={(checkpointId, patch) =>
@@ -1124,9 +1150,11 @@
     loadingMidiPorts={preview === null && midi.loadingPorts}
     defaultTrackVolume={settingsDefaultTrackVolume}
     defaultCueVolume={settingsDefaultCueVolume}
+    {waveformWheelMode}
     {settingsLoading}
     {theme}
     onDefaultVolumeChange={handleDefaultVolumeChange}
+    onWaveformWheelModeChange={handleWaveformWheelModeChange}
     onSelectClickSound={handleSelectClickSound}
     onSelectOutputDevice={handleSelectOutputDevice}
     onRefreshOutputDevices={preview

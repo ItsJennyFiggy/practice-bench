@@ -20,7 +20,10 @@ export const SETTINGS_KEYS = {
   practiceDefaultTrackVolume: 'practice.defaultTrackVolume',
   practiceDefaultCueVolume: 'practice.defaultCueVolume',
   waveformBeatGridVisible: 'waveform.beatGridVisible',
+  waveformWheelMode: 'waveform.wheelMode',
 } as const;
+
+export type WaveformWheelMode = 'zoom' | 'pan';
 
 /**
  * Chord-window bounds in milliseconds — keep synchronized with
@@ -46,6 +49,9 @@ export const DEFAULT_CLICK_SOUND: ClickSound = 'Woodblock';
 
 /** Factory default for the waveform beat-grid overlay (hidden). */
 export const DEFAULT_BEAT_GRID_VISIBLE = false;
+
+/** Factory default for plain vertical scroll on the waveform stage. */
+export const DEFAULT_WAVEFORM_WHEEL_MODE: WaveformWheelMode = 'zoom';
 
 /**
  * Parses a persisted chord window. The encoding is a base-10 integer string
@@ -91,6 +97,21 @@ export function parseBooleanFlag(raw: string | undefined): boolean | null {
   }
   if (raw === 'false') {
     return false;
+  }
+  return null;
+}
+
+/**
+ * Parses a persisted waveform vertical-wheel mode. The encoding is the exact
+ * lowercase string `"zoom"` or `"pan"`; anything else (missing, differently
+ * cased, padded, or unknown) returns `null` so callers fall back to the
+ * default silently.
+ */
+export function parseWaveformWheelMode(
+  raw: string | undefined,
+): WaveformWheelMode | null {
+  if (raw === 'zoom' || raw === 'pan') {
+    return raw;
   }
   return null;
 }

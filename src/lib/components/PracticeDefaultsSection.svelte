@@ -1,23 +1,41 @@
 <script lang="ts">
   import type { MixerSettings } from '../api';
+  import {
+    DEFAULT_WAVEFORM_WHEEL_MODE,
+    type WaveformWheelMode,
+  } from '../settings-contract';
+  import SegmentedControl from './SegmentedControl.svelte';
   import StudioSlider from './StudioSlider.svelte';
+
+  const WHEEL_MODE_OPTIONS: { value: WaveformWheelMode; label: string }[] = [
+    { value: 'zoom', label: 'Zoom timeline' },
+    { value: 'pan', label: 'Pan timeline' },
+  ];
 
   interface Props {
     defaultTrackVolume: number;
     defaultCueVolume: number;
+    waveformWheelMode?: WaveformWheelMode;
     loadingTrackVolume?: boolean;
     loadingCueVolume?: boolean;
+    loadingWaveformWheelMode?: boolean;
     onDefaultVolumeChange: (
       patch: Partial<Pick<MixerSettings, 'track_volume' | 'cue_volume'>>,
+    ) => Promise<void> | void;
+    onWaveformWheelModeChange?: (
+      mode: WaveformWheelMode,
     ) => Promise<void> | void;
   }
 
   let {
     defaultTrackVolume,
     defaultCueVolume,
+    waveformWheelMode = DEFAULT_WAVEFORM_WHEEL_MODE,
     loadingTrackVolume = false,
     loadingCueVolume = false,
+    loadingWaveformWheelMode = false,
     onDefaultVolumeChange,
+    onWaveformWheelModeChange,
   }: Props = $props();
 
   let draftTrackVolume = $state<number | null>(null);
@@ -63,6 +81,16 @@
       if (draftCueVolume === clamped) {
         draftCueVolume = null;
       }
+    }
+  }
+
+  async function commitWaveformWheelMode(
+    mode: WaveformWheelMode,
+  ): Promise<void> {
+    try {
+      await onWaveformWheelModeChange?.(mode);
+    } catch {
+      // Errors are surfaced by the store/caller.
     }
   }
 </script>
@@ -115,6 +143,17 @@
       loadingCueVolume,
       (next) => void commitCueVolume(next),
     )}
+  </div>
+
+  <div class="row" aria-busy={loadingWaveformWheelMode || undefined}>
+    <span class="row-label">Vertical scroll on waveform</span>
+    <SegmentedControl
+      options={WHEEL_MODE_OPTIONS}
+      value={waveformWheelMode}
+      onSelect={(mode) => void commitWaveformWheelMode(mode)}
+      label="Vertical scroll on waveform"
+      width={240}
+    />
   </div>
 </section>
 

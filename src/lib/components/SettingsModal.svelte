@@ -8,6 +8,10 @@
   } from '../api';
   import type { ThemeMode } from '../theme';
   import {
+    DEFAULT_WAVEFORM_WHEEL_MODE,
+    type WaveformWheelMode,
+  } from '../settings-contract';
+  import {
     DEFAULT_SETTINGS_LOADING,
     type SettingFieldMap,
   } from '../stores/settings.svelte';
@@ -41,10 +45,14 @@
     loadingMidiPorts?: boolean;
     defaultTrackVolume: number;
     defaultCueVolume: number;
+    waveformWheelMode?: WaveformWheelMode;
     settingsLoading?: Readonly<SettingFieldMap<boolean>>;
     theme: ThemeMode;
     onDefaultVolumeChange: (
       patch: Partial<Pick<MixerSettings, 'track_volume' | 'cue_volume'>>,
+    ) => Promise<void> | void;
+    onWaveformWheelModeChange?: (
+      mode: WaveformWheelMode,
     ) => Promise<void> | void;
     onSelectClickSound: (sound: ClickSound) => Promise<void> | void;
     onSelectOutputDevice: (deviceName: string | null) => Promise<void> | void;
@@ -72,9 +80,11 @@
     loadingMidiPorts = false,
     defaultTrackVolume,
     defaultCueVolume,
+    waveformWheelMode = DEFAULT_WAVEFORM_WHEEL_MODE,
     settingsLoading = DEFAULT_SETTINGS_LOADING,
     theme,
     onDefaultVolumeChange,
+    onWaveformWheelModeChange,
     onSelectClickSound,
     onSelectOutputDevice,
     onRefreshOutputDevices,
@@ -235,9 +245,12 @@
         <PracticeDefaultsSection
           {defaultTrackVolume}
           {defaultCueVolume}
+          {waveformWheelMode}
           loadingTrackVolume={settingsLoading.defaultTrackVolume}
           loadingCueVolume={settingsLoading.defaultCueVolume}
+          loadingWaveformWheelMode={settingsLoading.waveformWheelMode}
           {onDefaultVolumeChange}
+          {onWaveformWheelModeChange}
         />
       {:else if activeCategory === 'appearance'}
         <AppearanceSection {theme} {onSelectTheme} />

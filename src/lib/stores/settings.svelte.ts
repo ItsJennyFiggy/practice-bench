@@ -5,6 +5,7 @@ import {
   DEFAULT_CHORD_WINDOW_MS,
   DEFAULT_CUE_VOLUME,
   DEFAULT_TRACK_VOLUME,
+  DEFAULT_WAVEFORM_WHEEL_MODE,
   MAX_CHORD_WINDOW_MS,
   MIN_CHORD_WINDOW_MS,
   SETTINGS_KEYS,
@@ -12,6 +13,8 @@ import {
   parseChordWindowMs,
   parsePreferredPort,
   parseVolume01,
+  parseWaveformWheelMode,
+  type WaveformWheelMode,
 } from '../settings-contract';
 
 export type SettingsStoreApi = Pick<
@@ -24,7 +27,8 @@ export type SettingField =
   | 'preferredPort'
   | 'defaultTrackVolume'
   | 'defaultCueVolume'
-  | 'waveformBeatGridVisible';
+  | 'waveformBeatGridVisible'
+  | 'waveformWheelMode';
 
 export type SettingFieldMap<T> = Record<SettingField, T>;
 
@@ -34,6 +38,7 @@ export const DEFAULT_SETTINGS_LOADING: Readonly<SettingFieldMap<boolean>> = {
   defaultTrackVolume: false,
   defaultCueVolume: false,
   waveformBeatGridVisible: false,
+  waveformWheelMode: false,
 };
 
 const SETTING_FIELDS: readonly SettingField[] = [
@@ -42,6 +47,7 @@ const SETTING_FIELDS: readonly SettingField[] = [
   'defaultTrackVolume',
   'defaultCueVolume',
   'waveformBeatGridVisible',
+  'waveformWheelMode',
 ];
 
 interface RunOptions {
@@ -87,6 +93,7 @@ export class SettingsStore {
     defaultTrackVolume: 0,
     defaultCueVolume: 0,
     waveformBeatGridVisible: 0,
+    waveformWheelMode: 0,
   };
   #pendingWrites: SettingFieldMap<number> = {
     chordWindowMs: 0,
@@ -94,6 +101,7 @@ export class SettingsStore {
     defaultTrackVolume: 0,
     defaultCueVolume: 0,
     waveformBeatGridVisible: 0,
+    waveformWheelMode: 0,
   };
   #writeQueues = new Map<string, Promise<void>>();
 
@@ -102,12 +110,14 @@ export class SettingsStore {
   defaultTrackVolume = $state(DEFAULT_TRACK_VOLUME);
   defaultCueVolume = $state(DEFAULT_CUE_VOLUME);
   waveformBeatGridVisible = $state(DEFAULT_BEAT_GRID_VISIBLE);
+  waveformWheelMode = $state<WaveformWheelMode>(DEFAULT_WAVEFORM_WHEEL_MODE);
   loading = $state<SettingFieldMap<boolean>>({
     chordWindowMs: false,
     preferredPort: false,
     defaultTrackVolume: false,
     defaultCueVolume: false,
     waveformBeatGridVisible: false,
+    waveformWheelMode: false,
   });
   error = $state<AppError | null>(null);
 
@@ -191,6 +201,7 @@ export class SettingsStore {
       defaultTrackVolume: false,
       defaultCueVolume: false,
       waveformBeatGridVisible: false,
+      waveformWheelMode: false,
     };
 
     let saved: Record<string, string> = {};
@@ -238,6 +249,12 @@ export class SettingsStore {
         parseBooleanFlag(saved[SETTINGS_KEYS.waveformBeatGridVisible]) ??
         DEFAULT_BEAT_GRID_VISIBLE;
       applied.waveformBeatGridVisible = true;
+    }
+    if (canApply('waveformWheelMode')) {
+      this.waveformWheelMode =
+        parseWaveformWheelMode(saved[SETTINGS_KEYS.waveformWheelMode]) ??
+        DEFAULT_WAVEFORM_WHEEL_MODE;
+      applied.waveformWheelMode = true;
     }
 
     return applied;
@@ -404,6 +421,26 @@ export class SettingsStore {
           this.#committedEpochs.waveformBeatGridVisible += 1;
         } finally {
           this.#pendingWrites.waveformBeatGridVisible -= 1;
+        }
+      }),
+    );
+  }
+
+  /**
+   * Persists the plain vertical-wheel behavior on the waveform stage
+   * (`waveform.wheelMode`) as `'zoom'` or `'pan'`. Same serialization and
+   * last-known-good policy as the other setters.
+   */
+  setWaveformWheelMode(mode: WaveformWheelMode): Promise<void> {
+    this.#beginFieldWrite('waveformWheelMode');
+    return this.#enqueueWrite(SETTINGS_KEYS.waveformWheelMode, () =>
+      this.#run(async () => {
+        try {
+          await this.#api.setSetting(SETTINGS_KEYS.waveformWheelMode, mode);
+          this.waveformWheelMode = mode;
+          this.#committedEpochs.waveformWheelMode += 1;
+        } finally {
+          this.#pendingWrites.waveformWheelMode -= 1;
         }
       }),
     );

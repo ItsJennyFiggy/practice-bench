@@ -3,6 +3,7 @@ import type { Checkpoint } from './api';
 import {
   advanceInterpolatedPosition,
   anchorZoomCenter,
+  applyContinuousZoom,
   computeBeatGridTickPositionsMs,
   computeCueTickPositionsMs,
   computeViewportWindow,
@@ -10,7 +11,11 @@ import {
   getVisibleCheckpoints,
   middleTruncatePath,
   msToX,
+  normalizeWheelDelta,
   renderWaveformBars,
+  WHEEL_LINE_PX,
+  WHEEL_PAGE_PX,
+  MAX_WHEEL_DELTA_PX,
   xToMs,
   zoomStep,
 } from './waveform-math';
@@ -84,6 +89,35 @@ describe('waveform math helpers', () => {
     expect(zoomStep(30, 'in', 32)).toBe(32);
     expect(zoomStep(Number.NaN, 'in', Number.NaN)).toBe(1.5);
     expect(zoomStep(8, 'fit')).toBe(1);
+  });
+
+  it('normalizes wheel deltas across pixel, line, and page modes and clamps spikes', () => {
+    expect(normalizeWheelDelta(-12, 0)).toBe(-12);
+    expect(normalizeWheelDelta(-3, 1)).toBe(-3 * WHEEL_LINE_PX);
+    expect(normalizeWheelDelta(1, 2)).toBe(WHEEL_PAGE_PX);
+    expect(normalizeWheelDelta(-5_000, 0)).toBe(-MAX_WHEEL_DELTA_PX);
+    expect(normalizeWheelDelta(5_000, 0)).toBe(MAX_WHEEL_DELTA_PX);
+    expect(normalizeWheelDelta(0, 1)).toBe(0);
+    expect(normalizeWheelDelta(Number.NaN, 0)).toBe(0);
+    expect(normalizeWheelDelta(Number.POSITIVE_INFINITY, 0)).toBe(0);
+  });
+
+  it('applies a smooth, monotonic exponential zoom curve clamped to [1, maxZoom]', () => {
+    const fine = applyContinuousZoom(2, -10, 32);
+    const medium = applyContinuousZoom(2, -50, 32);
+    const large = applyContinuousZoom(2, -100, 32);
+    expect(fine).toBeGreaterThan(2);
+    expect(medium).toBeGreaterThan(fine);
+    expect(large).toBeGreaterThan(medium);
+
+    const out = applyContinuousZoom(large, 100, 32);
+    expect(out).toBeCloseTo(2, 6);
+
+    expect(applyContinuousZoom(1, 100, 32)).toBe(1);
+    expect(applyContinuousZoom(30, -400, 32)).toBe(32);
+    expect(applyContinuousZoom(4, 0, 32)).toBe(4);
+    expect(applyContinuousZoom(4, Number.NaN, 32)).toBe(4);
+    expect(applyContinuousZoom(4, -50, 32, 0)).toBe(4);
   });
 
   it('maps timestamps to horizontal pixels and returns 0 when inputs are non-finite', () => {

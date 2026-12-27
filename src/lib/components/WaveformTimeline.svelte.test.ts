@@ -1,6 +1,8 @@
 import { flushSync, mount, unmount, type ComponentProps } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Checkpoint, WaveformOverview } from '../api';
+import { formatTimecode } from '../format';
+import { applyContinuousZoom, computeViewportWindow } from '../waveform-math';
 import WaveformTimeline from './WaveformTimeline.svelte';
 
 const sampleWaveform: WaveformOverview = {
@@ -101,99 +103,159 @@ describe('WaveformTimeline', () => {
     vi.restoreAllMocks();
   });
 
-  it('keeps the pointer timestamp fixed beneath the cursor when zooming with the wheel', () => {
+  function dispatchWheel(stage: HTMLElement, init: WheelEventInit): WheelEvent {
+    const ev = new WheelEvent('wheel', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 500,
+      ...init,
+    });
+    if (init.clientX !== undefined && ev.clientX !== init.clientX) {
+      Object.defineProperty(ev, 'clientX', { value: init.clientX });
+    }
+    if (init.ctrlKey !== undefined && ev.ctrlKey !== init.ctrlKey) {
+      Object.defineProperty(ev, 'ctrlKey', { value: init.ctrlKey });
+    }
+    if (init.metaKey !== undefined && ev.metaKey !== init.metaKey) {
+      Object.defineProperty(ev, 'metaKey', { value: init.metaKey });
+    }
+    if (init.shiftKey !== undefined && ev.shiftKey !== init.shiftKey) {
+      Object.defineProperty(ev, 'shiftKey', { value: init.shiftKey });
+    }
+    stage.dispatchEvent(ev);
+    flushSync();
+    return ev;
+  }
+
+  it('keeps the pointer timestamp fixed beneath the cursor when zooming smoothly with the wheel', () => {
     const { stage } = mountTimeline();
 
     // Cursor at x = 250px on a 1000px stage -> 25% of 200,000ms = 50,000ms.
-    const wheelEv = new WheelEvent('wheel', {
-      bubbles: true,
-      cancelable: true,
+    const wheelEv = dispatchWheel(stage, {
       clientX: 250,
-      deltaY: -120,
+      deltaY: -100,
     });
-    if (wheelEv.clientX !== 250) {
-      Object.defineProperty(wheelEv, 'clientX', { value: 250 });
-    }
-    stage.dispatchEvent(wheelEv);
-    flushSync();
 
-    // After zooming in cleanly around x = 250px, ruler start stays < 50s while end > 50s
-    // and 50,000ms stays at ~25% rather than snapping to center (50%).
+    expect(wheelEv.defaultPrevented).toBe(true);
+    const nextZoom = applyContinuousZoom(1, -100, 32);
+    const spanMs = 200_000 / nextZoom;
+    const expectedStart = 50_000 - 0.25 * spanMs;
+    const expectedEnd = expectedStart + spanMs;
+
     const ticks = Array.from(
       target.querySelectorAll<HTMLElement>('.ruler-tick'),
     ).map((el) => el.textContent?.trim());
-    // 1.5x zoom on 200s => 133.33s span; anchored at 25% -> [16.67s, 150.0s]
-    expect(ticks[0]).toBe('00:16.6');
-    expect(ticks[ticks.length - 1]).toBe('02:30.0');
+    expect(ticks[0]).toBe(formatTimecode(Math.round(expectedStart)));
+    expect(ticks[ticks.length - 1]).toBe(
+      formatTimecode(Math.round(expectedEnd)),
+    );
   });
 
-  it('accumulates small trackpad wheel deltas before zooming while a discrete notch zooms immediately', () => {
-    const { stage } = mountTimeline();
+  it('zooms smoothly on small trackpad and ctrl/meta pinch wheel deltas without a dead-zone accumulator', () => {
+    const { stage } = mountTimeline({ wheelMode: 'pan' });
     const readTicks = () =>
       Array.from(target.querySelectorAll<HTMLElement>('.ruler-tick')).map(
         (el) => el.textContent?.trim(),
       );
 
     const initialTicks = readTicks();
-    const dispatchWheel = (deltaY: number) => {
-      const ev = new WheelEvent('wheel', {
-        bubbles: true,
-        cancelable: true,
-        clientX: 500,
-        deltaY,
-      });
-      if (ev.clientX !== 500) {
-        Object.defineProperty(ev, 'clientX', { value: 500 });
-      }
-      stage.dispatchEvent(ev);
-      flushSync();
+
+    // Ctrl/meta pinch always zooms immediately even when plain vertical scroll is set to pan.
+    const pinchEv = dispatchWheel(stage, { deltaY: -15, ctrlKey: true });
+    expect(pinchEv.defaultPrevented).toBe(true);
+    const afterPinch = readTicks();
+    expect(afterPinch).not.toEqual(initialTicks);
+
+    // Zooming out by the opposite delta returns cleanly to full track bounds.
+    dispatchWheel(stage, { deltaY: 15, ctrlKey: true });
+    expect(readTicks()).toEqual(initialTicks);
+
+    // Meta + wheel also zooms even when plain vertical scroll is set to pan.
+    const metaEv = dispatchWheel(stage, { deltaY: -15, metaKey: true });
+    expect(metaEv.defaultPrevented).toBe(true);
+    expect(readTicks()).not.toEqual(initialTicks);
+  });
+
+  it('zooms proportionally on a 3-line mouse wheel notch compared to a larger pixel notch', () => {
+    const { stage } = mountTimeline();
+    const readSpanMs = () => {
+      const fitBtn = target.querySelector<HTMLButtonElement>(
+        'button[aria-label="Fit waveform to view"]',
+      )!;
+      expect(fitBtn.disabled).toBe(false);
+      return Array.from(
+        target.querySelectorAll<HTMLElement>('.ruler-tick'),
+      ).map((el) => el.textContent?.trim());
     };
 
-    // Three small deltas (-20 each = -60) stay below threshold (70) and do not zoom.
-    dispatchWheel(-20);
-    dispatchWheel(-20);
-    dispatchWheel(-20);
-    expect(readTicks()).toEqual(initialTicks);
-
-    // One more small delta crosses -70 and triggers a single zoom-in step.
-    dispatchWheel(-15);
-    const zoomedInOnce = readTicks();
-    expect(zoomedInOnce).not.toEqual(initialTicks);
-
-    // A discrete wheel notch (+100) zooms out immediately back to full range.
-    dispatchWheel(100);
-    expect(readTicks()).toEqual(initialTicks);
-  });
-
-  it('zooms in immediately on a 3-line mouse wheel notch', () => {
-    const { stage } = mountTimeline();
-    const readTicks = () =>
-      Array.from(target.querySelectorAll<HTMLElement>('.ruler-tick')).map(
-        (el) => el.textContent?.trim(),
-      );
-
-    const initialTicks = readTicks();
-    const wheelEv = new WheelEvent('wheel', {
-      bubbles: true,
-      cancelable: true,
+    dispatchWheel(stage, {
       clientX: 500,
       deltaY: -3,
       deltaMode: 1,
     });
-    if (wheelEv.clientX !== 500) {
-      Object.defineProperty(wheelEv, 'clientX', { value: 500 });
-    }
-    stage.dispatchEvent(wheelEv);
-    flushSync();
 
-    expect(readTicks()).not.toEqual(initialTicks);
+    const lineZoom = applyContinuousZoom(1, -48, 32);
+    const lineWindow = computeViewportWindow(200_000, lineZoom, 100_000);
+    expect(readSpanMs()[0]).toBe(
+      formatTimecode(Math.round(lineWindow.startMs)),
+    );
+    expect(readSpanMs()[readSpanMs().length - 1]).toBe(
+      formatTimecode(Math.round(lineWindow.endMs)),
+    );
   });
 
-  it('does not carry partial wheel zoom motion across tracks', () => {
+  it('pans horizontally on horizontal or shift+wheel gestures and stays clamped within track bounds', () => {
+    const { stage } = mountTimeline({ positionMs: 0 });
+    const zoomInBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Zoom in waveform"]',
+    )!;
+    zoomInBtn.click();
+    flushSync();
+
+    const readTicks = () =>
+      Array.from(target.querySelectorAll<HTMLElement>('.ruler-tick')).map(
+        (el) => el.textContent?.trim(),
+      );
+    const ticksBefore = readTicks();
+    expect(ticksBefore[0]).toBe('00:00.0');
+
+    // Horizontal wheel pans right while staying zoomed in.
+    const horizEv = dispatchWheel(stage, {
+      clientX: 500,
+      deltaX: 150,
+      deltaY: 0,
+    });
+    expect(horizEv.defaultPrevented).toBe(true);
+    const ticksAfterHoriz = readTicks();
+    expect(ticksAfterHoriz[0]).not.toBe('00:00.0');
+
+    // Shift + vertical wheel also pans horizontally (clamped per event) and clamps at the end of the track.
+    dispatchWheel(stage, { clientX: 500, deltaY: 400, shiftKey: true });
+    const shiftEv = dispatchWheel(stage, {
+      clientX: 500,
+      deltaY: 400,
+      shiftKey: true,
+    });
+    expect(shiftEv.defaultPrevented).toBe(true);
+    const ticksAtEnd = readTicks();
+    expect(ticksAtEnd[0]).not.toBe('00:00.0');
+    expect(ticksAtEnd[ticksAtEnd.length - 1]).toBe('03:20.0');
+
+    // Panning further left clamps cleanly to 00:00.0 without zooming out.
+    dispatchWheel(stage, { clientX: 500, deltaX: -400, deltaY: 0 });
+    dispatchWheel(stage, { clientX: 500, deltaX: -400, deltaY: 0 });
+    const ticksAtStart = readTicks();
+    expect(ticksAtStart[0]).toBe('00:00.0');
+    expect(ticksAtStart[ticksAtStart.length - 1]).toBe(
+      ticksBefore[ticksBefore.length - 1],
+    );
+  });
+
+  it('routes plain vertical wheel events to pan when wheelMode is pan and zoom when wheelMode is zoom', () => {
     const props = $state({
       trackId: 't1',
       waveform: sampleWaveform,
-      positionMs: 40_000,
+      positionMs: 0,
       durationMs: 200_000,
       checkpoints: [
         makeCheckpoint('cp1', 'Intro', 0),
@@ -203,6 +265,7 @@ describe('WaveformTimeline', () => {
       trackDefaultBpm: 120 as number | null,
       isOffline: false,
       theme: 'dark' as 'dark' | 'light',
+      wheelMode: 'pan' as 'zoom' | 'pan',
       onSeek: vi.fn(),
       onSelectCheckpoint: vi.fn(),
       onHoverTimeChange: vi.fn(),
@@ -210,9 +273,7 @@ describe('WaveformTimeline', () => {
     mounted = mount(WaveformTimeline, { target, props });
     flushSync();
 
-    const stage = target.querySelector<HTMLElement>(
-      '#waveform-stage',
-    ) as HTMLElement;
+    const stage = target.querySelector<HTMLElement>('#waveform-stage')!;
     vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
       left: 0,
       top: 0,
@@ -224,73 +285,48 @@ describe('WaveformTimeline', () => {
       y: 0,
       toJSON: () => ({}),
     });
+    const zoomInBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Zoom in waveform"]',
+    )!;
+    zoomInBtn.click();
+    flushSync();
+
     const readTicks = () =>
       Array.from(target.querySelectorAll<HTMLElement>('.ruler-tick')).map(
         (el) => el.textContent?.trim(),
       );
-    const dispatchWheel = (deltaY: number) => {
-      const ev = new WheelEvent('wheel', {
-        bubbles: true,
-        cancelable: true,
-        clientX: 500,
-        deltaY,
-      });
-      if (ev.clientX !== 500) {
-        Object.defineProperty(ev, 'clientX', { value: 500 });
-      }
-      stage.dispatchEvent(ev);
-      flushSync();
-    };
+    const zoomedTicks = readTicks();
+    expect(zoomedTicks[0]).toBe('00:00.0');
 
-    const initialTicks = readTicks();
-    dispatchWheel(-60);
-    expect(readTicks()).toEqual(initialTicks);
-
-    props.trackId = 't2';
+    // In pan mode, plain vertical wheel pans right without changing zoom span.
+    const panEv = new WheelEvent('wheel', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 500,
+      deltaY: 150,
+    });
+    stage.dispatchEvent(panEv);
     flushSync();
+    expect(panEv.defaultPrevented).toBe(true);
+    const pannedTicks = readTicks();
+    expect(pannedTicks[0]).not.toBe('00:00.0');
 
-    // If the -60 delta from t1 had carried over, -15 would cross the -70 threshold and zoom.
-    dispatchWheel(-15);
-    expect(readTicks()).toEqual(initialTicks);
-
-    // Positive control: continuing to -75 on t2 does zoom in.
-    dispatchWheel(-60);
-    expect(readTicks()).not.toEqual(initialTicks);
-  });
-
-  it('ignores horizontal trackpad scroll gestures without changing zoom', () => {
-    const { stage } = mountTimeline();
-    const zoomInBtn = target.querySelector<HTMLButtonElement>(
-      'button[aria-label="Zoom in waveform"]',
-    )!;
-    const fitBtn = target.querySelector<HTMLButtonElement>(
-      'button[aria-label="Fit waveform to view"]',
-    )!;
-
-    // Zoom in first so any unintended zoom-out or pan is directly observable.
-    zoomInBtn.click();
+    // Switching to zoom mode makes the same plain vertical wheel zoom instead.
+    props.wheelMode = 'zoom';
     flushSync();
-    const ticksBefore = Array.from(
-      target.querySelectorAll<HTMLElement>('.ruler-tick'),
-    ).map((el) => el.textContent?.trim());
-    expect(fitBtn.disabled).toBe(false);
-
-    stage.dispatchEvent(
-      new WheelEvent('wheel', {
-        bubbles: true,
-        cancelable: true,
-        clientX: 500,
-        deltaX: 80,
-        deltaY: 0,
-      }),
-    );
+    const zoomEv = new WheelEvent('wheel', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 500,
+      deltaY: -120,
+    });
+    if (zoomEv.clientX !== 500) {
+      Object.defineProperty(zoomEv, 'clientX', { value: 500 });
+    }
+    stage.dispatchEvent(zoomEv);
     flushSync();
-
-    const ticksAfter = Array.from(
-      target.querySelectorAll<HTMLElement>('.ruler-tick'),
-    ).map((el) => el.textContent?.trim());
-    expect(ticksAfter).toEqual(ticksBefore);
-    expect(fitBtn.disabled).toBe(false);
+    expect(zoomEv.defaultPrevented).toBe(true);
+    expect(readTicks()).not.toEqual(pannedTicks);
   });
 
   it('zooms in, zooms out, and fits back while disabling controls at bounds', () => {
@@ -1110,8 +1146,7 @@ describe('WaveformTimeline', () => {
 
   it('clamps a dragged checkpoint to the visible zoomed viewport window', () => {
     const { onUpdateCheckpoint, stage } = mountTimeline();
-    // Zoom in around 100,000ms (x = 500px on 1000px stage): 1.5x zoom on 200,000ms
-    // yields span 133,333.33ms centered at 100,000ms -> [33,333.33ms, 166,666.67ms].
+    // Zoom in around 100,000ms (x = 500px on 1000px stage) using continuous wheel zoom.
     const wheelEv = new WheelEvent('wheel', {
       bubbles: true,
       cancelable: true,
@@ -1123,6 +1158,7 @@ describe('WaveformTimeline', () => {
     }
     stage.dispatchEvent(wheelEv);
     flushSync();
+    const expectedZoom = applyContinuousZoom(1, -120, 32);
 
     // cp1 (0ms) is outside the zoomed window, so cp2 is the sole visible flag.
     const flag = target.querySelectorAll<HTMLButtonElement>('.lane-flag')[0];
@@ -1146,7 +1182,7 @@ describe('WaveformTimeline', () => {
     expect(onUpdateCheckpoint).toHaveBeenCalledWith(
       'cp2',
       expect.objectContaining({
-        timestampMs: Math.round(100_000 + 200_000 / 1.5 / 2),
+        timestampMs: Math.round(100_000 + 200_000 / expectedZoom / 2),
       }),
     );
   });
