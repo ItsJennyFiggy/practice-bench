@@ -699,4 +699,124 @@ describe('AudioSettingsStore', () => {
       cue_muted: false,
     });
   });
+
+  it('updates active output and refreshes device list immediately on output-changed notification without reopening redundantly', async () => {
+    const selectMock = vi.fn<AudioSettingsApi['selectAudioOutputDevice']>();
+    const listMock = vi
+      .fn<AudioSettingsApi['listAudioOutputDevices']>()
+      .mockResolvedValue([
+        { name: 'Built-in Output', is_default: false },
+        { name: 'AirPods Pro', is_default: true },
+      ]);
+    const store = createAudioSettingsStore(
+      createFakeApi({
+        listAudioOutputDevices: listMock,
+        selectAudioOutputDevice: selectMock,
+      }),
+    );
+
+    await store.handleOutputChanged({
+      device_name: 'AirPods Pro',
+      sample_rate: 44_100,
+      channels: 2,
+    });
+
+    expect(store.activeOutput).toEqual({
+      device_name: 'AirPods Pro',
+      sample_rate: 44_100,
+      channels: 2,
+    });
+    expect(store.defaultOutputDevice?.name).toBe('AirPods Pro');
+    expect(listMock).toHaveBeenCalledTimes(1);
+    expect(selectMock).not.toHaveBeenCalled();
+  });
+
+  it('does not let an output-changed notification clobber an in-flight explicit device selection', async () => {
+    const explicitGate = deferred<{
+      device_name: string;
+      sample_rate: number;
+      channels: number;
+    }>();
+    const selectMock = vi
+      .fn<AudioSettingsApi['selectAudioOutputDevice']>()
+      .mockImplementation(() => explicitGate.promise);
+    const listMock = vi
+      .fn<AudioSettingsApi['listAudioOutputDevices']>()
+      .mockResolvedValue([
+        { name: 'Scarlett 2i2', is_default: false },
+        { name: 'AirPods Pro', is_default: true },
+      ]);
+
+    const store = createAudioSettingsStore(
+      createFakeApi({
+        selectAudioOutputDevice: selectMock,
+        listAudioOutputDevices: listMock,
+      }),
+    );
+
+    const selecting = store.selectOutputDevice('Scarlett 2i2');
+    const notifying = store.handleOutputChanged({
+      device_name: 'AirPods Pro',
+      sample_rate: 44_100,
+      channels: 2,
+    });
+    await notifying;
+
+    // While the explicit selection is still pending, stale notification info must not overwrite activeOutput.
+    expect(store.activeOutput).toBeNull();
+    expect(store.defaultOutputDevice?.name).toBe('AirPods Pro');
+
+    explicitGate.resolve({
+      device_name: 'Scarlett 2i2',
+      sample_rate: 96_000,
+      channels: 2,
+    });
+    await selecting;
+
+    expect(store.preferredDevice).toBe('Scarlett 2i2');
+    expect(store.activeOutput).toEqual({
+      device_name: 'Scarlett 2i2',
+      sample_rate: 96_000,
+      channels: 2,
+    });
+    expect(selectMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('reconciles to the new OS default when an output-changed notification still carries the previous default stream', async () => {
+    const selectMock = vi
+      .fn<AudioSettingsApi['selectAudioOutputDevice']>()
+      .mockResolvedValue({
+        device_name: 'AirPods Pro',
+        sample_rate: 48_000,
+        channels: 2,
+      });
+    const listMock = vi
+      .fn<AudioSettingsApi['listAudioOutputDevices']>()
+      .mockResolvedValue([
+        { name: 'Built-in Output', is_default: false },
+        { name: 'AirPods Pro', is_default: true },
+      ]);
+    const store = createAudioSettingsStore(
+      createFakeApi({
+        listAudioOutputDevices: listMock,
+        selectAudioOutputDevice: selectMock,
+      }),
+    );
+
+    await store.handleOutputChanged({
+      device_name: 'Built-in Output',
+      sample_rate: 48_000,
+      channels: 2,
+    });
+
+    expect(listMock).toHaveBeenCalledTimes(1);
+    expect(selectMock).toHaveBeenCalledTimes(1);
+    expect(selectMock).toHaveBeenCalledWith(null);
+    expect(store.activeOutput).toEqual({
+      device_name: 'AirPods Pro',
+      sample_rate: 48_000,
+      channels: 2,
+    });
+    expect(store.preferredDevice).toBeNull();
+  });
 });

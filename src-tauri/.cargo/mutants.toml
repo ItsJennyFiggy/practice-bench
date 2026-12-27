@@ -8,4 +8,7 @@ exclude_re = [
   "\\bopen_midi_input_cancellable\\b",
   "\\bMidiDeviceWatcher::start\\b",
   "\\bhandle_midi_topology_change\\b",
+  "\\bMacCoreAudioRegistration\\b",
+  "\\bAudioDeviceWatcher::start\\b",
+  "\\bhandle_audio_device_change\\b",
 ]

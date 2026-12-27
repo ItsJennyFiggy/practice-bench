@@ -27,6 +27,7 @@ export function createAppApiMocks() {
     deleteSetting: vi.fn(),
     listAudioOutputDevices: vi.fn(),
     selectAudioOutputDevice: vi.fn(),
+    onAudioOutputChanged: vi.fn(),
     setMixer: vi.fn(),
     setClickSound: vi.fn(),
     loadTrackAudio: vi.fn(),
@@ -178,6 +179,7 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
     sample_rate: 48_000,
     channels: 2,
   });
+  apiMocks.onAudioOutputChanged.mockResolvedValue(() => {});
   apiMocks.setMixer.mockResolvedValue(undefined);
   apiMocks.setClickSound.mockResolvedValue(undefined);
   apiMocks.setTrackVolumeOverride.mockRejectedValue(

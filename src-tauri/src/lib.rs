@@ -5,7 +5,7 @@ pub mod midi;
 
 use std::sync::Arc;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 /// Launches the PracticeBench Tauri application.
 pub fn run() {
@@ -14,6 +14,15 @@ pub fn run() {
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let state = commands::AppState::open_in_dir(&data_dir)?;
+
+            let audio_err_handle = app.handle().clone();
+            state
+                .audio_host()
+                .set_on_output_changed(Arc::new(move |info| {
+                    let _ =
+                        audio_err_handle.emit(commands::audio::AUDIO_OUTPUT_CHANGED_EVENT, info);
+                }));
+
             app.manage(state);
 
             let midi_app_handle = app.handle().clone();
@@ -30,6 +39,21 @@ pub fn run() {
             })
             .ok();
             app.manage(midi_watcher);
+
+            let audio_app_handle = app.handle().clone();
+            let audio_watcher = audio::AudioDeviceWatcher::start(Arc::new(move |change| {
+                if let Some(state) = audio_app_handle.try_state::<commands::AppState>() {
+                    commands::audio::handle_audio_device_change(&audio_app_handle, &state, change);
+                }
+            }))
+            .inspect_err(|err| {
+                #[allow(clippy::print_stderr)]
+                {
+                    eprintln!("Audio device watcher unavailable: {err}");
+                }
+            })
+            .ok();
+            app.manage(audio_watcher);
 
             Ok(())
         })

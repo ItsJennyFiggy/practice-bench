@@ -1,3 +1,5 @@
+use std::any::Any;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -9,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::decoder::DecodedAudio;
 use super::metronome::{ClickSound, MixerSettings, mix_sample, synthesize_click};
 use super::transport::ScheduledClick;
+use super::watcher::{DefaultOutputAction, decide_default_output_action};
 use super::waveform::AudioError;
 
 const DECLICK_RAMP_MS: u32 = 5;
@@ -363,6 +366,40 @@ pub struct AudioStreamInfo {
     pub channels: u16,
 }
 
+/// Owned stream handle stored on the dedicated audio host thread.
+pub struct OpenedAudioStream {
+    pub info: AudioStreamInfo,
+    _keep_alive: Box<dyn Any>,
+}
+
+impl OpenedAudioStream {
+    pub fn new<T: 'static>(info: AudioStreamInfo, keep_alive: T) -> Self {
+        Self {
+            info,
+            _keep_alive: Box::new(keep_alive),
+        }
+    }
+}
+
+type OutputChangedCallback = Arc<dyn Fn(Option<AudioStreamInfo>) + Send + Sync>;
+
+type StreamOpener = Box<
+    dyn FnMut(
+            Option<&str>,
+            Arc<Mutex<PlaybackRenderer>>,
+            Arc<dyn Fn() + Send + Sync>,
+        ) -> Result<OpenedAudioStream, AudioError>
+        + Send,
+>;
+
+struct HostWorkerState {
+    active_stream: Option<OpenedAudioStream>,
+    active_stream_gen: u64,
+    preferred_device: Option<String>,
+    stream_invalidated: bool,
+    on_output_changed: Option<OutputChangedCallback>,
+}
+
 enum StreamCommand {
     Open {
         device_name: Option<String>,
@@ -370,13 +407,27 @@ enum StreamCommand {
         reply: mpsc::Sender<Result<AudioStreamInfo, AudioError>>,
     },
     EnsureOpen {
-        device_name: Option<String>,
         renderer: Arc<Mutex<PlaybackRenderer>>,
         reply: mpsc::Sender<Result<AudioStreamInfo, AudioError>>,
+    },
+    HandleDefaultOutputChanged {
+        renderer: Arc<Mutex<PlaybackRenderer>>,
+        reply: mpsc::Sender<Result<Option<AudioStreamInfo>, AudioError>>,
+    },
+    ActiveStreamInfo {
+        reply: mpsc::Sender<Option<AudioStreamInfo>>,
+    },
+    SetOutputChangedCallback {
+        callback: OutputChangedCallback,
+        reply: mpsc::Sender<()>,
+    },
+    StreamFailed {
+        stream_gen: u64,
     },
     Close {
         reply: mpsc::Sender<()>,
     },
+    Shutdown,
 }
 
 /// `Send + Sync` controller owning the OS audio stream on a dedicated thread so `!Send`
@@ -388,11 +439,39 @@ pub struct AudioOutputHost {
 
 impl AudioOutputHost {
     pub fn new() -> Result<Self, AudioError> {
+        Self::with_stream_opener(|device_name, renderer, on_error| {
+            let stream = open_output_stream_with_error_callback(device_name, renderer, on_error)?;
+            let info = stream_info(&stream);
+            Ok(OpenedAudioStream::new(info, stream))
+        })
+    }
+
+    /// Creates an `AudioOutputHost` backed by a custom stream opener so stream lifecycle,
+    /// preferred-device retention, default-output switches, and error invalidation can be
+    /// tested deterministically without OS audio hardware.
+    pub fn with_stream_opener<F>(opener: F) -> Result<Self, AudioError>
+    where
+        F: FnMut(
+                Option<&str>,
+                Arc<Mutex<PlaybackRenderer>>,
+                Arc<dyn Fn() + Send + Sync>,
+            ) -> Result<OpenedAudioStream, AudioError>
+            + Send
+            + 'static,
+    {
         let (tx, rx) = mpsc::channel::<StreamCommand>();
+        let worker_tx = tx.clone();
+        let mut opener: StreamOpener = Box::new(opener);
         let worker = thread::Builder::new()
             .name("practice-bench-audio-host".to_string())
             .spawn(move || {
-                let mut active_stream: Option<LiveAudioStream> = None;
+                let mut state = HostWorkerState {
+                    active_stream: None,
+                    active_stream_gen: 0,
+                    preferred_device: None,
+                    stream_invalidated: false,
+                    on_output_changed: None,
+                };
                 while let Ok(cmd) = rx.recv() {
                     match cmd {
                         StreamCommand::Open {
@@ -400,26 +479,95 @@ impl AudioOutputHost {
                             renderer,
                             reply,
                         } => {
-                            let _ = reply.send(open_and_store(
-                                &mut active_stream,
-                                device_name,
+                            let res = open_and_store(
+                                &mut state,
+                                &mut opener,
+                                &worker_tx,
+                                device_name.as_deref(),
                                 renderer,
-                            ));
+                            );
+                            if res.is_ok() {
+                                state.preferred_device = device_name;
+                            }
+                            let _ = reply.send(res);
                         }
-                        StreamCommand::EnsureOpen {
-                            device_name,
-                            renderer,
-                            reply,
-                        } => {
-                            let res = match &active_stream {
-                                Some(stream) => Ok(stream_info(stream)),
-                                None => open_and_store(&mut active_stream, device_name, renderer),
+                        StreamCommand::EnsureOpen { renderer, reply } => {
+                            let was_invalidated = state.stream_invalidated;
+                            let res = match &state.active_stream {
+                                Some(stream) => Ok(stream.info.clone()),
+                                None => {
+                                    let target = state.preferred_device.clone();
+                                    open_and_store(
+                                        &mut state,
+                                        &mut opener,
+                                        &worker_tx,
+                                        target.as_deref(),
+                                        renderer,
+                                    )
+                                }
+                            };
+                            if was_invalidated
+                                && let Ok(info) = &res
+                                && let Some(callback) = &state.on_output_changed
+                            {
+                                callback(Some(info.clone()));
+                            }
+                            let _ = reply.send(res);
+                        }
+                        StreamCommand::HandleDefaultOutputChanged { renderer, reply } => {
+                            let action = decide_default_output_action(
+                                state.preferred_device.as_deref(),
+                                state.active_stream.is_some(),
+                                state.stream_invalidated,
+                            );
+                            let res = match action {
+                                DefaultOutputAction::ReopenDefault => match open_and_store(
+                                    &mut state,
+                                    &mut opener,
+                                    &worker_tx,
+                                    None,
+                                    renderer,
+                                ) {
+                                    Ok(info) => Ok(Some(info)),
+                                    Err(err) => {
+                                        state.stream_invalidated = true;
+                                        Err(err)
+                                    }
+                                },
+                                DefaultOutputAction::KeepCurrent => {
+                                    Ok(state.active_stream.as_ref().map(|s| s.info.clone()))
+                                }
                             };
                             let _ = reply.send(res);
                         }
-                        StreamCommand::Close { reply } => {
-                            drop(active_stream.take());
+                        StreamCommand::ActiveStreamInfo { reply } => {
+                            let _ =
+                                reply.send(state.active_stream.as_ref().map(|s| s.info.clone()));
+                        }
+                        StreamCommand::SetOutputChangedCallback { callback, reply } => {
+                            state.on_output_changed = Some(callback);
                             let _ = reply.send(());
+                        }
+                        StreamCommand::StreamFailed { stream_gen } => {
+                            if state.active_stream_gen == stream_gen
+                                && state.active_stream.is_some()
+                            {
+                                drop(state.active_stream.take());
+                                state.stream_invalidated = true;
+                                if let Some(callback) = &state.on_output_changed {
+                                    callback(None);
+                                }
+                            }
+                        }
+                        StreamCommand::Close { reply } => {
+                            drop(state.active_stream.take());
+                            state.active_stream_gen = state.active_stream_gen.wrapping_add(1);
+                            state.stream_invalidated = false;
+                            let _ = reply.send(());
+                        }
+                        StreamCommand::Shutdown => {
+                            drop(state.active_stream.take());
+                            break;
                         }
                     }
                 }
@@ -432,28 +580,54 @@ impl AudioOutputHost {
         })
     }
 
+    /// Registers a callback invoked when the active OS output stream fails asynchronously.
+    pub fn set_on_output_changed(&self, callback: OutputChangedCallback) {
+        if let Some(tx) = self.tx.lock().ok().and_then(|guard| guard.clone()) {
+            let (reply_tx, reply_rx) = mpsc::channel();
+            if tx
+                .send(StreamCommand::SetOutputChangedCallback {
+                    callback,
+                    reply: reply_tx,
+                })
+                .is_ok()
+            {
+                let _ = reply_rx.recv();
+            }
+        }
+    }
+
     pub fn open(
         &self,
         device_name: Option<String>,
         renderer: Arc<Mutex<PlaybackRenderer>>,
     ) -> Result<AudioStreamInfo, AudioError> {
-        self.request_open(|reply| StreamCommand::Open {
+        self.request(|reply| StreamCommand::Open {
             device_name,
             renderer,
             reply,
-        })
+        })?
     }
 
     pub fn ensure_open(
         &self,
-        device_name: Option<String>,
         renderer: Arc<Mutex<PlaybackRenderer>>,
     ) -> Result<AudioStreamInfo, AudioError> {
-        self.request_open(|reply| StreamCommand::EnsureOpen {
-            device_name,
-            renderer,
-            reply,
-        })
+        self.request(|reply| StreamCommand::EnsureOpen { renderer, reply })?
+    }
+
+    /// Re-opens the stream on the new OS default output when following System Default,
+    /// leaving explicitly pinned devices and idle closed hosts untouched.
+    pub fn handle_default_output_changed(
+        &self,
+        renderer: Arc<Mutex<PlaybackRenderer>>,
+    ) -> Result<Option<AudioStreamInfo>, AudioError> {
+        self.request(|reply| StreamCommand::HandleDefaultOutputChanged { renderer, reply })?
+    }
+
+    pub fn active_stream_info(&self) -> Option<AudioStreamInfo> {
+        self.request(|reply| StreamCommand::ActiveStreamInfo { reply })
+            .ok()
+            .flatten()
     }
 
     pub fn close(&self) {
@@ -466,10 +640,10 @@ impl AudioOutputHost {
         }
     }
 
-    fn request_open(
+    fn request<T>(
         &self,
-        build: impl FnOnce(mpsc::Sender<Result<AudioStreamInfo, AudioError>>) -> StreamCommand,
-    ) -> Result<AudioStreamInfo, AudioError> {
+        build: impl FnOnce(mpsc::Sender<T>) -> StreamCommand,
+    ) -> Result<T, AudioError> {
         let tx =
             {
                 let guard = self.tx.lock().map_err(|_| {
@@ -484,14 +658,16 @@ impl AudioOutputHost {
             .map_err(|_| AudioError::Output("audio output host thread stopped".to_string()))?;
         reply_rx
             .recv()
-            .map_err(|_| AudioError::Output("audio output host stopped replying".to_string()))?
+            .map_err(|_| AudioError::Output("audio output host stopped replying".to_string()))
     }
 }
 
 impl Drop for AudioOutputHost {
     fn drop(&mut self) {
-        if let Ok(mut guard) = self.tx.lock() {
-            guard.take();
+        if let Ok(mut guard) = self.tx.lock()
+            && let Some(tx) = guard.take()
+        {
+            let _ = tx.send(StreamCommand::Shutdown);
         }
         if let Ok(mut guard) = self.worker.lock()
             && let Some(handle) = guard.take()
@@ -510,11 +686,13 @@ fn stream_info(stream: &LiveAudioStream) -> AudioStreamInfo {
 }
 
 fn open_and_store(
-    active_stream: &mut Option<LiveAudioStream>,
-    device_name: Option<String>,
+    state: &mut HostWorkerState,
+    opener: &mut StreamOpener,
+    cmd_tx: &mpsc::Sender<StreamCommand>,
+    device_name: Option<&str>,
     renderer: Arc<Mutex<PlaybackRenderer>>,
 ) -> Result<AudioStreamInfo, AudioError> {
-    let switch_epoch = if active_stream.is_some() {
+    let switch_epoch = if state.active_stream.is_some() {
         let epoch = renderer
             .lock()
             .ok()
@@ -527,11 +705,24 @@ fn open_and_store(
         None
     };
 
-    drop(active_stream.take());
-    match open_output_stream(device_name.as_deref(), Arc::clone(&renderer)) {
+    drop(state.active_stream.take());
+    let next_gen = state.active_stream_gen.wrapping_add(1);
+    let tx_clone = cmd_tx.clone();
+    let fired = Arc::new(AtomicBool::new(false));
+    let on_error: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        if !fired.swap(true, Ordering::AcqRel) {
+            let _ = tx_clone.send(StreamCommand::StreamFailed {
+                stream_gen: next_gen,
+            });
+        }
+    });
+
+    match opener(device_name, Arc::clone(&renderer), on_error) {
         Ok(stream) => {
-            let info = stream_info(&stream);
-            *active_stream = Some(stream);
+            let info = stream.info.clone();
+            state.active_stream_gen = next_gen;
+            state.active_stream = Some(stream);
+            state.stream_invalidated = false;
             if let Some(epoch) = switch_epoch
                 && let Ok(mut guard) = renderer.lock()
             {
@@ -539,7 +730,10 @@ fn open_and_store(
             }
             Ok(info)
         }
-        Err(err) => Err(err),
+        Err(err) => {
+            state.active_stream_gen = next_gen;
+            Err(err)
+        }
     }
 }
 
@@ -581,6 +775,14 @@ pub fn list_output_devices() -> Result<Vec<AudioOutputDeviceInfo>, AudioError> {
 pub fn open_output_stream(
     preferred_device: Option<&str>,
     renderer: Arc<Mutex<PlaybackRenderer>>,
+) -> Result<LiveAudioStream, AudioError> {
+    open_output_stream_with_error_callback(preferred_device, renderer, Arc::new(|| {}))
+}
+
+fn open_output_stream_with_error_callback(
+    preferred_device: Option<&str>,
+    renderer: Arc<Mutex<PlaybackRenderer>>,
+    on_error: Arc<dyn Fn() + Send + Sync>,
 ) -> Result<LiveAudioStream, AudioError> {
     let host = cpal::default_host();
     let device = match preferred_device {
@@ -625,11 +827,21 @@ pub fn open_output_stream(
     }
 
     let stream = match sample_format {
-        SampleFormat::F32 => build_typed_stream::<f32>(&device, &stream_config, renderer)?,
-        SampleFormat::I16 => build_typed_stream::<i16>(&device, &stream_config, renderer)?,
-        SampleFormat::I32 => build_typed_stream::<i32>(&device, &stream_config, renderer)?,
-        SampleFormat::U16 => build_typed_stream::<u16>(&device, &stream_config, renderer)?,
-        SampleFormat::F64 => build_typed_stream::<f64>(&device, &stream_config, renderer)?,
+        SampleFormat::F32 => {
+            build_typed_stream::<f32>(&device, &stream_config, renderer, on_error)?
+        }
+        SampleFormat::I16 => {
+            build_typed_stream::<i16>(&device, &stream_config, renderer, on_error)?
+        }
+        SampleFormat::I32 => {
+            build_typed_stream::<i32>(&device, &stream_config, renderer, on_error)?
+        }
+        SampleFormat::U16 => {
+            build_typed_stream::<u16>(&device, &stream_config, renderer, on_error)?
+        }
+        SampleFormat::F64 => {
+            build_typed_stream::<f64>(&device, &stream_config, renderer, on_error)?
+        }
         other => {
             return Err(AudioError::Output(format!(
                 "unsupported audio output sample format: {other:?}"
@@ -653,6 +865,7 @@ fn build_typed_stream<T>(
     device: &Device,
     config: &StreamConfig,
     renderer: Arc<Mutex<PlaybackRenderer>>,
+    on_error: Arc<dyn Fn() + Send + Sync>,
 ) -> Result<Stream, AudioError>
 where
     T: SizedSample + FromSample<f32>,
@@ -678,7 +891,9 @@ where
                     data.fill(T::EQUILIBRIUM);
                 }
             },
-            |_| {},
+            move |_err| {
+                on_error();
+            },
             None,
         )
         .map_err(|err| AudioError::Output(err.to_string()))

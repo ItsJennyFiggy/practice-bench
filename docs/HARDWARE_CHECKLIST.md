@@ -52,13 +52,14 @@ npm run tauri build
 
 Launch the packaged app from `src-tauri/target/release/bundle/macos/PracticeBench.app`, then work through only the physical, auditory, and interactive checks that automated suites cannot replace.
 
-> **macOS note:** Physical USB MIDI unplug detection and OS-level default audio device switches may require refreshing or reselecting in **Settings**. Native CoreMIDI/CoreAudio change notifications are planned for a future release.
+> **macOS note:** Native CoreMIDI and CoreAudio listeners automatically detect USB MIDI topology changes and OS default audio output switches without requiring a manual refresh in **Settings**.
 
 ### Audio Playback, Metronome & Timing Feel
 
 - [ ] Play, pause, and seek across local **FLAC**, **MP3**, **WAV**, and **OGG (Vorbis)** tracks without audible pops or clicks.
 - [ ] Switch audio output devices (for example, built-in speakers ↔ USB Audio / digital piano) and confirm audio reroutes cleanly.
-- [ ] Audition **Woodblock**, **Soft**, and **Digital** click sounds and confirm each sounds distinct and in time.
+- [ ] **macOS default audio output switching:** with **System default** selected, change the macOS default output device in System Settings or Control Center (or plug/unplug headphones or USB audio) during active playback and confirm audio fades over and resumes automatically on the new default device with the active device and sample-rate readout updating immediately; then pin a specific output device and confirm changing the macOS default leaves the pinned stream untouched while updating the device list.
+- [ ] **Metronome listening pass:** audition **Woodblock**, **Soft**, and **Digital** click sounds against real tracks across hardware sample rates (such as `44.1 kHz` and `48 kHz`), confirming distinct timbres, clear accent vs. regular beat contrast, crisp attack without clipping or harshness, and natural timing feel.
 - [ ] Adjust live **Track** and **Metronome & cues** volume sliders and mute toggles independently during playback and confirm immediate audible balance changes.
 - [ ] Test **Count-in** lead-in near `0:00` (including the pre-`0:00` pre-roll readout `Count-in -00:XX.X`) and toggle **Cue during playback** on vs. off against real music to verify timing feel.
 
@@ -70,7 +71,7 @@ Launch the packaged app from `src-tauri/target/release/bundle/macos/PracticeBenc
   - [ ] Standard pedals: **Sustain (CC64)**, **Sostenuto (CC66)**, and **Soft Pedal (CC67)**.
 - [ ] Bind an action in **Global Defaults**, then switch to **This Song** to verify a per-song override, **Disable**, and **Reset** back to the global default.
 - [ ] Exit MIDI Map Mode and trigger a bound action in normal mode; confirm **Active MIDI Trigger** feedback renders (dock button pulse, bottom-bar status-dot flash, and momentary action-bar echo).
-- [ ] **USB hot-plug:** physically unplug the USB MIDI cable while running, refresh ports in **Settings** if macOS does not immediately drop the port, confirm the UI transitions to **Disconnected**, then replug and confirm the preferred port **auto-reconnects** (or reconnects cleanly when reselected).
+- [ ] **macOS USB MIDI unplug/replug:** physically unplug the USB MIDI cable while running and confirm the UI transitions immediately to **Disconnected** without manually refreshing in **Settings**, then replug and confirm the preferred port **auto-reconnects** immediately and reappears in the port list.
 - [ ] **Explicit Disconnect latch:** click **Disconnect** in Settings and confirm the connection stays **Disconnected** across background ticks and port-list refreshes until you explicitly reselect a port.
 
 ### Input, Visual & UI Feel

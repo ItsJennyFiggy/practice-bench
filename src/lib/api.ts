@@ -563,6 +563,16 @@ export function selectAudioOutputDevice(
   });
 }
 
+export const AUDIO_OUTPUT_CHANGED_EVENT = 'audio://output-changed' as const;
+
+export function onAudioOutputChanged(
+  handler: (info: AudioStreamInfo | null) => void,
+): Promise<UnlistenFn> {
+  return listen<AudioStreamInfo | null>(AUDIO_OUTPUT_CHANGED_EVENT, (event) => {
+    handler(event.payload);
+  });
+}
+
 // MIDI commands (9) & live event stream
 
 export function listMidiPorts(): Promise<string[]> {
