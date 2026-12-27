@@ -2,7 +2,11 @@ import { flushSync, mount, unmount, type ComponentProps } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Checkpoint, WaveformOverview } from '../api';
 import { formatTimecode } from '../format';
-import { applyContinuousZoom, computeViewportWindow } from '../waveform-math';
+import {
+  anchorZoomCenter,
+  applyContinuousZoom,
+  computeViewportWindow,
+} from '../waveform-math';
 import WaveformTimeline from './WaveformTimeline.svelte';
 
 const sampleWaveform: WaveformOverview = {
@@ -177,30 +181,51 @@ describe('WaveformTimeline', () => {
   });
 
   it('zooms proportionally on a 3-line mouse wheel notch compared to a larger pixel notch', () => {
-    const { stage } = mountTimeline();
-    const readSpanMs = () => {
-      const fitBtn = target.querySelector<HTMLButtonElement>(
-        'button[aria-label="Fit waveform to view"]',
-      )!;
-      expect(fitBtn.disabled).toBe(false);
-      return Array.from(
-        target.querySelectorAll<HTMLElement>('.ruler-tick'),
-      ).map((el) => el.textContent?.trim());
-    };
+    const readTicks = () =>
+      Array.from(target.querySelectorAll<HTMLElement>('.ruler-tick')).map(
+        (el) => el.textContent?.trim(),
+      );
 
-    dispatchWheel(stage, {
+    const { stage: lineStage } = mountTimeline();
+    dispatchWheel(lineStage, {
       clientX: 500,
       deltaY: -3,
       deltaMode: 1,
     });
-
     const lineZoom = applyContinuousZoom(1, -48, 32);
     const lineWindow = computeViewportWindow(200_000, lineZoom, 100_000);
-    expect(readSpanMs()[0]).toBe(
-      formatTimecode(Math.round(lineWindow.startMs)),
-    );
-    expect(readSpanMs()[readSpanMs().length - 1]).toBe(
+    const lineTicks = readTicks();
+    expect(lineTicks[0]).toBe(formatTimecode(Math.round(lineWindow.startMs)));
+    expect(lineTicks[lineTicks.length - 1]).toBe(
       formatTimecode(Math.round(lineWindow.endMs)),
+    );
+
+    unmount(mounted!);
+    mounted = null;
+
+    const { stage: pixelStage } = mountTimeline();
+    dispatchWheel(pixelStage, {
+      clientX: 500,
+      deltaY: -100,
+      deltaMode: 0,
+    });
+    const pixelZoom = applyContinuousZoom(1, -100, 32);
+    const pixelWindow = computeViewportWindow(200_000, pixelZoom, 100_000);
+    const pixelTicks = readTicks();
+    expect(pixelTicks[0]).toBe(formatTimecode(Math.round(pixelWindow.startMs)));
+    expect(pixelTicks[pixelTicks.length - 1]).toBe(
+      formatTimecode(Math.round(pixelWindow.endMs)),
+    );
+
+    // 3-line notch (-48px) renders a strictly wider viewport span than a -100px notch.
+    const toMs = (label: string) => {
+      const [mm, rest] = label.split(':');
+      return Number(mm) * 60_000 + Number(rest) * 1_000;
+    };
+    expect(
+      toMs(lineTicks[lineTicks.length - 1]!) - toMs(lineTicks[0]!),
+    ).toBeGreaterThan(
+      toMs(pixelTicks[pixelTicks.length - 1]!) - toMs(pixelTicks[0]!),
     );
   });
 
@@ -299,34 +324,54 @@ describe('WaveformTimeline', () => {
     expect(zoomedTicks[0]).toBe('00:00.0');
 
     // In pan mode, plain vertical wheel pans right without changing zoom span.
-    const panEv = new WheelEvent('wheel', {
-      bubbles: true,
-      cancelable: true,
+    const panEv = dispatchWheel(stage, {
       clientX: 500,
       deltaY: 150,
     });
-    stage.dispatchEvent(panEv);
-    flushSync();
     expect(panEv.defaultPrevented).toBe(true);
     const pannedTicks = readTicks();
     expect(pannedTicks[0]).not.toBe('00:00.0');
 
-    // Switching to zoom mode makes the same plain vertical wheel zoom instead.
+    // Compute the exact window expected after zooming in from the panned viewport.
+    const initialZoomWindow = computeViewportWindow(200_000, 1.5, 0);
+    const initialSpan = initialZoomWindow.endMs - initialZoomWindow.startMs;
+    const pannedCenter =
+      (initialZoomWindow.startMs + initialZoomWindow.endMs) / 2 +
+      (150 / 1000) * initialSpan;
+    const pannedWindow = computeViewportWindow(200_000, 1.5, pannedCenter);
+    const nextZoom = applyContinuousZoom(1.5, -120, 32);
+    const nextSpan = computeViewportWindow(200_000, nextZoom, pannedCenter);
+    const focalMs = Math.round(
+      pannedWindow.startMs + 0.5 * (pannedWindow.endMs - pannedWindow.startMs),
+    );
+    const zoomedCenter = anchorZoomCenter(
+      focalMs,
+      pannedWindow.startMs,
+      pannedWindow.endMs,
+      nextSpan.endMs - nextSpan.startMs,
+      200_000,
+    );
+    const expectedZoomWindow = computeViewportWindow(
+      200_000,
+      nextZoom,
+      zoomedCenter,
+    );
+
+    // Switching to zoom mode makes the same plain vertical wheel zoom (both edges move inward) instead of panning.
     props.wheelMode = 'zoom';
     flushSync();
-    const zoomEv = new WheelEvent('wheel', {
-      bubbles: true,
-      cancelable: true,
+    const zoomEv = dispatchWheel(stage, {
       clientX: 500,
       deltaY: -120,
     });
-    if (zoomEv.clientX !== 500) {
-      Object.defineProperty(zoomEv, 'clientX', { value: 500 });
-    }
-    stage.dispatchEvent(zoomEv);
-    flushSync();
     expect(zoomEv.defaultPrevented).toBe(true);
-    expect(readTicks()).not.toEqual(pannedTicks);
+    const afterZoomTicks = readTicks();
+    expect(afterZoomTicks[0]).toBe(
+      formatTimecode(Math.round(expectedZoomWindow.startMs)),
+    );
+    expect(afterZoomTicks[afterZoomTicks.length - 1]).toBe(
+      formatTimecode(Math.round(expectedZoomWindow.endMs)),
+    );
   });
 
   it('zooms in, zooms out, and fits back while disabling controls at bounds', () => {

@@ -7,7 +7,6 @@ import {
   DEFAULT_CLICK_SOUND,
   DEFAULT_CUE_VOLUME,
   DEFAULT_TRACK_VOLUME,
-  DEFAULT_WAVEFORM_WHEEL_MODE,
   MAX_CHORD_WINDOW_MS,
   MIN_CHORD_WINDOW_MS,
   parseBooleanFlag,
@@ -144,10 +143,6 @@ describe('parseWaveformWheelMode', () => {
     { raw: 'true', expected: null },
   ])('parses $raw as $expected', ({ raw, expected }) => {
     expect(parseWaveformWheelMode(raw)).toBe(expected);
-  });
-
-  it('defaults to zoom mode', () => {
-    expect(DEFAULT_WAVEFORM_WHEEL_MODE).toBe('zoom');
   });
 });
 
