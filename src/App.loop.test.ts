@@ -1,6 +1,7 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  makeCheckpoint,
   makeSong,
   makeTrack,
   makeTransportSnapshot,
@@ -28,6 +29,7 @@ describe('App loop A–B keyboard shortcuts and hydration', () => {
   let stubLoadTrackAudio!: ReturnType<
     typeof resetAppApiMocks
   >['stubLoadTrackAudio'];
+  let stubCheckpoints!: ReturnType<typeof resetAppApiMocks>['stubCheckpoints'];
 
   beforeEach(() => {
     document.head.innerHTML = '<meta name="color-scheme" content="dark" />';
@@ -35,7 +37,7 @@ describe('App loop A–B keyboard shortcuts and hydration', () => {
     document.documentElement.removeAttribute('data-theme');
     localStorage.clear();
     target = document.getElementById('app')!;
-    ({ stubLoadTrackAudio } = resetAppApiMocks(apiMocks));
+    ({ stubLoadTrackAudio, stubCheckpoints } = resetAppApiMocks(apiMocks));
   });
 
   afterEach(() => {
@@ -68,6 +70,7 @@ describe('App loop A–B keyboard shortcuts and hydration', () => {
     options: {
       positionMs?: number;
       loopBounds?: { start_ms: number; end_ms: number } | null;
+      checkpoints?: ReturnType<typeof makeCheckpoint>[];
       trackOverrides?: Partial<ReturnType<typeof makeTrack>>;
     } = {},
   ): Promise<void> {
@@ -78,6 +81,9 @@ describe('App loop A–B keyboard shortcuts and hydration', () => {
     };
     apiMocks.listSongs.mockResolvedValue([song]);
     apiMocks.listTracks.mockResolvedValue([t1]);
+    if (options.checkpoints) {
+      stubCheckpoints(options.checkpoints);
+    }
     apiMocks.updateTrackLoop.mockImplementation(async (params) => ({
       ...t1,
       loop_start_ms: params.startMs ?? null,
@@ -292,6 +298,211 @@ describe('App loop A–B keyboard shortcuts and hydration', () => {
           .querySelector<HTMLButtonElement>('#loop-toggle-btn')
           ?.getAttribute('aria-pressed'),
       ).toBe('false');
+    });
+  });
+
+  function findLoopSectionButton(): HTMLButtonElement | null {
+    return (
+      Array.from(target.querySelectorAll<HTMLButtonElement>('button')).find(
+        (btn) => btn.textContent?.trim() === 'Loop section',
+      ) ?? null
+    );
+  }
+
+  async function expandFirstCheckpoint(): Promise<HTMLButtonElement> {
+    await vi.waitFor(() => {
+      expect(
+        target.querySelector<HTMLButtonElement>('.checkpoint-row-btn'),
+      ).not.toBeNull();
+    });
+    if (!findLoopSectionButton()) {
+      target.querySelector<HTMLButtonElement>('.checkpoint-row-btn')!.click();
+      flushSync();
+    }
+    let loopBtn: HTMLButtonElement | null = null;
+    await vi.waitFor(() => {
+      loopBtn = findLoopSectionButton();
+      expect(loopBtn).not.toBeNull();
+      expect(loopBtn!.disabled).toBe(false);
+    });
+    return loopBtn!;
+  }
+
+  it('clicking Loop section sets bounds before enabling Loop A–B without starting playback', async () => {
+    const cp1 = { ...makeCheckpoint('cp1', 't1', 15_000), name: 'Verse' };
+    const cp2 = {
+      ...makeCheckpoint('cp2', 't1', 42_000),
+      name: 'Chorus',
+      sort_order: 1,
+    };
+    await mountWithTrack({ checkpoints: [cp1, cp2] });
+    const loopBtn = await expandFirstCheckpoint();
+    apiMocks.setLoopBounds.mockClear();
+    apiMocks.setLoopConfig.mockClear();
+    apiMocks.updateTrackLoop.mockClear();
+    apiMocks.setPlaying.mockClear();
+
+    const callOrder: string[] = [];
+    apiMocks.setLoopBounds.mockImplementationOnce(async (startMs, endMs) => {
+      callOrder.push('setLoopBounds');
+      return makeTransportSnapshot({
+        track_id: 't1',
+        duration_ms: 120_000,
+        loop_state: {
+          bounds: { start_ms: startMs, end_ms: endMs },
+          enabled: false,
+          settings: {
+            repeat_mode: 'seamless',
+            gap_ms: 1500,
+            count_in_beats: 4,
+          },
+        },
+      });
+    });
+    apiMocks.setLoopConfig.mockImplementationOnce(async () => {
+      callOrder.push('setLoopConfig');
+      return makeTransportSnapshot({
+        track_id: 't1',
+        duration_ms: 120_000,
+        loop_state: {
+          bounds: { start_ms: 15_000, end_ms: 42_000 },
+          enabled: true,
+          settings: {
+            repeat_mode: 'seamless',
+            gap_ms: 1500,
+            count_in_beats: 4,
+          },
+        },
+      });
+    });
+
+    loopBtn.click();
+    flushSync();
+
+    await vi.waitFor(() => {
+      expect(apiMocks.setLoopBounds).toHaveBeenCalledWith(15_000, 42_000);
+      expect(apiMocks.setLoopConfig).toHaveBeenCalledWith({
+        enabled: true,
+        settings: null,
+      });
+      expect(apiMocks.updateTrackLoop).toHaveBeenCalledWith(
+        expect.objectContaining({
+          trackId: 't1',
+          startMs: 15_000,
+          endMs: 42_000,
+        }),
+      );
+      expect(
+        target
+          .querySelector<HTMLButtonElement>('#loop-toggle-btn')
+          ?.getAttribute('aria-pressed'),
+      ).toBe('true');
+    });
+    expect(callOrder).toEqual(['setLoopBounds', 'setLoopConfig']);
+    expect(apiMocks.setPlaying).not.toHaveBeenCalled();
+  });
+
+  it('clicking Loop section when Loop A–B is already on updates bounds without toggling loop config', async () => {
+    const cp1 = { ...makeCheckpoint('cp1', 't1', 15_000), name: 'Verse' };
+    const cp2 = {
+      ...makeCheckpoint('cp2', 't1', 42_000),
+      name: 'Chorus',
+      sort_order: 1,
+    };
+    await mountWithTrack({
+      checkpoints: [cp1, cp2],
+      loopBounds: { start_ms: 5_000, end_ms: 20_000 },
+    });
+    await vi.waitFor(() => {
+      expect(
+        target.querySelector<HTMLButtonElement>('#loop-toggle-btn')?.disabled,
+      ).toBe(false);
+    });
+    pressKey('l');
+    await vi.waitFor(() => {
+      expect(
+        target
+          .querySelector<HTMLButtonElement>('#loop-toggle-btn')
+          ?.getAttribute('aria-pressed'),
+      ).toBe('true');
+    });
+
+    const loopBtn = await expandFirstCheckpoint();
+    apiMocks.setLoopBounds.mockClear();
+    apiMocks.setLoopConfig.mockClear();
+
+    loopBtn.click();
+    flushSync();
+
+    await vi.waitFor(() => {
+      expect(apiMocks.setLoopBounds).toHaveBeenCalledWith(15_000, 42_000);
+    });
+    await vi.waitFor(() => {
+      expect(apiMocks.setLoopConfig).not.toHaveBeenCalled();
+    });
+  });
+
+  it('pressing I or O sets loop bounds without enabling Loop A–B', async () => {
+    await mountWithTrack({ positionMs: 24_500 });
+    apiMocks.setLoopBounds.mockClear();
+    apiMocks.setLoopConfig.mockClear();
+
+    pressKey('i');
+    await vi.waitFor(() => {
+      expect(apiMocks.setLoopBounds).toHaveBeenCalledWith(24_500, 120_000);
+    });
+    pressKey('o');
+    await vi.waitFor(() => {
+      expect(apiMocks.setLoopBounds).toHaveBeenCalledTimes(2);
+    });
+    await vi.waitFor(() => {
+      expect(apiMocks.setLoopConfig).not.toHaveBeenCalled();
+      expect(
+        target
+          .querySelector<HTMLButtonElement>('#loop-toggle-btn')
+          ?.getAttribute('aria-pressed'),
+      ).toBe('false');
+    });
+
+    // Positive control: pressing L still enables Loop A–B once bounds exist.
+    pressKey('l');
+    await vi.waitFor(() => {
+      expect(apiMocks.setLoopConfig).toHaveBeenCalledWith({
+        enabled: true,
+        settings: null,
+      });
+    });
+  });
+
+  it('does not enable Loop A–B when Loop section fails to set bounds', async () => {
+    const cp1 = { ...makeCheckpoint('cp1', 't1', 15_000), name: 'Verse' };
+    await mountWithTrack({ checkpoints: [cp1] });
+    const loopBtn = await expandFirstCheckpoint();
+    apiMocks.setLoopBounds.mockClear();
+    apiMocks.setLoopConfig.mockClear();
+    apiMocks.setLoopBounds.mockRejectedValueOnce(new Error('bounds rejected'));
+
+    loopBtn.click();
+    flushSync();
+
+    await vi.waitFor(() => {
+      expect(apiMocks.setLoopBounds).toHaveBeenCalledWith(15_000, 120_000);
+      expect(apiMocks.setLoopConfig).not.toHaveBeenCalled();
+      expect(
+        target
+          .querySelector<HTMLButtonElement>('#loop-toggle-btn')
+          ?.getAttribute('aria-pressed'),
+      ).toBe('false');
+    });
+
+    // Positive control: retrying when setLoopBounds succeeds enables Loop A–B.
+    loopBtn.click();
+    flushSync();
+    await vi.waitFor(() => {
+      expect(apiMocks.setLoopConfig).toHaveBeenCalledWith({
+        enabled: true,
+        settings: null,
+      });
     });
   });
 });
