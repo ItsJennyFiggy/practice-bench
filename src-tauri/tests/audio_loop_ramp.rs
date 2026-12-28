@@ -8,7 +8,7 @@ use practice_bench_lib::audio::{
     MAX_TEMPO_RATIO, MIN_LOOP_COUNT_IN_BEATS, MIN_LOOP_GAP_MS, MIN_LOOP_SPAN_MS,
     MIN_RAMP_STEP_RATIO, MIN_REPEATS_PER_STEP, MIN_TEMPO_RATIO, MixerSettings, PlaybackDspParams,
     PlaybackRenderer, PlaybackSession, RampCompletionMode, SpeedRampConfig, auto_snap_loop_bounds,
-    synthesize_click,
+    resolve_loop_bpm, synthesize_click,
 };
 
 #[derive(serde::Deserialize)]
@@ -484,6 +484,68 @@ fn checkpoint_jump_outside_loop_disarms_loop_and_ramp_while_jump_inside_keeps_th
 }
 
 #[test]
+fn plain_seek_outside_loop_disarms_loop_and_ramp_while_seek_inside_keeps_them_armed() {
+    let sr = 1_000_u32;
+    let mut session = PlaybackSession::new(sr, 1).expect("session");
+    session
+        .load_decoded_track(
+            "track-1".to_string(),
+            decoded_const(sr, 10_000, 0.3),
+            Some(120.0),
+            vec![],
+            8,
+        )
+        .expect("load");
+    let bounds = LoopBounds {
+        start_ms: 2_000,
+        end_ms: 5_000,
+    };
+    session
+        .set_loop_bounds(bounds.start_ms, bounds.end_ms)
+        .expect("bounds");
+    session.set_speed_ramp(true, None).expect("arm ramp");
+
+    // Seeking to start_ms, middle, or end_ms keeps loop and Speed Ramp armed.
+    for inside_ms in [2_000, 3_500, 5_000] {
+        let snap = session.seek_ms(inside_ms).expect("seek inside");
+        assert_eq!(snap.position_ms, inside_ms as i64);
+        assert!(snap.loop_state.enabled);
+        assert!(snap.speed_ramp.enabled);
+        assert_eq!(snap.loop_state.bounds, Some(bounds));
+    }
+
+    // Seeking before start_ms disarms loop & ramp while preserving bounds.
+    let before = session.seek_ms(1_999).expect("seek before start");
+    assert_eq!(before.position_ms, 1_999);
+    assert!(!before.loop_state.enabled);
+    assert!(!before.speed_ramp.enabled);
+    assert_eq!(before.loop_state.bounds, Some(bounds));
+
+    // Re-arm and seek past end_ms: disarms loop & ramp while preserving bounds,
+    // and starting playback advances forward instead of wrapping back to start_ms.
+    session.set_speed_ramp(true, None).expect("re-arm ramp");
+    let after = session.seek_ms(6_000).expect("seek past end");
+    assert_eq!(after.position_ms, 6_000);
+    assert!(!after.loop_state.enabled);
+    assert!(!after.speed_ramp.enabled);
+    assert_eq!(after.loop_state.bounds, Some(bounds));
+
+    session
+        .set_playback_dsp(PlaybackDspParams::default())
+        .expect("reset tempo");
+    session.set_playing(true).expect("play");
+    let mut out = vec![0.0_f32; 500];
+    session
+        .renderer()
+        .lock()
+        .expect("renderer")
+        .render_interleaved(&mut out);
+    let played = session.snapshot().expect("snap");
+    assert!(played.is_playing);
+    assert_eq!(played.position_ms, 6_500);
+}
+
+#[test]
 fn seamless_loop_wraps_sample_accurately_mid_block_in_bypass_and_stretched_modes() {
     let sr = 48_000_u32;
     for dsp in [
@@ -769,7 +831,7 @@ fn speed_ramp_completion_modes_hold_stop_and_restart_cycle() {
 }
 
 #[test]
-fn active_gap_and_count_in_transitions_reset_cleanly_on_seek_format_change_and_disable() {
+fn active_gap_transitions_reset_cleanly_on_seek_format_change_disable_and_track_lifecycle() {
     let sr = 1_000_u32;
     let arm_into_gap = || {
         let mut renderer = PlaybackRenderer::new(sr, 1).expect("renderer");
@@ -838,6 +900,188 @@ fn active_gap_and_count_in_transitions_reset_cleanly_on_seek_format_change_and_d
     on_unload.unload_track();
     assert_eq!(on_unload.loop_state_snapshot().bounds, None);
     assert!(!on_unload.is_playing());
+}
+
+#[test]
+fn active_count_in_transitions_reset_cleanly_on_seek_format_change_disable_and_track_lifecycle() {
+    let sr = 48_000_u32;
+    let arm_into_count_in = || {
+        let mut renderer = PlaybackRenderer::new(sr, 1).expect("renderer");
+        renderer.load_track(decoded_const(sr, 2_000, 0.5));
+        renderer.set_mixer(MixerSettings {
+            track_volume: 1.0,
+            cue_volume: 1.0,
+            track_muted: false,
+            cue_muted: false,
+        });
+        renderer
+            .set_loop_bounds(LoopBounds {
+                start_ms: 0,
+                end_ms: 500,
+            })
+            .expect("bounds");
+        renderer
+            .set_loop_config(
+                true,
+                Some(LoopSettings {
+                    repeat_mode: LoopRepeatMode::CountIn,
+                    gap_ms: 500,
+                    count_in_beats: 4,
+                }),
+            )
+            .expect("count_in");
+        renderer.set_playing(true);
+        // 500 ms pass hits loop end and arms 4-beat count-in (2_000 ms total at 120 BPM).
+        let mut pass = vec![0.0_f32; 24_000];
+        renderer.render_interleaved(&mut pass);
+        // Positive control: inside beat 0, click plays then silence holds at start_ms (0 ms).
+        let mut count_in_slice = vec![0.0_f32; 4_800]; // 100 ms
+        renderer.render_interleaved(&mut count_in_slice);
+        assert!(rms(&count_in_slice[..2_000]) > 0.05);
+        assert!(count_in_slice[3_000..].iter().all(|&s| s == 0.0));
+        assert_eq!(renderer.position_ms(), 0);
+        renderer
+    };
+
+    // 1. seek_ms clears active count-in and immediately plays track audio.
+    let mut on_seek = arm_into_count_in();
+    on_seek.seek_ms(100);
+    let mut after_seek = vec![0.0_f32; 2_400]; // 50 ms
+    on_seek.render_interleaved(&mut after_seek);
+    assert_eq!(on_seek.position_ms(), 150);
+    assert!(after_seek[480..].iter().all(|&s| (s - 0.5).abs() < 1e-5));
+
+    // 2. set_output_format clears active count-in and immediately resumes track audio at start_ms.
+    let mut on_format = arm_into_count_in();
+    on_format.set_output_format(44_100, 2).expect("reconfig");
+    let mut after_format = vec![0.0_f32; 4_410]; // 50 ms stereo at 44.1 kHz
+    on_format.render_interleaved(&mut after_format);
+    assert_eq!(on_format.position_ms(), 50);
+    assert!(after_format[882..].iter().all(|&s| (s - 0.5).abs() < 1e-5));
+
+    // 3. Disabling loop clears active count-in and plays forward past end_ms.
+    let mut on_disable = arm_into_count_in();
+    on_disable.set_loop_config(false, None).expect("disable");
+    let mut after_disable = vec![0.0_f32; 28_800]; // 600 ms
+    on_disable.render_interleaved(&mut after_disable);
+    assert_eq!(on_disable.position_ms(), 600);
+    assert!(after_disable[480..].iter().all(|&s| (s - 0.5).abs() < 1e-5));
+
+    // 4. load_track and unload_track clear active count-in and reset loop state.
+    let mut on_load = arm_into_count_in();
+    on_load.load_track(decoded_const(sr, 2_000, 0.25));
+    assert_eq!(on_load.loop_state_snapshot().bounds, None);
+    assert!(!on_load.loop_state_snapshot().enabled);
+    on_load.set_playing(true);
+    let mut after_load = vec![0.0_f32; 2_400];
+    on_load.render_interleaved(&mut after_load);
+    assert!(after_load[480..].iter().all(|&s| (s - 0.25).abs() < 1e-5));
+
+    let mut on_unload = arm_into_count_in();
+    on_unload.unload_track();
+    assert_eq!(on_unload.loop_state_snapshot().bounds, None);
+    assert!(!on_unload.is_playing());
+}
+
+#[test]
+fn pausing_mid_gap_or_count_in_clears_transition_so_resume_starts_at_loop_start() {
+    let sr = 48_000_u32;
+
+    // Pause mid-gap -> resume immediately plays track audio from start_ms (500 ms).
+    let mut gap_renderer = PlaybackRenderer::new(sr, 1).expect("renderer");
+    gap_renderer.load_track(decoded_const(sr, 3_000, 0.5));
+    gap_renderer
+        .set_loop_bounds(LoopBounds {
+            start_ms: 500,
+            end_ms: 1_000,
+        })
+        .expect("bounds");
+    gap_renderer
+        .set_loop_config(
+            true,
+            Some(LoopSettings {
+                repeat_mode: LoopRepeatMode::Gap,
+                gap_ms: 1_500,
+                count_in_beats: 4,
+            }),
+        )
+        .expect("gap");
+    gap_renderer.seek_ms(950);
+    gap_renderer.set_playing(true);
+    let mut enter_gap = vec![0.0_f32; 4_800]; // 50 ms to end + 50 ms inside gap
+    gap_renderer.render_interleaved(&mut enter_gap);
+    assert!(enter_gap[2_400..].iter().all(|&s| s == 0.0));
+    assert_eq!(gap_renderer.position_ms(), 500);
+
+    gap_renderer.set_playing(false);
+    gap_renderer.set_playing(true);
+    let mut resumed_gap = vec![0.0_f32; 2_400]; // 50 ms
+    gap_renderer.render_interleaved(&mut resumed_gap);
+    assert_eq!(gap_renderer.position_ms(), 550);
+    assert!(resumed_gap[480..].iter().all(|&s| (s - 0.5).abs() < 1e-5));
+
+    // Pause mid-count-in -> fades out cleanly, then resume immediately plays track audio from start_ms.
+    let mut ci_renderer = PlaybackRenderer::new(sr, 1).expect("renderer");
+    ci_renderer.load_track(decoded_const(sr, 3_000, 0.5));
+    ci_renderer.set_mixer(MixerSettings {
+        track_volume: 1.0,
+        cue_volume: 1.0,
+        track_muted: false,
+        cue_muted: false,
+    });
+    ci_renderer
+        .set_loop_bounds(LoopBounds {
+            start_ms: 500,
+            end_ms: 1_000,
+        })
+        .expect("bounds");
+    ci_renderer
+        .set_loop_config(
+            true,
+            Some(LoopSettings {
+                repeat_mode: LoopRepeatMode::CountIn,
+                gap_ms: 500,
+                count_in_beats: 4,
+            }),
+        )
+        .expect("count_in");
+    ci_renderer.seek_ms(950);
+    ci_renderer.set_playing(true);
+    let mut enter_ci = vec![0.0_f32; 7_200]; // 50 ms to end + 100 ms into beat 0
+    ci_renderer.render_interleaved(&mut enter_ci);
+    assert_eq!(ci_renderer.position_ms(), 500);
+    assert!(rms(&enter_ci[2_400..4_400]) > 0.05);
+
+    ci_renderer.set_playing(false);
+    let mut fade = vec![0.0_f32; 1_024];
+    ci_renderer.render_interleaved(&mut fade);
+    assert_eq!(ci_renderer.position_ms(), 500);
+    // Fade-out must finish cleanly without leaking track audio during count-in pause.
+    assert!(fade[512..].iter().all(|&s| s == 0.0));
+
+    ci_renderer.set_playing(true);
+    let mut resumed_ci = vec![0.0_f32; 2_400]; // 50 ms
+    ci_renderer.render_interleaved(&mut resumed_ci);
+    assert_eq!(ci_renderer.position_ms(), 550);
+    assert!(resumed_ci[480..].iter().all(|&s| (s - 0.5).abs() < 1e-5));
+}
+
+#[test]
+fn resolve_loop_bpm_uses_latest_override_at_or_before_loop_start_then_default_then_fallback() {
+    let cps = vec![
+        checkpoint("cp-1", 1_000, Some(90.0)),
+        checkpoint("cp-2", 2_000, None),
+        checkpoint("cp-3", 4_000, Some(140.0)),
+    ];
+
+    // Interleaved checkpoint without override does not mask earlier override.
+    assert_eq!(resolve_loop_bpm(2_000, Some(110.0), &cps), 90.0);
+    assert_eq!(resolve_loop_bpm(3_500, Some(110.0), &cps), 90.0);
+    // At or after cp-3 uses cp-3's override.
+    assert_eq!(resolve_loop_bpm(4_000, Some(110.0), &cps), 140.0);
+    // Before any override falls back to track_default_bpm, then 120 BPM.
+    assert_eq!(resolve_loop_bpm(500, Some(110.0), &cps), 110.0);
+    assert_eq!(resolve_loop_bpm(500, None, &cps), 120.0);
 }
 
 #[test]

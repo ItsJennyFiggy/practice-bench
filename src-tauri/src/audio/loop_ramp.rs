@@ -204,6 +204,9 @@ pub struct LoopStateSnapshot {
 }
 
 /// Observable Speed Ramp state and progress included on `TransportSnapshot`.
+/// `active_tempo_ratio` and `next_tempo_ratio` describe the configured ramp schedule at
+/// `current_step_index` (step 0 when disarmed); `TransportSnapshot::tempo_ratio` reports the
+/// live playback tempo and `enabled` indicates whether the ramp is currently armed.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SpeedRampSnapshot {
     pub enabled: bool,
@@ -426,9 +429,13 @@ pub fn resolve_loop_bpm(
 ) -> f64 {
     let checkpoint_bpm = checkpoints
         .iter()
-        .filter(|cp| cp.timestamp_ms <= loop_start_ms)
-        .max_by_key(|cp| cp.timestamp_ms)
-        .and_then(|cp| valid_bpm(cp.bpm_override));
+        .filter_map(|cp| {
+            (cp.timestamp_ms <= loop_start_ms)
+                .then(|| valid_bpm(cp.bpm_override).map(|bpm| (cp.timestamp_ms, bpm)))
+                .flatten()
+        })
+        .max_by_key(|&(ts, _)| ts)
+        .map(|(_, bpm)| bpm);
     checkpoint_bpm
         .or_else(|| valid_bpm(track_default_bpm))
         .unwrap_or(DEFAULT_LOOP_COUNT_IN_BPM)

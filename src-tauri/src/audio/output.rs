@@ -314,6 +314,9 @@ impl PlaybackRenderer {
         } else if self.is_playing {
             self.is_playing = false;
             self.fading_out = self.gain > 0.0;
+            if !self.fading_out {
+                self.loop_transition = LoopTransition::None;
+            }
         }
     }
 
@@ -619,7 +622,12 @@ impl PlaybackRenderer {
         if let Some(tempo_ratio) = next_tempo {
             let mut dsp = self.stretcher.params();
             dsp.tempo_ratio = tempo_ratio;
-            let _ = self.stretcher.set_params(dsp);
+            let applied = self.stretcher.set_params(dsp);
+            debug_assert!(
+                applied.is_ok(),
+                "validated speed ramp tempo ratio failed: {applied:?}"
+            );
+            let _ = applied;
         }
 
         self.source_frame_pos = start_frame as f64;
@@ -713,13 +721,15 @@ impl PlaybackRenderer {
                 mut next_beat,
             } => {
                 while *frame_idx < total_frames && elapsed_frames < count_in_frames {
-                    while next_beat < total_beats {
-                        let beat_start = (f64::from(next_beat) * beat_frames).round() as u64;
-                        if elapsed_frames >= beat_start {
-                            self.trigger_click_voice(next_beat == 0);
-                            next_beat += 1;
-                        } else {
-                            break;
+                    if !self.fading_out {
+                        while next_beat < total_beats {
+                            let beat_start = (f64::from(next_beat) * beat_frames).round() as u64;
+                            if elapsed_frames >= beat_start {
+                                self.trigger_click_voice(next_beat == 0);
+                                next_beat += 1;
+                            } else {
+                                break;
+                            }
                         }
                     }
 
@@ -734,13 +744,6 @@ impl PlaybackRenderer {
                     elapsed_frames += 1;
 
                     if self.fading_out && self.gain <= 0.0 {
-                        self.loop_transition = LoopTransition::CountIn {
-                            elapsed_frames,
-                            total_frames: count_in_frames,
-                            beat_frames,
-                            total_beats,
-                            next_beat,
-                        };
                         self.finish_fade_out();
                         output[*frame_idx * out_ch..full_len].fill(0.0);
                         return true;
@@ -825,6 +828,7 @@ impl PlaybackRenderer {
 
     fn finish_fade_out(&mut self) {
         self.fading_out = false;
+        self.loop_transition = LoopTransition::None;
         self.reset_dsp_and_voices();
     }
 
