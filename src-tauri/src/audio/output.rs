@@ -776,8 +776,7 @@ impl PlaybackRenderer {
     }
 
     fn preprime_stretcher_if_ready(&mut self) {
-        if !self.fading_out
-            && !self.stretcher.is_bypass()
+        if !self.stretcher.is_bypass()
             && !self.stretcher_primed
             && self.track.is_some()
             && self.source_frame_pos >= -POSITION_EPSILON

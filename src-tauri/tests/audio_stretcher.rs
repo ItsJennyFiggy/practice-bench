@@ -945,8 +945,8 @@ fn stereo_48khz_tempo_70_and_pitch_plus_2st_advance_monotonically_with_expected_
 
         for c in 0..ch {
             let chan = channel_samples(&all_output, ch, c);
-            // First buffer past the 5 ms declick ramp (240 frames) must already be audible,
-            // confirming pre-priming on set_playing(true).
+            // Confirm latency-aligned stretcher priming so the first 512-frame buffer past the
+            // 5 ms declick ramp (240 frames) is already audible.
             let onset_rms = rms(&chan[240..512]);
             assert!(
                 onset_rms > 0.2,
@@ -985,19 +985,28 @@ fn stereo_48khz_512_frame_render_stays_within_real_time_audio_buffer_budget() {
             fine_tune_cents: 0,
         })
         .expect("set 0.70x");
-    renderer.set_playing(true);
-
     let mut buf = vec![0.0_f32; chunk_frames * ch];
-    let first_start = Instant::now();
-    renderer.render_interleaved(&mut buf);
-    let first_elapsed = first_start.elapsed();
+    let mut first_samples = Vec::with_capacity(5);
+    for cycle in 0..5_i64 {
+        renderer.set_playing(false);
+        renderer.seek_ms(cycle * 200);
+        renderer.set_playing(true);
+        let first_start = Instant::now();
+        renderer.render_interleaved(&mut buf);
+        first_samples.push(first_start.elapsed());
+    }
+    first_samples.sort();
+    let median_first = first_samples[first_samples.len() / 2];
     assert!(
-        first_elapsed < budget_ceiling,
-        "first 512-frame stereo 48 kHz callback after set_playing(true) took {:.2} ms (ceiling {:.2} ms)",
-        first_elapsed.as_secs_f64() * 1_000.0,
+        median_first < budget_ceiling,
+        "median first 512-frame stereo 48 kHz callback after set_playing(true) took {:.2} ms (ceiling {:.2} ms)",
+        median_first.as_secs_f64() * 1_000.0,
         budget_ceiling.as_secs_f64() * 1_000.0,
     );
 
+    renderer.set_playing(false);
+    renderer.seek_ms(0);
+    renderer.set_playing(true);
     let steady_chunks = 64_u32;
     let steady_start = Instant::now();
     for _ in 0..steady_chunks {

@@ -343,7 +343,7 @@ describe('PracticeBench real Tauri desktop E2E', () => {
     );
     await assertWallClockPlaybackAdvances('Speed Ramp on', 0.7);
 
-    // Disarm Speed Ramp and Loop A-B before continuing to later tests.
+    // Restore neutral state (Speed Ramp off, Loop off, Tempo 100%) before later tests.
     await speedRampBtn.click();
     await waitForSnapshot(
       (snap) => !snap.speed_ramp.enabled,
@@ -354,9 +354,20 @@ describe('PracticeBench real Tauri desktop E2E', () => {
     if ((await loopToggleBtn.getAttribute('aria-pressed')) === 'true') {
       await loopToggleBtn.click();
     }
+    const resetAfterRamp = await $('#tempo-reset');
+    if (!(await resetAfterRamp.isExisting())) {
+      const tempoDownBtn = await $('#tempo-down');
+      await tempoDownBtn.waitForClickable();
+      await tempoDownBtn.click();
+      await resetAfterRamp.waitForClickable({ timeout: 10_000 });
+    }
+    await resetAfterRamp.click();
     await waitForSnapshot(
-      (snap) => !snap.speed_ramp.enabled && !snap.loop_state.enabled,
-      'Expected Speed Ramp and Loop A-B to be disabled after cleanup',
+      (snap) =>
+        !snap.speed_ramp.enabled &&
+        !snap.loop_state.enabled &&
+        Math.abs(snap.tempo_ratio - 1.0) < 0.01,
+      'Expected Speed Ramp off, Loop A-B off, and Tempo 100% after cleanup',
     );
   });
 
