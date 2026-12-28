@@ -115,6 +115,48 @@ export function resolveTrackLoopBounds(
 }
 
 /**
+ * Mirrors Rust `auto_snap_loop_bounds`: prefers `[current_checkpoint_ms, next_checkpoint_ms]`
+ * when a checkpoint sits at or before `positionMs` with a following checkpoint at least
+ * `MIN_LOOP_SPAN_MS` later, otherwise falls back to `[0, durationMs]`. Returns `null` when
+ * the track is shorter than `MIN_LOOP_SPAN_MS`.
+ */
+export function autoSnapLoopBounds(
+  positionMs: number,
+  durationMs: number,
+  checkpoints: readonly Pick<Checkpoint, 'timestamp_ms'>[],
+): LoopBounds | null {
+  if (!Number.isFinite(durationMs) || durationMs < MIN_LOOP_SPAN_MS) {
+    return null;
+  }
+  let currentStart: number | null = null;
+  for (const cp of checkpoints) {
+    if (
+      cp.timestamp_ms <= durationMs &&
+      cp.timestamp_ms <= positionMs &&
+      (currentStart === null || cp.timestamp_ms > currentStart)
+    ) {
+      currentStart = cp.timestamp_ms;
+    }
+  }
+  if (currentStart !== null) {
+    let nextEnd: number | null = null;
+    for (const cp of checkpoints) {
+      if (
+        cp.timestamp_ms > currentStart &&
+        cp.timestamp_ms <= durationMs &&
+        (nextEnd === null || cp.timestamp_ms < nextEnd)
+      ) {
+        nextEnd = cp.timestamp_ms;
+      }
+    }
+    if (nextEnd !== null && nextEnd - currentStart >= MIN_LOOP_SPAN_MS) {
+      return { start_ms: currentStart, end_ms: nextEnd };
+    }
+  }
+  return { start_ms: 0, end_ms: durationMs };
+}
+
+/**
  * Clamps candidate loop bounds into the valid domain: both ends inside
  * [0, durationMs], ordered, and at least MIN_LOOP_SPAN_MS apart. Returns null
  * when no valid span exists (for example a track shorter than the minimum).

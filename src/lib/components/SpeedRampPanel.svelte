@@ -42,11 +42,23 @@
   interface Props {
     snapshot: SpeedRampSnapshot;
     disabled?: boolean;
+    isPlaying?: boolean;
     onUpdateConfig: (config: SpeedRampConfig) => void;
     onClose: () => void;
   }
 
-  let { snapshot, disabled = false, onUpdateConfig, onClose }: Props = $props();
+  let {
+    snapshot,
+    disabled = false,
+    isPlaying = false,
+    onUpdateConfig,
+    onClose,
+  }: Props = $props();
+
+  let controlsDisabled = $derived(disabled || isPlaying);
+  let editingLockedNote = $derived(
+    isPlaying && !disabled ? 'Pause to edit ramp settings' : null,
+  );
 
   let startPct = $derived(Math.round(snapshot.config.start_ratio * 100));
   let targetPct = $derived(Math.round(snapshot.config.target_ratio * 100));
@@ -84,7 +96,7 @@
   });
 
   function emitConfig(patch: Partial<SpeedRampConfig>): void {
-    if (disabled) {
+    if (controlsDisabled) {
       return;
     }
     const next: SpeedRampConfig = clampSpeedRampConfig({
@@ -128,9 +140,6 @@
       MIN_RAMP_START_PERCENT,
       Math.min(maxAllowed, Math.round(nextPct)),
     );
-    if (clamped >= targetPct) {
-      return;
-    }
     emitConfig({ start_ratio: Math.round(clamped) / 100 });
   }
 
@@ -140,9 +149,6 @@
       minAllowed,
       Math.min(MAX_RAMP_TARGET_PERCENT, Math.round(nextPct)),
     );
-    if (clamped <= startPct) {
-      return;
-    }
     emitConfig({ target_ratio: Math.round(clamped) / 100 });
   }
 
@@ -208,9 +214,9 @@
     </div>
   </div>
 
-  <div class="ramp-grid">
+  <div class="ramp-grid" title={editingLockedNote ?? undefined}>
     <div class="ramp-field">
-      <span class="ramp-label" id="ramp-start-label">Start</span>
+      <span class="ramp-label">Start</span>
       <NumericScrubber
         value={startPct}
         min={MIN_RAMP_START_PERCENT}
@@ -226,13 +232,13 @@
         formatEditValue={(v) => String(v)}
         parseValue={parsePercent}
         label="Start tempo"
-        {disabled}
+        disabled={controlsDisabled}
         onCommit={commitStart}
       />
     </div>
 
     <div class="ramp-field">
-      <span class="ramp-label" id="ramp-end-label">End</span>
+      <span class="ramp-label">End</span>
       <NumericScrubber
         value={targetPct}
         min={Math.max(MIN_RAMP_TARGET_PERCENT, startPct + 1)}
@@ -248,13 +254,13 @@
         formatEditValue={(v) => String(v)}
         parseValue={parsePercent}
         label="End tempo"
-        {disabled}
+        disabled={controlsDisabled}
         onCommit={commitEnd}
       />
     </div>
 
     <div class="ramp-field">
-      <span class="ramp-label" id="ramp-step-label">Step</span>
+      <span class="ramp-label">Step</span>
       <NumericScrubber
         value={stepPct}
         min={MIN_RAMP_STEP_PERCENT}
@@ -267,13 +273,13 @@
         formatEditValue={(v) => String(v)}
         parseValue={parsePercent}
         label="Step size"
-        {disabled}
+        disabled={controlsDisabled}
         onCommit={commitStep}
       />
     </div>
 
     <div class="ramp-field">
-      <span class="ramp-label" id="ramp-repeats-label">Repeats</span>
+      <span class="ramp-label">Repeats</span>
       <NumericScrubber
         value={repeats}
         min={MIN_REPEATS_PER_STEP}
@@ -286,7 +292,7 @@
         formatEditValue={(v) => String(v)}
         parseValue={parseRepeats}
         label="Repeats per step"
-        {disabled}
+        disabled={controlsDisabled}
         onCommit={commitRepeats}
       />
     </div>
@@ -297,7 +303,7 @@
         class="ramp-select"
         aria-label="On bump"
         value={snapshot.config.bump_mode}
-        {disabled}
+        disabled={controlsDisabled}
         onchange={handleBumpModeChange}
       >
         {#each BUMP_MODES as option (option.value)}
@@ -312,7 +318,7 @@
         class="ramp-select"
         aria-label="Completion"
         value={snapshot.config.completion_mode}
-        {disabled}
+        disabled={controlsDisabled}
         onchange={handleCompletionModeChange}
       >
         {#each COMPLETION_MODES as option (option.value)}
@@ -321,6 +327,10 @@
       </select>
     </label>
   </div>
+
+  {#if editingLockedNote}
+    <p class="ramp-lock-note">{editingLockedNote}</p>
+  {/if}
 
   <div class="ramp-footer">
     {#if useSegmentedBar}
@@ -502,6 +512,14 @@
 
   .ramp-select:disabled {
     cursor: not-allowed;
+    color: var(--color-ink-muted);
+  }
+
+  .ramp-lock-note {
+    margin: 0;
+    font-family: var(--font-sans);
+    font-size: var(--text-label-sm-size);
+    line-height: var(--text-label-sm-line);
     color: var(--color-ink-muted);
   }
 

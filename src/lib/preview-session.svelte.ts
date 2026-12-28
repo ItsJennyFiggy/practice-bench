@@ -15,9 +15,9 @@ import type {
 } from './api';
 import { isEditableTarget } from './keyboard-shortcuts';
 import {
+  autoSnapLoopBounds,
   buildSpeedRampSnapshot,
   clampSpeedRampConfig,
-  MIN_LOOP_SPAN_MS,
 } from './loop-contract';
 import type { MidiLearnTarget, MidiMapScope } from './midi-learn';
 import {
@@ -464,26 +464,30 @@ export class PreviewSession {
 
   setSpeedRampEnabled(enabled: boolean): void {
     const config = this.#state.speedRamp.config;
-    let nextBounds = this.#state.loopBounds;
-    let nextLoopEnabled = this.#state.loopEnabled;
-    if (
-      enabled &&
-      nextBounds === null &&
-      this.#state.durationMs >= MIN_LOOP_SPAN_MS
-    ) {
-      nextBounds = {
-        start_ms: 0,
-        end_ms: Math.min(this.#state.durationMs, 30_000),
+    if (!enabled) {
+      this.#state = {
+        ...this.#state,
+        speedRamp: buildSpeedRampSnapshot(config, { enabled: false }),
       };
+      return;
     }
-    if (enabled && nextBounds !== null) {
-      nextLoopEnabled = true;
+    let nextBounds = this.#state.loopBounds;
+    if (nextBounds === null) {
+      const snapped = autoSnapLoopBounds(
+        this.#state.positionMs,
+        this.#state.durationMs,
+        this.#state.checkpoints,
+      );
+      if (snapped === null) {
+        return;
+      }
+      nextBounds = snapped;
     }
     this.#state = {
       ...this.#state,
       loopBounds: nextBounds,
-      loopEnabled: nextLoopEnabled,
-      speedRamp: buildSpeedRampSnapshot(config, { enabled }),
+      loopEnabled: true,
+      speedRamp: buildSpeedRampSnapshot(config, { enabled: true }),
     };
   }
 

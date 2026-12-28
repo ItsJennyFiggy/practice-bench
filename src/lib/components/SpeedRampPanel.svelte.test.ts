@@ -47,6 +47,7 @@ describe('SpeedRampPanel', () => {
     snapshot: SpeedRampSnapshot = makeSnapshot(),
     overrides: {
       disabled?: boolean;
+      isPlaying?: boolean;
       onUpdateConfig?: (config: SpeedRampConfig) => void;
       onClose?: () => void;
     } = {},
@@ -58,6 +59,7 @@ describe('SpeedRampPanel', () => {
       props: {
         snapshot,
         disabled: overrides.disabled ?? false,
+        isPlaying: overrides.isPlaying ?? false,
         onUpdateConfig,
         onClose,
       },
@@ -223,5 +225,47 @@ describe('SpeedRampPanel', () => {
     expect(progress.querySelector('.ramp-bar-fill')).not.toBeNull();
     expect(progress.getAttribute('aria-valuenow')).toBe('6');
     expect(progress.getAttribute('aria-valuemax')).toBe('22');
+  });
+
+  it('locks configuration inputs during playback with a pause note while keeping Turn off enabled', async () => {
+    const { onUpdateConfig, onClose } = mountPanel(makeSnapshot(), {
+      isPlaying: true,
+    });
+
+    const spinbuttons = target.querySelectorAll<HTMLButtonElement>(
+      'button[role="spinbutton"]',
+    );
+    expect(spinbuttons).toHaveLength(4);
+    for (const btn of spinbuttons) {
+      expect(btn.disabled).toBe(true);
+    }
+    const bumpSelect = target.querySelector<HTMLSelectElement>(
+      'select[aria-label="On bump"]',
+    )!;
+    const completionSelect = target.querySelector<HTMLSelectElement>(
+      'select[aria-label="Completion"]',
+    )!;
+    expect(bumpSelect.disabled).toBe(true);
+    expect(completionSelect.disabled).toBe(true);
+    expect(target.querySelector('.ramp-grid')?.getAttribute('title')).toBe(
+      'Pause to edit ramp settings',
+    );
+    expect(target.querySelector('.ramp-lock-note')?.textContent?.trim()).toBe(
+      'Pause to edit ramp settings',
+    );
+
+    bumpSelect.value = 'gap';
+    bumpSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    flushSync();
+    await vi.waitFor(() => {
+      expect(onUpdateConfig).not.toHaveBeenCalled();
+    });
+
+    const closeBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Turn off Speed Ramp"]',
+    )!;
+    expect(closeBtn.disabled).toBe(false);
+    closeBtn.click();
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

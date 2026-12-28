@@ -1793,6 +1793,7 @@
             <SpeedRampPanel
               snapshot={displayedSpeedRamp}
               disabled={!isTrackReady}
+              {isPlaying}
               onUpdateConfig={(config) =>
                 void handleUpdateSpeedRampConfig(config).catch(() => {})}
               onClose={() => {

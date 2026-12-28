@@ -12,6 +12,7 @@ import type {
   TransportSnapshot,
 } from '../lib/api';
 import {
+  autoSnapLoopBounds,
   buildSpeedRampSnapshot,
   DEFAULT_SPEED_RAMP_CONFIG,
 } from '../lib/loop-contract';
@@ -223,6 +224,8 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
   let activeIsPlaying = false;
   let activePositionMs = 0;
   let activeDurationMs = 0;
+  let activeTempoRatio = 1;
+  let activeCheckpoints: Checkpoint[] = [];
   let activeLoopBounds: LoopBounds | null = null;
   let activeLoopEnabled = false;
   let activeLoopSettings: LoopSettings = {
@@ -243,6 +246,7 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
       is_playing: activeIsPlaying,
       position_ms: activePositionMs,
       duration_ms: activeDurationMs,
+      tempo_ratio: activeTempoRatio,
       loop_state: {
         bounds: activeLoopBounds,
         enabled: activeLoopEnabled,
@@ -251,6 +255,11 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
       speed_ramp: activeSpeedRamp,
       ...extra,
     });
+  }
+
+  function stubCheckpoints(checkpoints: Checkpoint[]): void {
+    activeCheckpoints = [...checkpoints];
+    apiMocks.listCheckpoints.mockResolvedValue([...checkpoints]);
   }
 
   function stubLoadTrackAudio(
@@ -268,6 +277,7 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
         activeIsPlaying = loaded.snapshot.is_playing;
         activePositionMs = loaded.snapshot.position_ms;
         activeDurationMs = loaded.duration_ms;
+        activeTempoRatio = loaded.snapshot.tempo_ratio;
         // The renderer clears loop bounds and the enabled flag on every
         // load; settings persist until hydration pushes the track's own.
         activeLoopBounds = loaded.snapshot.loop_state.bounds;
@@ -310,13 +320,14 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
   apiMocks.onAudioOutputChanged.mockResolvedValue(() => {});
   apiMocks.setMixer.mockResolvedValue(undefined);
   apiMocks.setClickSound.mockResolvedValue(undefined);
-  apiMocks.setPlaybackDsp.mockImplementation(async (params) =>
-    sessionSnapshot({
+  apiMocks.setPlaybackDsp.mockImplementation(async (params) => {
+    activeTempoRatio = params.tempo_ratio;
+    return sessionSnapshot({
       tempo_ratio: params.tempo_ratio,
       pitch_semitones: params.pitch_semitones,
       fine_tune_cents: params.fine_tune_cents,
-    }),
-  );
+    });
+  });
   apiMocks.setLoopBounds.mockImplementation(
     async (startMs: number, endMs: number) => {
       activeLoopBounds = { start_ms: startMs, end_ms: endMs };
@@ -342,19 +353,36 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
   );
   apiMocks.setSpeedRamp.mockImplementation(
     async (params: { enabled: boolean; config?: SpeedRampConfig | null }) => {
+      if (!params.enabled) {
+        const nextConfig = params.config ?? activeSpeedRamp.config;
+        activeSpeedRamp = buildSpeedRampSnapshot(nextConfig, {
+          enabled: false,
+        });
+        return sessionSnapshot();
+      }
       const nextConfig = params.config ?? activeSpeedRamp.config;
-      if (params.enabled && activeLoopBounds === null && activeDurationMs > 0) {
-        activeLoopBounds = {
-          start_ms: 0,
-          end_ms: Math.min(activeDurationMs, 30_000),
-        };
+      if (activeLoopBounds === null) {
+        const snapped = autoSnapLoopBounds(
+          activePositionMs,
+          activeDurationMs,
+          activeCheckpoints,
+        );
+        if (snapped === null) {
+          throw {
+            code: 'invalid_input',
+            message: 'track is too short for a loop region',
+          };
+        }
+        activeLoopBounds = snapped;
       }
-      if (params.enabled && activeLoopBounds !== null) {
-        activeLoopEnabled = true;
-      }
+      activeTempoRatio = nextConfig.start_ratio;
+      activeLoopEnabled = true;
       activeSpeedRamp = buildSpeedRampSnapshot(nextConfig, {
-        enabled: params.enabled,
+        enabled: true,
       });
+      if (activePositionMs >= activeLoopBounds.end_ms) {
+        activePositionMs = activeLoopBounds.start_ms;
+      }
       return sessionSnapshot();
     },
   );
@@ -416,6 +444,8 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
     activeIsPlaying = false;
     activePositionMs = 0;
     activeDurationMs = 0;
+    activeTempoRatio = 1;
+    activeCheckpoints = [];
     activeLoopBounds = null;
     activeLoopEnabled = false;
     activeSpeedRamp = buildSpeedRampSnapshot(activeSpeedRamp.config, {
@@ -479,5 +509,5 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
     }),
   }));
 
-  return { stubLoadTrackAudio };
+  return { stubLoadTrackAudio, stubCheckpoints };
 }
