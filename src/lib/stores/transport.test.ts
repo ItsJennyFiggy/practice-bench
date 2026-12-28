@@ -57,6 +57,9 @@ function createFakeApi(overrides: Partial<TransportApi> = {}): TransportApi {
     nextCheckpoint: unexpected('nextCheckpoint'),
     getTransportSnapshot: unexpected('getTransportSnapshot'),
     setPlaybackDsp: unexpected('setPlaybackDsp'),
+    setLoopBounds: unexpected('setLoopBounds'),
+    clearLoopBounds: unexpected('clearLoopBounds'),
+    setLoopConfig: unexpected('setLoopConfig'),
     ...overrides,
   };
 }
@@ -441,5 +444,82 @@ describe('TransportStore', () => {
     expect(store.tempoRatio).toBe(1.2);
     expect(store.pitchSemitones).toBe(3);
     expect(store.fineTuneCents).toBe(-5);
+  });
+
+  it('applyLoopState pushes persisted bounds then settings, always disabled', async () => {
+    const setLoopBounds = vi.fn(async (startMs: number, endMs: number) =>
+      makeSnapshot({
+        loop_state: {
+          bounds: { start_ms: startMs, end_ms: endMs },
+          enabled: false,
+          settings: {
+            repeat_mode: 'seamless',
+            gap_ms: 1500,
+            count_in_beats: 4,
+          },
+        },
+      }),
+    );
+    const setLoopConfig = vi.fn(async (params) =>
+      makeSnapshot({
+        loop_state: {
+          bounds: { start_ms: 34_200, end_ms: 52_600 },
+          enabled: params.enabled,
+          settings: params.settings ?? {
+            repeat_mode: 'seamless',
+            gap_ms: 1500,
+            count_in_beats: 4,
+          },
+        },
+      }),
+    );
+    const store = createTransportStore(
+      createFakeApi({ setLoopBounds, setLoopConfig }),
+    );
+
+    await store.applyLoopState(() => ({
+      bounds: { start_ms: 34_200, end_ms: 52_600 },
+      settings: { repeat_mode: 'gap', gap_ms: 2_000, count_in_beats: 2 },
+    }));
+
+    expect(setLoopBounds).toHaveBeenCalledWith(34_200, 52_600);
+    expect(setLoopConfig).toHaveBeenCalledWith({
+      enabled: false,
+      settings: { repeat_mode: 'gap', gap_ms: 2_000, count_in_beats: 2 },
+    });
+    expect(store.loopBounds).toEqual({ start_ms: 34_200, end_ms: 52_600 });
+    expect(store.loopEnabled).toBe(false);
+    expect(store.loopSettings).toEqual({
+      repeat_mode: 'gap',
+      gap_ms: 2_000,
+      count_in_beats: 2,
+    });
+  });
+
+  it('applyLoopState skips the bounds call when the track has none and does nothing when stale', async () => {
+    const setLoopBounds = vi.fn(async () => makeSnapshot());
+    const setLoopConfig = vi.fn(async () => makeSnapshot());
+    const store = createTransportStore(
+      createFakeApi({ setLoopBounds, setLoopConfig }),
+    );
+
+    await store.applyLoopState(() => ({
+      bounds: null,
+      settings: { repeat_mode: 'seamless', gap_ms: 1500, count_in_beats: 4 },
+    }));
+    expect(setLoopBounds).not.toHaveBeenCalled();
+    expect(setLoopConfig).toHaveBeenCalledTimes(1);
+
+    setLoopConfig.mockClear();
+    const stale = await store.applyLoopState(
+      () => ({
+        bounds: { start_ms: 1_000, end_ms: 5_000 },
+        settings: { repeat_mode: 'seamless', gap_ms: 1500, count_in_beats: 4 },
+      }),
+      () => false,
+    );
+    expect(stale).toBeNull();
+    expect(setLoopBounds).not.toHaveBeenCalled();
+    expect(setLoopConfig).not.toHaveBeenCalled();
   });
 });

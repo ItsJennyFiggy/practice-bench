@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Checkpoint, WaveformOverview } from '../api';
+  import type { Checkpoint, LoopBounds, WaveformOverview } from '../api';
   import { formatTimecode } from '../format';
   import {
     MIN_ZOOM_WINDOW_MS,
@@ -18,6 +18,8 @@
     checkpoints: Checkpoint[];
     isOffline?: boolean;
     theme?: 'dark' | 'light';
+    loopBounds?: LoopBounds | null;
+    loopEnabled?: boolean;
     onSeek: (positionMs: number) => void;
     onViewportChange?: (startMs: number, endMs: number) => void;
   }
@@ -32,6 +34,8 @@
     checkpoints,
     isOffline = false,
     theme = 'dark',
+    loopBounds = null,
+    loopEnabled = false,
     onSeek,
     onViewportChange,
   }: Props = $props();
@@ -92,6 +96,20 @@
     !isOffline && safeDurationMs > 0 && onViewportChange !== undefined,
   );
   let showLens = $derived(isZoomed || (canResize && resizeEdge !== null));
+  let loopSpan = $derived.by(() => {
+    if (!loopBounds || safeDurationMs <= 0) {
+      return null;
+    }
+    const start = Math.max(0, Math.min(safeDurationMs, loopBounds.start_ms));
+    const end = Math.max(0, Math.min(safeDurationMs, loopBounds.end_ms));
+    if (end <= start) {
+      return null;
+    }
+    return {
+      leftPct: (start / safeDurationMs) * 100,
+      widthPct: ((end - start) / safeDurationMs) * 100,
+    };
+  });
 
   function drawOverview(): void {
     if (!canvasEl || !containerEl) {
@@ -402,6 +420,16 @@
   >
     <canvas bind:this={canvasEl} class="overview-canvas"></canvas>
 
+    {#if loopSpan}
+      <div
+        class="overview-loop-span"
+        class:is-ghosted={!loopEnabled}
+        style:left="{loopSpan.leftPct}%"
+        style:width="{loopSpan.widthPct}%"
+        aria-hidden="true"
+      ></div>
+    {/if}
+
     {#each checkpoints as cp (cp.id)}
       {@const xPx =
         stageWidth > 0 ? msToX(cp.timestamp_ms, 0, durationMs, stageWidth) : 0}
@@ -604,5 +632,21 @@
     width: 1.5px;
     background: var(--color-accent-playhead);
     pointer-events: none;
+  }
+
+  .overview-loop-span {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: color-mix(in srgb, var(--color-accent-loop) 20%, transparent);
+    border-left: 1px solid var(--color-accent-loop);
+    border-right: 1px solid var(--color-accent-loop);
+    pointer-events: none;
+  }
+
+  .overview-loop-span.is-ghosted {
+    background: color-mix(in srgb, var(--color-ink-subtle) 14%, transparent);
+    border-color: var(--color-ink-subtle);
+    opacity: 0.6;
   }
 </style>

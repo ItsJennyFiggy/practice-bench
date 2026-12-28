@@ -82,6 +82,7 @@ function createFakeApi(overrides: Partial<LibraryApi> = {}): LibraryApi {
     setTrackDefaultBpm: unexpected('setTrackDefaultBpm'),
     setTrackVolumeOverride: unexpected('setTrackVolumeOverride'),
     updateTrackDsp: unexpected('updateTrackDsp'),
+    updateTrackLoop: unexpected('updateTrackLoop'),
     setActiveTrack: unexpected('setActiveTrack'),
     moveTrack: unexpected('moveTrack'),
     deleteTrack: unexpected('deleteTrack'),

@@ -45,6 +45,7 @@ describe('CheckpointsPanel', () => {
       onAddCheckpoint: vi.fn(),
       onUpdateCheckpoint: vi.fn(),
       onDeleteCheckpoint: vi.fn(),
+      onLoopSection: vi.fn(),
     };
     mounted = mount(CheckpointsPanel, {
       target,
@@ -1034,5 +1035,53 @@ describe('CheckpointsPanel', () => {
     flushSync();
     expect(onUpdateCheckpoint).toHaveBeenCalledTimes(1);
     expect(onToggleBeatGrid).toHaveBeenCalledTimes(1);
+  });
+
+  it('sets loop bounds from the expanded checkpoint to the next checkpoint', () => {
+    const { onLoopSection } = mountPanel({ activeCheckpointId: 'cp2' });
+
+    const btn = target.querySelector<HTMLButtonElement>('.loop-section-btn')!;
+    expect(btn.disabled).toBe(false);
+    btn.click();
+    flushSync();
+
+    expect(onLoopSection).toHaveBeenCalledTimes(1);
+    expect(onLoopSection).toHaveBeenCalledWith(34_200, 108_500);
+  });
+
+  it('sets loop bounds to the track end when the expanded checkpoint is last', () => {
+    const { onLoopSection } = mountPanel({ activeCheckpointId: 'cp3' });
+
+    const btn = target.querySelector<HTMLButtonElement>('.loop-section-btn')!;
+    expect(btn.disabled).toBe(false);
+    btn.click();
+    flushSync();
+
+    expect(onLoopSection).toHaveBeenCalledWith(108_500, 200_000);
+  });
+
+  it('disables Loop section when the span to the next checkpoint is under 500ms', () => {
+    const { onLoopSection } = mountPanel({
+      checkpoints: [
+        makeCheckpoint('cp1', 'Intro', 0, { sort_order: 0 }),
+        makeCheckpoint('cp2', 'Theme A', 300, { sort_order: 1 }),
+      ],
+      activeCheckpointId: 'cp1',
+    });
+
+    const btn = target.querySelector<HTMLButtonElement>('.loop-section-btn')!;
+    expect(btn.disabled).toBe(true);
+    expect(btn.title).toBe('Section is shorter than the minimum loop span');
+    btn.click();
+    flushSync();
+    expect(onLoopSection).not.toHaveBeenCalled();
+  });
+
+  it('disables Loop section with an offline tooltip when onLoopSection is unavailable', () => {
+    mountPanel({ activeCheckpointId: 'cp2', onLoopSection: undefined });
+
+    const btn = target.querySelector<HTMLButtonElement>('.loop-section-btn')!;
+    expect(btn.disabled).toBe(true);
+    expect(btn.title).toBe('Audio unavailable while offline');
   });
 });

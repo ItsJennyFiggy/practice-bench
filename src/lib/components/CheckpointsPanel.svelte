@@ -7,6 +7,7 @@
     isImeConfirmKey,
     parseTimecodeMs,
   } from '../format';
+  import { MIN_LOOP_SPAN_MS } from '../loop-contract';
   import { TapTempoTracker } from '../tap-tempo';
   import NumericScrubber from './NumericScrubber.svelte';
 
@@ -37,6 +38,7 @@
     ) => Promise<void> | void;
     onDeleteCheckpoint: (checkpointId: string) => Promise<void> | void;
     onToggleBeatGrid?: (visible: boolean) => void;
+    onLoopSection?: (startMs: number, endMs: number) => void;
   }
 
   let {
@@ -51,6 +53,7 @@
     onUpdateCheckpoint,
     onDeleteCheckpoint,
     onToggleBeatGrid,
+    onLoopSection,
   }: Props = $props();
 
   const tapTempo = new TapTempoTracker();
@@ -168,6 +171,44 @@
       return;
     }
     expandedId = expandedId === cp.id ? null : cp.id;
+  }
+
+  /**
+   * Loop section bounds for a checkpoint: from its timestamp to the next
+   * checkpoint (or the track end when last). Returns null when the span
+   * would be shorter than the minimum loop span, disabling the action.
+   */
+  function loopSectionBounds(
+    cp: Checkpoint,
+  ): { startMs: number; endMs: number } | null {
+    const startMs = cp.timestamp_ms;
+    let endMs: number | null = null;
+    for (const other of checkpoints) {
+      if (
+        other.timestamp_ms > startMs &&
+        (endMs === null || other.timestamp_ms < endMs)
+      ) {
+        endMs = other.timestamp_ms;
+      }
+    }
+    if (endMs === null) {
+      if (durationMs === null || durationMs <= startMs) {
+        return null;
+      }
+      endMs = durationMs;
+    }
+    if (endMs - startMs < MIN_LOOP_SPAN_MS) {
+      return null;
+    }
+    return { startMs, endMs };
+  }
+
+  function handleLoopSection(cp: Checkpoint): void {
+    const bounds = loopSectionBounds(cp);
+    if (!bounds || !onLoopSection) {
+      return;
+    }
+    onLoopSection(bounds.startMs, bounds.endMs);
   }
 
   function isUneditedDefaultName(cp: Checkpoint): boolean {
@@ -366,6 +407,7 @@
           </button>
 
           {#if isExpanded}
+            {@const sectionBounds = loopSectionBounds(cp)}
             <div class="checkpoint-editor">
               <label class="editor-field">
                 <span class="editor-label">Name</span>
@@ -515,6 +557,20 @@
                   </button>
                 </div>
               </div>
+
+              <button
+                type="button"
+                class="loop-section-btn"
+                disabled={sectionBounds === null || !onLoopSection}
+                title={!onLoopSection
+                  ? 'Audio unavailable while offline'
+                  : sectionBounds
+                    ? `Loop ${formatTimecode(sectionBounds.startMs)} – ${formatTimecode(sectionBounds.endMs)}`
+                    : 'Section is shorter than the minimum loop span'}
+                onclick={() => handleLoopSection(cp)}
+              >
+                Loop section
+              </button>
 
               <button
                 type="button"
@@ -968,5 +1024,34 @@
 
   .delete-cp-btn:hover {
     background: var(--color-surface-hover);
+  }
+
+  .loop-section-btn {
+    width: 100%;
+    height: 26px;
+    margin-top: 2px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-accent-loop);
+    background: transparent;
+    color: var(--color-accent-loop);
+    font-family: var(--font-sans);
+    font-size: var(--text-label-sm-size);
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background-color var(--motion-state-change);
+  }
+
+  .loop-section-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--color-accent-loop) 12%, transparent);
+  }
+
+  .loop-section-btn:disabled {
+    border-color: var(--color-border-subtle);
+    color: var(--color-ink-subtle);
+    opacity: 0.45;
+    cursor: not-allowed;
   }
 </style>

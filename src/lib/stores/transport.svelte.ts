@@ -2,6 +2,8 @@ import * as api from '../api';
 import type {
   AppError,
   LoadedTrackAudio,
+  LoopBounds,
+  LoopSettings,
   PlaybackDspParams,
   ScheduledClick,
   TransportSnapshot,
@@ -13,6 +15,7 @@ import {
   DEFAULT_PITCH_SEMITONES,
   DEFAULT_TEMPO_RATIO,
 } from '../playback-dsp';
+import { clampLoopSettings, DEFAULT_LOOP_SETTINGS } from '../loop-contract';
 
 export const DEFAULT_WAVEFORM_BUCKETS = 1024;
 
@@ -29,6 +32,9 @@ export type TransportApi = Pick<
   | 'nextCheckpoint'
   | 'getTransportSnapshot'
   | 'setPlaybackDsp'
+  | 'setLoopBounds'
+  | 'clearLoopBounds'
+  | 'setLoopConfig'
 >;
 
 /**
@@ -50,6 +56,9 @@ export class TransportStore {
   tempoRatio = $state(DEFAULT_TEMPO_RATIO);
   pitchSemitones = $state(DEFAULT_PITCH_SEMITONES);
   fineTuneCents = $state(DEFAULT_FINE_TUNE_CENTS);
+  loopBounds = $state.raw<LoopBounds | null>(null);
+  loopEnabled = $state(false);
+  loopSettings = $state.raw<LoopSettings>({ ...DEFAULT_LOOP_SETTINGS });
   activeCountIn = $state.raw<readonly ScheduledClick[]>([]);
   waveform = $state.raw<WaveformOverview | null>(null);
   loading = $state(false);
@@ -77,6 +86,9 @@ export class TransportStore {
     this.tempoRatio = snapshot.tempo_ratio;
     this.pitchSemitones = snapshot.pitch_semitones;
     this.fineTuneCents = snapshot.fine_tune_cents;
+    this.loopBounds = snapshot.loop_state.bounds;
+    this.loopEnabled = snapshot.loop_state.enabled;
+    this.loopSettings = snapshot.loop_state.settings;
     this.activeCountIn = snapshot.active_count_in;
   }
 
@@ -216,6 +228,73 @@ export class TransportStore {
       }
       const clamped = clampPlaybackDsp(resolveParams());
       return this.#runTransport(() => this.#api.setPlaybackDsp(clamped));
+    });
+  }
+
+  /**
+   * Loop commands share the DSP serialization queue so user actions always
+   * order after any in-flight track-load hydration (which pushes persisted
+   * bounds/settings disabled) instead of racing it.
+   */
+  setLoopBounds(startMs: number, endMs: number): Promise<TransportSnapshot> {
+    return this.#enqueueDsp(() =>
+      this.#runTransport(() => this.#api.setLoopBounds(startMs, endMs)),
+    );
+  }
+
+  clearLoopBounds(): Promise<TransportSnapshot> {
+    return this.#enqueueDsp(() =>
+      this.#runTransport(() => this.#api.clearLoopBounds()),
+    );
+  }
+
+  setLoopConfig(
+    enabled: boolean,
+    settings?: LoopSettings | null,
+  ): Promise<TransportSnapshot> {
+    const clamped = settings ? clampLoopSettings(settings) : null;
+    return this.#enqueueDsp(() =>
+      this.#runTransport(() =>
+        this.#api.setLoopConfig({ enabled, settings: clamped }),
+      ),
+    );
+  }
+
+  /**
+   * Hydrates a freshly loaded track's persisted loop bounds and settings into
+   * the audio session. The loop always hydrates disabled (enabled state is
+   * session-only, never persisted), and `canApply` guards against stale track
+   * switches resolving out of order.
+   */
+  applyLoopState(
+    resolveState: () => {
+      bounds: LoopBounds | null;
+      settings: LoopSettings;
+    },
+    canApply: () => boolean = () => true,
+  ): Promise<TransportSnapshot | null> {
+    if (!canApply()) {
+      return Promise.resolve(null);
+    }
+    return this.#enqueueDsp(async () => {
+      if (!canApply()) {
+        return null;
+      }
+      const { bounds, settings } = resolveState();
+      if (bounds) {
+        await this.#runTransport(() =>
+          this.#api.setLoopBounds(bounds.start_ms, bounds.end_ms),
+        );
+        if (!canApply()) {
+          return null;
+        }
+      }
+      return this.#runTransport(() =>
+        this.#api.setLoopConfig({
+          enabled: false,
+          settings: clampLoopSettings(settings),
+        }),
+      );
     });
   }
 

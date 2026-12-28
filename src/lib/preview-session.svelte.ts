@@ -3,6 +3,8 @@ import type {
   AudioStreamInfo,
   Checkpoint,
   ClickSound,
+  LoopBounds,
+  LoopSettings,
   MixerSettings,
   PracticeAction,
   Song,
@@ -102,6 +104,15 @@ export class PreviewSession {
   }
   get durationMs(): number {
     return this.#state.durationMs;
+  }
+  get loopBounds(): LoopBounds | null {
+    return this.#state.loopBounds;
+  }
+  get loopEnabled(): boolean {
+    return this.#state.loopEnabled;
+  }
+  get loopSettings(): LoopSettings {
+    return this.#state.loopSettings;
   }
   get mixer(): MixerSettings {
     return this.#state.mixer;
@@ -410,6 +421,56 @@ export class PreviewSession {
     for (const [songId, list] of Object.entries(this.#state.tracksBySongId)) {
       nextMap[songId] = list.map((track) =>
         track.id === trackId ? { ...track, ...dsp } : track,
+      );
+    }
+    this.#state = { ...this.#state, tracksBySongId: nextMap };
+  }
+
+  setLoopBounds(startMs: number, endMs: number): void {
+    this.#state = {
+      ...this.#state,
+      loopBounds: { start_ms: startMs, end_ms: endMs },
+    };
+  }
+
+  clearLoopBounds(): void {
+    this.#state = {
+      ...this.#state,
+      loopBounds: null,
+      loopEnabled: false,
+    };
+  }
+
+  setLoopEnabled(enabled: boolean): void {
+    this.#state = {
+      ...this.#state,
+      loopEnabled: enabled && this.#state.loopBounds !== null,
+    };
+  }
+
+  updateLoopSettings(settings: LoopSettings): void {
+    this.#state = { ...this.#state, loopSettings: settings };
+  }
+
+  setTrackLoop(
+    trackId: string,
+    startMs: number | null,
+    endMs: number | null,
+    settings: LoopSettings | null,
+  ): void {
+    const nextMap: Record<string, Track[]> = {};
+    for (const [songId, list] of Object.entries(this.#state.tracksBySongId)) {
+      nextMap[songId] = list.map((track) =>
+        track.id === trackId
+          ? {
+              ...track,
+              loop_start_ms: startMs,
+              loop_end_ms: endMs,
+              loop_repeat_mode: settings?.repeat_mode ?? null,
+              loop_gap_ms: settings?.gap_ms ?? null,
+              loop_count_in_beats: settings?.count_in_beats ?? null,
+            }
+          : track,
       );
     }
     this.#state = { ...this.#state, tracksBySongId: nextMap };

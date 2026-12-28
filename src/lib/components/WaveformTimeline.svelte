@@ -1,7 +1,8 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import type { Checkpoint, WaveformOverview } from '../api';
+  import type { Checkpoint, LoopBounds, WaveformOverview } from '../api';
   import { formatTimecode } from '../format';
+  import { MIN_LOOP_SPAN_MS } from '../loop-contract';
   import {
     anchorZoomCenter,
     applyContinuousZoom,
@@ -24,6 +25,8 @@
   import type { CheckpointPatch } from './CheckpointsPanel.svelte';
 
   const CHECKPOINT_DRAG_THRESHOLD_PX = 4;
+  const LOOP_BADGE_WIDTH_PX = 20;
+  const LOOP_BADGE_GAP_PX = 2;
 
   interface CheckpointDragState {
     checkpointId: string;
@@ -35,6 +38,18 @@
     startMs: number;
     previewMs: number;
     dragging: boolean;
+  }
+
+  interface LoopDragState {
+    edge: 'a' | 'b';
+    trackId: string | null;
+    pointerId: number;
+    sourceEl: HTMLElement | null;
+    startClientX: number;
+    originalStartMs: number;
+    originalEndMs: number;
+    previewStartMs: number;
+    previewEndMs: number;
   }
 
   interface PendingCheckpointMove {
@@ -62,6 +77,9 @@
       checkpointId: string,
       patch: CheckpointPatch,
     ) => Promise<void> | void;
+    loopBounds?: LoopBounds | null;
+    loopEnabled?: boolean;
+    onUpdateLoopBounds?: (startMs: number, endMs: number) => void;
     onHoverTimeChange?: (hoverMs: number | null) => void;
   }
 
@@ -80,6 +98,9 @@
     onSeek,
     onSelectCheckpoint,
     onUpdateCheckpoint,
+    loopBounds = null,
+    loopEnabled = false,
+    onUpdateLoopBounds,
     onHoverTimeChange,
   }: Props = $props();
 
@@ -94,6 +115,8 @@
   let pendingMoveSeq = 0;
   let suppressClickForId: string | null = null;
   let lastTrackId: string | null = null;
+  let laneEl = $state<HTMLDivElement | null>(null);
+  let loopDrag = $state<LoopDragState | null>(null);
 
   let safeDurationMs = $derived(
     Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0,
@@ -664,6 +687,311 @@
     }
     return Math.max(0, Math.min(100, ((ms - viewport.startMs) / span) * 100));
   }
+
+  // --- Loop A–B lane (DESIGN.md waveform Z-order layers 3 and 5) ---
+
+  let canDragLoop = $derived(
+    !isOffline &&
+      safeDurationMs > 0 &&
+      onUpdateLoopBounds !== undefined &&
+      loopBounds !== null,
+  );
+  let isDraggingLoop = $derived(loopDrag !== null);
+  let effectiveLoopBounds = $derived.by((): LoopBounds | null => {
+    if (loopDrag) {
+      return {
+        start_ms: loopDrag.previewStartMs,
+        end_ms: loopDrag.previewEndMs,
+      };
+    }
+    return loopBounds;
+  });
+  // Visible portion of the loop span inside the zoomed viewport, plus
+  // per-badge visibility and clamped lane positions so narrow spans or edge
+  // loops never clip badges, and actively dragged badges remain mounted.
+  let loopSpanVisual = $derived.by(() => {
+    const bounds = effectiveLoopBounds;
+    if (!bounds || safeDurationMs <= 0) {
+      return null;
+    }
+    const visibleStart = Math.max(bounds.start_ms, viewport.startMs);
+    const visibleEnd = Math.min(bounds.end_ms, viewport.endMs);
+    const hasBar = visibleEnd > visibleStart;
+    const draggingA = loopDrag?.edge === 'a';
+    const draggingB = loopDrag?.edge === 'b';
+    const showA =
+      draggingA ||
+      (bounds.start_ms >= viewport.startMs &&
+        bounds.start_ms <= viewport.endMs);
+    const showB =
+      draggingB ||
+      (bounds.end_ms >= viewport.startMs && bounds.end_ms <= viewport.endMs);
+    if (!hasBar && !showA && !showB) {
+      return null;
+    }
+    const leftPct = hasBar ? pctInWindow(visibleStart) : 0;
+    const rightPct = hasBar ? pctInWindow(visibleEnd) : 0;
+    const aPct = Math.max(0, Math.min(100, pctInWindow(bounds.start_ms)));
+    const bPct = Math.max(0, Math.min(100, pctInWindow(bounds.end_ms)));
+    let aLeftPx = 0;
+    let bLeftPx = 0;
+    if (stageWidth > 0) {
+      const maxBadgeLeft = Math.max(0, stageWidth - LOOP_BADGE_WIDTH_PX);
+      const rawAX = msToX(
+        bounds.start_ms,
+        viewport.startMs,
+        viewport.endMs,
+        stageWidth,
+      );
+      const rawBX = msToX(
+        bounds.end_ms,
+        viewport.startMs,
+        viewport.endMs,
+        stageWidth,
+      );
+      aLeftPx = Math.max(0, Math.min(maxBadgeLeft, rawAX));
+      bLeftPx = Math.max(
+        0,
+        Math.min(maxBadgeLeft, rawBX - LOOP_BADGE_WIDTH_PX),
+      );
+      if (
+        showA &&
+        showB &&
+        bLeftPx < aLeftPx + LOOP_BADGE_WIDTH_PX + LOOP_BADGE_GAP_PX
+      ) {
+        const pairWidth = LOOP_BADGE_WIDTH_PX * 2 + LOOP_BADGE_GAP_PX;
+        const maxPairLeft = Math.max(0, stageWidth - pairWidth);
+        const midPx = (rawAX + rawBX) / 2;
+        aLeftPx = Math.max(0, Math.min(maxPairLeft, midPx - pairWidth / 2));
+        bLeftPx = Math.min(
+          maxBadgeLeft,
+          aLeftPx + LOOP_BADGE_WIDTH_PX + LOOP_BADGE_GAP_PX,
+        );
+      }
+    }
+    return {
+      hasBar,
+      leftPct,
+      widthPct: Math.max(0, rightPct - leftPct),
+      showA,
+      showB,
+      aPct,
+      bPct,
+      aLeftPx,
+      bLeftPx,
+    };
+  });
+  // Active-loop wash + outside dimming render only while the loop is ON;
+  // disabled loops keep ghosted lane markers with zero wash (DESIGN.md).
+  let loopWash = $derived.by(() => {
+    if (!loopEnabled || !loopSpanVisual || !loopSpanVisual.hasBar) {
+      return null;
+    }
+    return loopSpanVisual;
+  });
+
+  function cancelLoopDrag(
+    target?: EventTarget | null,
+    pointerId?: number,
+  ): void {
+    const active = loopDrag;
+    if (!active) {
+      return;
+    }
+    loopDrag = null;
+    releaseFlagCapture(
+      target ?? active.sourceEl,
+      pointerId ?? active.pointerId,
+    );
+  }
+
+  $effect(() => () => {
+    cancelLoopDrag();
+  });
+
+  $effect(() => {
+    const active = loopDrag;
+    if (!active) {
+      return;
+    }
+    if (
+      isOffline ||
+      safeDurationMs <= 0 ||
+      !onUpdateLoopBounds ||
+      trackId !== active.trackId ||
+      loopBounds === null
+    ) {
+      cancelLoopDrag();
+    }
+  });
+
+  $effect(() => {
+    if (!isDraggingLoop || typeof window === 'undefined') {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      cancelLoopDrag();
+    };
+    window.addEventListener('keydown', handleKeyDown, { capture: true });
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, { capture: true });
+    };
+  });
+
+  function handleLoopBadgePointerDown(
+    event: PointerEvent,
+    edge: 'a' | 'b',
+  ): void {
+    // Defense-in-depth: keep badge gestures isolated from stage scrubbing.
+    event.stopPropagation();
+    if (event.button !== 0 || !canDragLoop || !loopBounds) {
+      return;
+    }
+    event.preventDefault();
+    const target = event.currentTarget as HTMLElement | null;
+    loopDrag = {
+      edge,
+      trackId,
+      pointerId: event.pointerId,
+      sourceEl: target,
+      startClientX: event.clientX,
+      originalStartMs: loopBounds.start_ms,
+      originalEndMs: loopBounds.end_ms,
+      previewStartMs: loopBounds.start_ms,
+      previewEndMs: loopBounds.end_ms,
+    };
+    if (typeof target?.setPointerCapture === 'function') {
+      try {
+        target.setPointerCapture(event.pointerId);
+      } catch {
+        // Ignore in synthetic test environments.
+      }
+    }
+  }
+
+  function handleLoopBadgePointerMove(event: PointerEvent): void {
+    const active = loopDrag;
+    if (!active || event.pointerId !== active.pointerId) {
+      return;
+    }
+    event.stopPropagation();
+    if (!canDragLoop || (event.buttons & 1) === 0) {
+      cancelLoopDrag(event.currentTarget, event.pointerId);
+      return;
+    }
+    const rect = laneEl?.getBoundingClientRect();
+    const width = rect?.width || stageWidth;
+    const span = viewport.endMs - viewport.startMs;
+    if (width <= 0 || span <= 0) {
+      return;
+    }
+    const deltaMs = ((event.clientX - active.startClientX) / width) * span;
+    if (active.edge === 'a') {
+      const minStart = Math.max(0, viewport.startMs);
+      const maxStart = Math.min(
+        viewport.endMs,
+        active.originalEndMs - MIN_LOOP_SPAN_MS,
+      );
+      if (minStart > maxStart) {
+        return;
+      }
+      const nextStart = Math.round(
+        Math.max(
+          minStart,
+          Math.min(maxStart, active.originalStartMs + deltaMs),
+        ),
+      );
+      if (nextStart !== active.previewStartMs) {
+        loopDrag = { ...active, previewStartMs: nextStart };
+      }
+    } else {
+      const minEnd = Math.max(
+        viewport.startMs,
+        active.originalStartMs + MIN_LOOP_SPAN_MS,
+      );
+      const maxEnd = Math.min(safeDurationMs, viewport.endMs);
+      if (minEnd > maxEnd) {
+        return;
+      }
+      const nextEnd = Math.round(
+        Math.min(maxEnd, Math.max(minEnd, active.originalEndMs + deltaMs)),
+      );
+      if (nextEnd !== active.previewEndMs) {
+        loopDrag = { ...active, previewEndMs: nextEnd };
+      }
+    }
+  }
+
+  function handleLoopBadgePointerUp(event: PointerEvent): void {
+    const active = loopDrag;
+    if (!active || event.pointerId !== active.pointerId) {
+      return;
+    }
+    event.stopPropagation();
+    loopDrag = null;
+    releaseFlagCapture(event.currentTarget, event.pointerId);
+    if (!onUpdateLoopBounds) {
+      return;
+    }
+    const changed =
+      active.previewStartMs !== active.originalStartMs ||
+      active.previewEndMs !== active.originalEndMs;
+    if (changed) {
+      // Single commit for the whole gesture, on release.
+      onUpdateLoopBounds(active.previewStartMs, active.previewEndMs);
+    }
+  }
+
+  function handleLoopBadgePointerCancel(event: PointerEvent): void {
+    if (!loopDrag || event.pointerId !== loopDrag.pointerId) {
+      return;
+    }
+    event.stopPropagation();
+    cancelLoopDrag(event.currentTarget, event.pointerId);
+  }
+
+  function handleLoopBadgeLostPointerCapture(event: PointerEvent): void {
+    if (!loopDrag || event.pointerId !== loopDrag.pointerId) {
+      return;
+    }
+    cancelLoopDrag();
+  }
+
+  function handleLoopBadgeKeyDown(event: KeyboardEvent, edge: 'a' | 'b'): void {
+    if (!canDragLoop || !loopBounds || !onUpdateLoopBounds) {
+      return;
+    }
+    const stepMs = event.shiftKey ? 1000 : 100;
+    let nextStart = loopBounds.start_ms;
+    let nextEnd = loopBounds.end_ms;
+    if (edge === 'a') {
+      if (event.key === 'ArrowLeft') {
+        nextStart = Math.max(0, nextStart - stepMs);
+      } else if (event.key === 'ArrowRight') {
+        nextStart = Math.min(nextEnd - MIN_LOOP_SPAN_MS, nextStart + stepMs);
+      } else {
+        return;
+      }
+    } else {
+      if (event.key === 'ArrowLeft') {
+        nextEnd = Math.max(nextStart + MIN_LOOP_SPAN_MS, nextEnd - stepMs);
+      } else if (event.key === 'ArrowRight') {
+        nextEnd = Math.min(safeDurationMs, nextEnd + stepMs);
+      } else {
+        return;
+      }
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (nextStart !== loopBounds.start_ms || nextEnd !== loopBounds.end_ms) {
+      onUpdateLoopBounds(nextStart, nextEnd);
+    }
+  }
 </script>
 
 <div class="timeline-stack">
@@ -677,6 +1005,8 @@
     {checkpoints}
     {isOffline}
     {theme}
+    loopBounds={effectiveLoopBounds}
+    {loopEnabled}
     onSeek={handleOverviewSeek}
     onViewportChange={handleViewportChange}
   />
@@ -758,6 +1088,81 @@
   </div>
 
   <div
+    bind:this={laneEl}
+    class="loop-lane"
+    class:is-dragging={isDraggingLoop}
+    aria-label="Loop lane"
+  >
+    {#if loopSpanVisual && effectiveLoopBounds}
+      {@const ghosted = !loopEnabled}
+      {#if loopSpanVisual.hasBar}
+        <div
+          class="loop-span-bar"
+          class:is-ghosted={ghosted}
+          style:left="{loopSpanVisual.leftPct}%"
+          style:width="{loopSpanVisual.widthPct}%"
+          aria-hidden="true"
+        ></div>
+      {/if}
+      {#if loopSpanVisual.showA}
+        <div
+          class="loop-badge loop-badge-a tabular-nums"
+          class:is-ghosted={ghosted}
+          class:is-dragging={loopDrag?.edge === 'a'}
+          style:left={stageWidth > 0
+            ? `${loopSpanVisual.aLeftPx}px`
+            : `${loopSpanVisual.aPct}%`}
+          role="slider"
+          tabindex={canDragLoop ? 0 : -1}
+          aria-label="Loop start A"
+          aria-valuemin={0}
+          aria-valuemax={Math.round(
+            effectiveLoopBounds.end_ms - MIN_LOOP_SPAN_MS,
+          )}
+          aria-valuenow={Math.round(effectiveLoopBounds.start_ms)}
+          aria-valuetext={formatTimecode(effectiveLoopBounds.start_ms)}
+          onpointerdown={(event) => handleLoopBadgePointerDown(event, 'a')}
+          onpointermove={handleLoopBadgePointerMove}
+          onpointerup={handleLoopBadgePointerUp}
+          onpointercancel={handleLoopBadgePointerCancel}
+          onlostpointercapture={handleLoopBadgeLostPointerCapture}
+          onkeydown={(event) => handleLoopBadgeKeyDown(event, 'a')}
+        >
+          A
+        </div>
+      {/if}
+      {#if loopSpanVisual.showB}
+        <div
+          class="loop-badge loop-badge-b tabular-nums"
+          class:is-ghosted={ghosted}
+          class:is-dragging={loopDrag?.edge === 'b'}
+          class:is-pct-anchored={stageWidth <= 0}
+          style:left={stageWidth > 0
+            ? `${loopSpanVisual.bLeftPx}px`
+            : `${loopSpanVisual.bPct}%`}
+          role="slider"
+          tabindex={canDragLoop ? 0 : -1}
+          aria-label="Loop end B"
+          aria-valuemin={Math.round(
+            effectiveLoopBounds.start_ms + MIN_LOOP_SPAN_MS,
+          )}
+          aria-valuemax={Math.round(safeDurationMs)}
+          aria-valuenow={Math.round(effectiveLoopBounds.end_ms)}
+          aria-valuetext={formatTimecode(effectiveLoopBounds.end_ms)}
+          onpointerdown={(event) => handleLoopBadgePointerDown(event, 'b')}
+          onpointermove={handleLoopBadgePointerMove}
+          onpointerup={handleLoopBadgePointerUp}
+          onpointercancel={handleLoopBadgePointerCancel}
+          onlostpointercapture={handleLoopBadgeLostPointerCapture}
+          onkeydown={(event) => handleLoopBadgeKeyDown(event, 'b')}
+        >
+          B
+        </div>
+      {/if}
+    {/if}
+  </div>
+
+  <div
     bind:this={stageEl}
     id="waveform-stage"
     class="waveform-stage"
@@ -805,6 +1210,17 @@
 
     <div class="zero-crossing-line" aria-hidden="true"></div>
 
+    {#if loopWash}
+      <!-- Active A–B loop wash (DESIGN.md waveform Z-order layer 3): cerulean
+           14% fill inside bounds, canvas-colored dimming outside bounds. -->
+      <div
+        class="loop-wash"
+        style:left="{loopWash.leftPct}%"
+        style:width="{loopWash.widthPct}%"
+        aria-hidden="true"
+      ></div>
+    {/if}
+
     {#each beatGridTickPositions as tickMs, i (`${tickMs}-${i}`)}
       <div
         class="beat-grid-tick-line"
@@ -815,6 +1231,21 @@
     {/each}
 
     <canvas bind:this={canvasEl} class="waveform-canvas"></canvas>
+
+    {#if loopWash}
+      <div
+        class="loop-dim"
+        style:left="0%"
+        style:width="{loopWash.leftPct}%"
+        aria-hidden="true"
+      ></div>
+      <div
+        class="loop-dim"
+        style:left="{loopWash.leftPct + loopWash.widthPct}%"
+        style:width="{Math.max(0, 100 - loopWash.leftPct - loopWash.widthPct)}%"
+        aria-hidden="true"
+      ></div>
+    {/if}
 
     {#each cueTickPositions as cueMs, i (`${cueMs}-${i}`)}
       <div
@@ -978,6 +1409,96 @@
   .lane-flag:focus-visible {
     outline: 2px solid var(--color-accent-primary);
     outline-offset: -2px;
+  }
+
+  .loop-lane {
+    height: 20px;
+    flex: none;
+    position: relative;
+    overflow: hidden;
+    background: var(--color-surface-panel);
+    border-bottom: 1px solid var(--color-border-subtle);
+  }
+
+  .loop-lane.is-dragging {
+    cursor: ew-resize;
+  }
+
+  .loop-span-bar {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    height: 3px;
+    background: var(--color-accent-loop);
+    pointer-events: none;
+  }
+
+  .loop-span-bar.is-ghosted {
+    background: var(--color-ink-subtle);
+    opacity: 0.45;
+  }
+
+  .loop-badge {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 20px;
+    padding: 1px 0;
+    box-sizing: border-box;
+    text-align: center;
+    border-radius: var(--radius-xs);
+    background: var(--color-accent-loop);
+    color: var(--color-accent-on-loop);
+    font-size: var(--text-keycap-size);
+    font-weight: 700;
+    line-height: 1.2;
+    cursor: ew-resize;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    pointer-events: auto;
+    z-index: 1;
+  }
+
+  .loop-badge-b.is-pct-anchored {
+    transform: translate(-100%, -50%);
+  }
+
+  .loop-badge.is-ghosted {
+    background: var(--color-surface-elevated);
+    color: var(--color-ink-subtle);
+    box-shadow: inset 0 0 0 1px var(--color-border-strong);
+    opacity: 0.75;
+  }
+
+  .loop-badge.is-dragging {
+    box-shadow: 0 0 0 1px var(--color-accent-loop);
+  }
+
+  .loop-badge:focus-visible {
+    outline: 2px solid var(--color-accent-primary);
+    outline-offset: -2px;
+  }
+
+  .loop-wash {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 0;
+    background: color-mix(in srgb, var(--color-accent-loop) 14%, transparent);
+    border-left: 1px solid var(--color-accent-loop);
+    border-right: 1px solid var(--color-accent-loop);
+    pointer-events: none;
+  }
+
+  .loop-dim {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 2;
+    background: var(--color-surface-canvas);
+    opacity: 0.35;
+    pointer-events: none;
   }
 
   .waveform-stage {

@@ -3,6 +3,7 @@ import * as defaultApi from './api';
 import type {
   Checkpoint,
   LibraryImportSummary,
+  LoopSettings,
   SiblingRelinkCandidate,
   Song,
   Track,
@@ -517,6 +518,42 @@ export class WorkspaceController {
       return this.#preview.activeTrack;
     }
     const updated = await this.#library.updateTrackDsp(params);
+    if (!this.#disposed) {
+      const songTracks = this.liveTracksBySongId[updated.song_id];
+      if (songTracks?.some((track) => track.id === updated.id)) {
+        this.liveTracksBySongId = {
+          ...this.liveTracksBySongId,
+          [updated.song_id]: songTracks.map((track) =>
+            track.id === updated.id ? updated : track,
+          ),
+        };
+      }
+    }
+    return updated;
+  }
+
+  /**
+   * Persists a track's complete loop state (bounds plus settings); the
+   * `update_track_loop` command overwrites all loop columns, so callers
+   * always send the full desired state. Null bounds clear the region and
+   * null settings restore contract defaults.
+   */
+  async handleUpdateTrackLoop(params: {
+    trackId: string;
+    startMs: number | null;
+    endMs: number | null;
+    settings: LoopSettings | null;
+  }): Promise<Track | null> {
+    if (this.#preview) {
+      this.#preview.setTrackLoop(
+        params.trackId,
+        params.startMs,
+        params.endMs,
+        params.settings,
+      );
+      return this.#preview.activeTrack;
+    }
+    const updated = await this.#library.updateTrackLoop(params);
     if (!this.#disposed) {
       const songTracks = this.liveTracksBySongId[updated.song_id];
       if (songTracks?.some((track) => track.id === updated.id)) {

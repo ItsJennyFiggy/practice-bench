@@ -1,6 +1,8 @@
 import { vi } from 'vitest';
 import type {
   Checkpoint,
+  LoopBounds,
+  LoopSettings,
   LoopStateSnapshot,
   PracticeAction,
   Song,
@@ -71,6 +73,7 @@ export function createAppApiMocks() {
     renameTrack: vi.fn(),
     setTrackVolumeOverride: vi.fn(),
     updateTrackDsp: vi.fn(),
+    updateTrackLoop: vi.fn(),
     deleteTrack: vi.fn(),
     moveTrack: vi.fn(),
     setActiveTrack: vi.fn(),
@@ -92,6 +95,9 @@ export function createAppApiMocks() {
     setMixer: vi.fn(),
     setClickSound: vi.fn(),
     setPlaybackDsp: vi.fn(),
+    setLoopBounds: vi.fn(),
+    clearLoopBounds: vi.fn(),
+    setLoopConfig: vi.fn(),
     loadTrackAudio: vi.fn(),
     unloadTrackAudio: vi.fn(),
     addCheckpoint: vi.fn(),
@@ -208,6 +214,32 @@ export function waitOutMidiHazardWindow(ms = 150): Promise<void> {
 export function resetAppApiMocks(apiMocks: AppApiMocks) {
   let activeLoadedTrackId: string | null = null;
   let activeIsPlaying = false;
+  let activePositionMs = 0;
+  let activeDurationMs = 0;
+  let activeLoopBounds: LoopBounds | null = null;
+  let activeLoopEnabled = false;
+  let activeLoopSettings: LoopSettings = {
+    repeat_mode: 'seamless',
+    gap_ms: 1500,
+    count_in_beats: 4,
+  };
+
+  function sessionSnapshot(
+    extra: Partial<TransportSnapshot> = {},
+  ): TransportSnapshot {
+    return makeTransportSnapshot({
+      track_id: activeLoadedTrackId,
+      is_playing: activeIsPlaying,
+      position_ms: activePositionMs,
+      duration_ms: activeDurationMs,
+      loop_state: {
+        bounds: activeLoopBounds,
+        enabled: activeLoopEnabled,
+        settings: activeLoopSettings,
+      },
+      ...extra,
+    });
+  }
 
   function stubLoadTrackAudio(
     impl: (
@@ -222,6 +254,13 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
         const loaded = await impl(trackId, peakCount);
         activeLoadedTrackId = loaded.track_id;
         activeIsPlaying = loaded.snapshot.is_playing;
+        activePositionMs = loaded.snapshot.position_ms;
+        activeDurationMs = loaded.duration_ms;
+        // The renderer clears loop bounds and the enabled flag on every
+        // load; settings persist until hydration pushes the track's own.
+        activeLoopBounds = loaded.snapshot.loop_state.bounds;
+        activeLoopEnabled = loaded.snapshot.loop_state.enabled;
+        activeLoopSettings = loaded.snapshot.loop_state.settings;
         return loaded;
       },
     );
@@ -259,20 +298,43 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
   apiMocks.setMixer.mockResolvedValue(undefined);
   apiMocks.setClickSound.mockResolvedValue(undefined);
   apiMocks.setPlaybackDsp.mockImplementation(async (params) =>
-    makeTransportSnapshot({
-      track_id: activeLoadedTrackId,
-      is_playing: activeIsPlaying,
-      duration_ms: activeLoadedTrackId ? 120_000 : 0,
+    sessionSnapshot({
       tempo_ratio: params.tempo_ratio,
       pitch_semitones: params.pitch_semitones,
       fine_tune_cents: params.fine_tune_cents,
     }),
+  );
+  apiMocks.setLoopBounds.mockImplementation(
+    async (startMs: number, endMs: number) => {
+      activeLoopBounds = { start_ms: startMs, end_ms: endMs };
+      return sessionSnapshot();
+    },
+  );
+  apiMocks.clearLoopBounds.mockImplementation(async () => {
+    activeLoopBounds = null;
+    activeLoopEnabled = false;
+    return sessionSnapshot();
+  });
+  apiMocks.setLoopConfig.mockImplementation(
+    async (params: { enabled: boolean; settings?: LoopSettings | null }) => {
+      if (params.enabled && activeLoopBounds === null) {
+        throw new Error('loop bounds must be set before enabling loop');
+      }
+      activeLoopEnabled = params.enabled;
+      if (params.settings) {
+        activeLoopSettings = params.settings;
+      }
+      return sessionSnapshot();
+    },
   );
   apiMocks.setTrackVolumeOverride.mockRejectedValue(
     new Error('setTrackVolumeOverride mock not configured'),
   );
   apiMocks.updateTrackDsp.mockRejectedValue(
     new Error('updateTrackDsp mock not configured'),
+  );
+  apiMocks.updateTrackLoop.mockRejectedValue(
+    new Error('updateTrackLoop mock not configured'),
   );
   apiMocks.listMidiPorts.mockResolvedValue([]);
   apiMocks.getMidiStatus.mockResolvedValue({
@@ -318,22 +380,18 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
   apiMocks.unloadTrackAudio.mockImplementation(async () => {
     activeLoadedTrackId = null;
     activeIsPlaying = false;
+    activePositionMs = 0;
+    activeDurationMs = 0;
+    activeLoopBounds = null;
+    activeLoopEnabled = false;
     return makeTransportSnapshot();
   });
   apiMocks.setPlaying.mockImplementation(async (playing: boolean) => {
     activeIsPlaying = playing;
-    return makeTransportSnapshot({
-      track_id: activeLoadedTrackId,
-      is_playing: activeIsPlaying,
-      duration_ms: activeLoadedTrackId ? 120_000 : 0,
-    });
+    return sessionSnapshot();
   });
   apiMocks.getTransportSnapshot.mockImplementation(async () =>
-    makeTransportSnapshot({
-      track_id: activeLoadedTrackId,
-      is_playing: activeIsPlaying,
-      duration_ms: activeLoadedTrackId ? 120_000 : 0,
-    }),
+    sessionSnapshot(),
   );
   apiMocks.addCheckpoint.mockImplementation(async (input) =>
     makeCheckpoint(
@@ -343,32 +401,28 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
     ),
   );
   apiMocks.syncActiveTrackMarkers.mockImplementation(async (trackId?: string) =>
-    makeTransportSnapshot({
+    sessionSnapshot({
       track_id: trackId ?? activeLoadedTrackId,
-      duration_ms: 120_000,
     }),
   );
-  apiMocks.restartCheckpoint.mockImplementation(async () =>
-    makeTransportSnapshot({
+  apiMocks.restartCheckpoint.mockImplementation(async () => {
+    activePositionMs = 15_000;
+    return sessionSnapshot({
       track_id: activeLoadedTrackId ?? 't1',
-      position_ms: 15_000,
-      duration_ms: 120_000,
-    }),
-  );
-  apiMocks.previousCheckpoint.mockImplementation(async () =>
-    makeTransportSnapshot({
+    });
+  });
+  apiMocks.previousCheckpoint.mockImplementation(async () => {
+    activePositionMs = 5_000;
+    return sessionSnapshot({
       track_id: activeLoadedTrackId ?? 't1',
-      position_ms: 5_000,
-      duration_ms: 120_000,
-    }),
-  );
-  apiMocks.nextCheckpoint.mockImplementation(async () =>
-    makeTransportSnapshot({
+    });
+  });
+  apiMocks.nextCheckpoint.mockImplementation(async () => {
+    activePositionMs = 25_000;
+    return sessionSnapshot({
       track_id: activeLoadedTrackId ?? 't1',
-      position_ms: 25_000,
-      duration_ms: 120_000,
-    }),
-  );
+    });
+  });
   apiMocks.setActiveTrack.mockImplementation(async (songId, trackId) =>
     makeSong(songId, 'Song', trackId),
   );

@@ -21,6 +21,7 @@ export type LibraryApi = Pick<
   | 'setTrackDefaultBpm'
   | 'setTrackVolumeOverride'
   | 'updateTrackDsp'
+  | 'updateTrackLoop'
   | 'setActiveTrack'
   | 'moveTrack'
   | 'deleteTrack'
@@ -424,6 +425,18 @@ export class LibraryStore {
     return this.#enqueue('trackPatch', () =>
       this.#run(async () => {
         const updated = await this.#api.updateTrackDsp(params);
+        this.#replaceTrack(updated);
+        return updated;
+      }),
+    );
+  }
+
+  updateTrackLoop(
+    params: Parameters<LibraryApi['updateTrackLoop']>[0],
+  ): Promise<Track> {
+    return this.#enqueue('trackPatch', () =>
+      this.#run(async () => {
+        const updated = await this.#api.updateTrackLoop(params);
         this.#replaceTrack(updated);
         return updated;
       }),

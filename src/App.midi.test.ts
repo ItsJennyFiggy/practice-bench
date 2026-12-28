@@ -135,8 +135,9 @@ describe('App MIDI session, dispatch, startup, and hot-plug behavior', () => {
       });
     });
 
-    it('when track-switch, loop, or metronome triggers fire, dispatches nothing even though a Play/Pause trigger still toggles playback', async () => {
+    it('when track-switch, metronome, or bounds-less loop triggers fire, dispatches nothing even though a Play/Pause trigger still toggles playback', async () => {
       await mountWithReadyTrack();
+      apiMocks.setLoopConfig.mockClear();
 
       emitActions([
         'PreviousTrack',
@@ -149,10 +150,81 @@ describe('App MIDI session, dispatch, startup, and hot-plug behavior', () => {
       expect(apiMocks.previousCheckpoint).not.toHaveBeenCalled();
       expect(apiMocks.restartCheckpoint).not.toHaveBeenCalled();
       expect(apiMocks.nextCheckpoint).not.toHaveBeenCalled();
+      // No loop bounds exist on the fresh track, so LoopToggle is unavailable.
+      expect(apiMocks.setLoopConfig).not.toHaveBeenCalled();
+      expect(apiMocks.setLoopBounds).not.toHaveBeenCalled();
 
       emitActions(['PlayPause']);
       await vi.waitFor(() => {
         expect(apiMocks.setPlaying).toHaveBeenCalledWith(true);
+      });
+    });
+
+    it('when a LoopToggle trigger fires with loop bounds set, toggles the loop on and back off', async () => {
+      const song = makeSong('s1', 'Alicia', 't1');
+      const t1 = makeTrack('t1', 's1', 'Original Master');
+      apiMocks.listSongs.mockResolvedValue([song]);
+      apiMocks.listTracks.mockResolvedValue([t1]);
+      stubLoadTrackAudio(async (trackId: string) => ({
+        track_id: trackId,
+        duration_ms: 120_000,
+        waveform: {
+          duration_ms: 120_000,
+          sample_rate: 48_000,
+          channels: 2,
+          peaks: [0.5, 0.8],
+          rms: [0.25, 0.4],
+        },
+        snapshot: makeTransportSnapshot({
+          track_id: trackId,
+          duration_ms: 120_000,
+          loop_state: {
+            bounds: { start_ms: 10_000, end_ms: 60_000 },
+            enabled: false,
+            settings: {
+              repeat_mode: 'seamless',
+              gap_ms: 1500,
+              count_in_beats: 4,
+            },
+          },
+        }),
+      }));
+      captureMidiInput();
+      mounted = mount(App, { target });
+      await vi.waitFor(() => {
+        expect(apiMocks.loadTrackAudio).toHaveBeenCalledWith(
+          't1',
+          expect.any(Number),
+        );
+      });
+      await vi.waitFor(() => {
+        expect(
+          target.querySelector<HTMLButtonElement>('#loop-toggle-btn')?.disabled,
+        ).toBe(false);
+      });
+      apiMocks.setLoopConfig.mockClear();
+
+      emitActions(['LoopToggle']);
+      await vi.waitFor(() => {
+        expect(apiMocks.setLoopConfig).toHaveBeenCalledWith({
+          enabled: true,
+          settings: null,
+        });
+      });
+      await vi.waitFor(() => {
+        expect(
+          target
+            .querySelector<HTMLButtonElement>('#loop-toggle-btn')
+            ?.getAttribute('aria-pressed'),
+        ).toBe('true');
+      });
+
+      emitActions(['LoopToggle']);
+      await vi.waitFor(() => {
+        expect(apiMocks.setLoopConfig).toHaveBeenCalledWith({
+          enabled: false,
+          settings: null,
+        });
       });
     });
 

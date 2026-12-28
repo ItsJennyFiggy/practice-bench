@@ -46,6 +46,7 @@ describe('WaveformTimeline', () => {
     const onSeek = vi.fn();
     const onSelectCheckpoint = vi.fn();
     const onUpdateCheckpoint = vi.fn();
+    const onUpdateLoopBounds = vi.fn();
     const onHoverTimeChange = vi.fn();
     mounted = mount(WaveformTimeline, {
       target,
@@ -65,6 +66,7 @@ describe('WaveformTimeline', () => {
         onSeek,
         onSelectCheckpoint,
         onUpdateCheckpoint,
+        onUpdateLoopBounds,
         onHoverTimeChange,
         ...props,
       },
@@ -84,10 +86,25 @@ describe('WaveformTimeline', () => {
       y: 0,
       toJSON: () => ({}),
     });
+    const lane = target.querySelector<HTMLElement>('.loop-lane');
+    if (lane) {
+      vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue({
+        left: 0,
+        top: 0,
+        right: 1000,
+        bottom: 20,
+        width: 1000,
+        height: 20,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
+    }
     return {
       onSeek,
       onSelectCheckpoint,
       onUpdateCheckpoint,
+      onUpdateLoopBounds,
       onHoverTimeChange,
       stage,
     };
@@ -1380,5 +1397,316 @@ describe('WaveformTimeline', () => {
     const ticks = readTicks();
     expect(ticks[0]).toBe('02:07.0');
     expect(ticks[ticks.length - 1]).toBe('02:13.3');
+  });
+
+  it('previews a loop badge drag with zero commits during move and commits once on release', async () => {
+    const { onUpdateLoopBounds, onSeek } = mountTimeline({
+      loopBounds: { start_ms: 40_000, end_ms: 100_000 },
+      loopEnabled: true,
+    });
+    const badgeA = target.querySelector<HTMLElement>('.loop-badge-a')!;
+
+    dispatchPointer(badgeA, 'pointerdown', {
+      button: 0,
+      buttons: 1,
+      clientX: 500,
+    });
+    // +100px at 200ms/px (200_000ms over 1000px) => +20_000ms.
+    dispatchPointer(badgeA, 'pointermove', {
+      button: 0,
+      buttons: 1,
+      clientX: 600,
+    });
+
+    expect(badgeA.classList.contains('is-dragging')).toBe(true);
+    expect(badgeA.getAttribute('aria-valuenow')).toBe('60000');
+    await vi.waitFor(() => {
+      expect(onUpdateLoopBounds).not.toHaveBeenCalled();
+      expect(onSeek).not.toHaveBeenCalled();
+    });
+
+    dispatchPointer(badgeA, 'pointerup', {
+      button: 0,
+      buttons: 0,
+      clientX: 600,
+    });
+    expect(onUpdateLoopBounds).toHaveBeenCalledTimes(1);
+    expect(onUpdateLoopBounds).toHaveBeenCalledWith(60_000, 100_000);
+  });
+
+  it('clamps a dragged loop badge to the 500ms minimum span', () => {
+    const { onUpdateLoopBounds } = mountTimeline({
+      loopBounds: { start_ms: 40_000, end_ms: 100_000 },
+      loopEnabled: true,
+    });
+    const badgeA = target.querySelector<HTMLElement>('.loop-badge-a')!;
+
+    dispatchPointer(badgeA, 'pointerdown', {
+      button: 0,
+      buttons: 1,
+      clientX: 500,
+    });
+    // +400px => +80_000ms would put A at 120_000, past B - 500.
+    dispatchPointer(badgeA, 'pointermove', {
+      button: 0,
+      buttons: 1,
+      clientX: 900,
+    });
+    expect(badgeA.getAttribute('aria-valuenow')).toBe('99500');
+    dispatchPointer(badgeA, 'pointerup', {
+      button: 0,
+      buttons: 0,
+      clientX: 900,
+    });
+
+    expect(onUpdateLoopBounds).toHaveBeenCalledTimes(1);
+    expect(onUpdateLoopBounds).toHaveBeenCalledWith(99_500, 100_000);
+  });
+
+  it('reverts a loop badge drag on Escape without committing', async () => {
+    const { onUpdateLoopBounds } = mountTimeline({
+      loopBounds: { start_ms: 40_000, end_ms: 100_000 },
+      loopEnabled: true,
+    });
+    const badgeA = target.querySelector<HTMLElement>('.loop-badge-a')!;
+
+    dispatchPointer(badgeA, 'pointerdown', {
+      button: 0,
+      buttons: 1,
+      clientX: 500,
+    });
+    dispatchPointer(badgeA, 'pointermove', {
+      button: 0,
+      buttons: 1,
+      clientX: 600,
+    });
+    expect(badgeA.getAttribute('aria-valuenow')).toBe('60000');
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+    flushSync();
+    expect(badgeA.getAttribute('aria-valuenow')).toBe('40000');
+
+    dispatchPointer(badgeA, 'pointerup', {
+      button: 0,
+      buttons: 0,
+      clientX: 600,
+    });
+    await vi.waitFor(() => {
+      expect(onUpdateLoopBounds).not.toHaveBeenCalled();
+    });
+  });
+
+  it('reverts a loop badge drag on pointercancel without committing', async () => {
+    const { onUpdateLoopBounds } = mountTimeline({
+      loopBounds: { start_ms: 40_000, end_ms: 100_000 },
+      loopEnabled: true,
+    });
+    const badgeB = target.querySelector<HTMLElement>('.loop-badge-b')!;
+
+    dispatchPointer(badgeB, 'pointerdown', {
+      button: 0,
+      buttons: 1,
+      clientX: 500,
+    });
+    dispatchPointer(badgeB, 'pointermove', {
+      button: 0,
+      buttons: 1,
+      clientX: 700,
+    });
+    expect(badgeB.getAttribute('aria-valuenow')).toBe('140000');
+
+    dispatchPointer(badgeB, 'pointercancel', {
+      button: 0,
+      buttons: 0,
+      clientX: 700,
+    });
+    dispatchPointer(badgeB, 'pointerup', {
+      button: 0,
+      buttons: 0,
+      clientX: 700,
+    });
+
+    await vi.waitFor(() => {
+      expect(onUpdateLoopBounds).not.toHaveBeenCalled();
+    });
+    expect(badgeB.getAttribute('aria-valuenow')).toBe('100000');
+  });
+
+  it('keeps a dragged loop badge mounted and clamped to the zoomed viewport edge', () => {
+    const { onUpdateLoopBounds } = mountTimeline({
+      positionMs: 120_000,
+      loopBounds: { start_ms: 100_000, end_ms: 160_000 },
+      loopEnabled: true,
+    });
+    const zoomInBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Zoom in waveform"]',
+    )!;
+    zoomInBtn.click();
+    flushSync();
+
+    const zoomWindow = computeViewportWindow(200_000, 1.5, 120_000);
+    expect(zoomWindow.startMs).toBeGreaterThan(0);
+    const badgeA = target.querySelector<HTMLElement>('.loop-badge-a')!;
+    expect(badgeA).not.toBeNull();
+
+    dispatchPointer(badgeA, 'pointerdown', {
+      button: 0,
+      buttons: 1,
+      clientX: 400,
+    });
+    // Drag far left past viewport.startMs.
+    dispatchPointer(badgeA, 'pointermove', {
+      button: 0,
+      buttons: 1,
+      clientX: -600,
+    });
+
+    // Badge A remains mounted, dragging, and clamped to viewport.startMs.
+    expect(target.querySelector('.loop-badge-a')).toBe(badgeA);
+    expect(badgeA.classList.contains('is-dragging')).toBe(true);
+    expect(Number(badgeA.getAttribute('aria-valuenow'))).toBe(
+      Math.round(zoomWindow.startMs),
+    );
+
+    dispatchPointer(badgeA, 'pointerup', {
+      button: 0,
+      buttons: 0,
+      clientX: -600,
+    });
+    expect(onUpdateLoopBounds).toHaveBeenCalledTimes(1);
+    expect(onUpdateLoopBounds).toHaveBeenCalledWith(
+      Math.round(zoomWindow.startMs),
+      160_000,
+    );
+  });
+
+  it('cancels an active loop badge drag and releases pointer capture when the track goes offline or changes', async () => {
+    const props = $state({
+      trackId: 't1',
+      waveform: sampleWaveform,
+      positionMs: 40_000,
+      durationMs: 200_000,
+      checkpoints: [
+        makeCheckpoint('cp1', 'Intro', 0),
+        makeCheckpoint('cp2', 'Bridge', 100_000),
+      ],
+      activeCheckpointId: 'cp1',
+      trackDefaultBpm: 120,
+      isOffline: false,
+      theme: 'dark' as const,
+      loopBounds: { start_ms: 40_000, end_ms: 100_000 },
+      loopEnabled: true,
+      onSeek: vi.fn(),
+      onSelectCheckpoint: vi.fn(),
+      onUpdateCheckpoint: vi.fn(),
+      onUpdateLoopBounds: vi.fn(),
+      onHoverTimeChange: vi.fn(),
+    });
+    mounted = mount(WaveformTimeline, { target, props });
+    flushSync();
+
+    const lane = target.querySelector<HTMLElement>('.loop-lane')!;
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 20,
+      width: 1000,
+      height: 20,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    const badgeA = target.querySelector<HTMLElement>('.loop-badge-a')!;
+    const releasePointerCapture = vi.fn();
+    Object.defineProperty(badgeA, 'releasePointerCapture', {
+      value: releasePointerCapture,
+      configurable: true,
+    });
+    Object.defineProperty(badgeA, 'hasPointerCapture', {
+      value: () => true,
+      configurable: true,
+    });
+
+    dispatchPointer(badgeA, 'pointerdown', {
+      button: 0,
+      buttons: 1,
+      clientX: 400,
+    });
+    dispatchPointer(badgeA, 'pointermove', {
+      button: 0,
+      buttons: 1,
+      clientX: 500,
+    });
+    expect(badgeA.classList.contains('is-dragging')).toBe(true);
+    expect(badgeA.getAttribute('aria-valuenow')).toBe('60000');
+
+    props.isOffline = true;
+    flushSync();
+
+    expect(releasePointerCapture).toHaveBeenCalledWith(1);
+    expect(badgeA.classList.contains('is-dragging')).toBe(false);
+    expect(badgeA.getAttribute('aria-valuenow')).toBe('40000');
+
+    // Recover and verify track switch cancels mid-drag as well.
+    props.isOffline = false;
+    flushSync();
+    releasePointerCapture.mockClear();
+
+    dispatchPointer(badgeA, 'pointerdown', {
+      button: 0,
+      buttons: 1,
+      clientX: 400,
+    });
+    dispatchPointer(badgeA, 'pointermove', {
+      button: 0,
+      buttons: 1,
+      clientX: 500,
+    });
+    expect(badgeA.classList.contains('is-dragging')).toBe(true);
+
+    props.trackId = 't2';
+    flushSync();
+
+    expect(releasePointerCapture).toHaveBeenCalledWith(1);
+    expect(badgeA.classList.contains('is-dragging')).toBe(false);
+    await vi.waitFor(() => {
+      expect(props.onUpdateLoopBounds).not.toHaveBeenCalled();
+    });
+  });
+
+  it('renders ghosted loop markers without a wash when disabled and the cerulean wash when enabled', () => {
+    mountTimeline({
+      loopBounds: { start_ms: 40_000, end_ms: 100_000 },
+      loopEnabled: false,
+    });
+
+    expect(
+      target.querySelector('.loop-badge-a')?.classList.contains('is-ghosted'),
+    ).toBe(true);
+    expect(
+      target.querySelector('.loop-badge-b')?.classList.contains('is-ghosted'),
+    ).toBe(true);
+    expect(target.querySelector('.loop-wash')).toBeNull();
+    expect(target.querySelector('.loop-dim')).toBeNull();
+    expect(
+      target.querySelector('.overview-loop-span.is-ghosted'),
+    ).not.toBeNull();
+
+    unmount(mounted!);
+    mounted = null;
+    mountTimeline({
+      loopBounds: { start_ms: 40_000, end_ms: 100_000 },
+      loopEnabled: true,
+    });
+
+    expect(
+      target.querySelector('.loop-badge-a')?.classList.contains('is-ghosted'),
+    ).toBe(false);
+    expect(target.querySelector('.loop-wash')).not.toBeNull();
+    expect(target.querySelectorAll('.loop-dim')).toHaveLength(2);
+    expect(target.querySelector('.overview-loop-span.is-ghosted')).toBeNull();
   });
 });

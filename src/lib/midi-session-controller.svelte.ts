@@ -51,9 +51,11 @@ export interface MidiSessionControllerOptions {
   getActiveTrack: () => Track | null;
   isTrackReady: () => boolean;
   hasCheckpoints: () => boolean;
+  hasLoopBounds: () => boolean;
   isDispatchBlocked: () => boolean;
   onTogglePlayPause: () => Promise<void>;
   onTransportNav: (kind: 'prev' | 'restart' | 'next') => Promise<void>;
+  onToggleLoop: () => Promise<void>;
   clearAllErrors: () => void;
 }
 
@@ -73,11 +75,13 @@ export class MidiSessionController {
   readonly #getActiveTrack: () => Track | null;
   readonly #isTrackReady: () => boolean;
   readonly #hasCheckpoints: () => boolean;
+  readonly #hasLoopBounds: () => boolean;
   readonly #isDispatchBlocked: () => boolean;
   readonly #onTogglePlayPause: () => Promise<void>;
   readonly #onTransportNav: (
     kind: 'prev' | 'restart' | 'next',
   ) => Promise<void>;
+  readonly #onToggleLoop: () => Promise<void>;
   readonly #clearAllErrors: () => void;
 
   readonly dispatchFeedback = createDispatchFeedbackStore();
@@ -168,9 +172,11 @@ export class MidiSessionController {
     this.#getActiveTrack = options.getActiveTrack;
     this.#isTrackReady = options.isTrackReady;
     this.#hasCheckpoints = options.hasCheckpoints;
+    this.#hasLoopBounds = options.hasLoopBounds;
     this.#isDispatchBlocked = options.isDispatchBlocked;
     this.#onTogglePlayPause = options.onTogglePlayPause;
     this.#onTransportNav = options.onTransportNav;
+    this.#onToggleLoop = options.onToggleLoop;
     this.#clearAllErrors = options.clearAllErrors;
     this.midiMapScope = options.preview?.midiMap?.scope ?? 'global';
     this.#midiCapture = createMidiCaptureSession({
@@ -649,6 +655,8 @@ export class MidiSessionController {
       case 'RestartCheckpoint':
       case 'NextCheckpoint':
         return this.#isTrackReady() && this.#hasCheckpoints();
+      case 'LoopToggle':
+        return this.#isTrackReady() && this.#hasLoopBounds();
       default:
         return false;
     }
@@ -663,7 +671,7 @@ export class MidiSessionController {
     this.dispatchFeedback.fire(action, binding?.label ?? null);
   }
 
-  // Normal-mode dispatch: only the four actions with existing transport
+  // Normal-mode dispatch: the five actions with existing transport
   // semantics route to the shared playback callbacks (which own the
   // track-ready and offline guards); the rest stay wire-format-pinned. Gated
   // at callback time so Map Mode capture owns the input (midiMapOpen is the
@@ -698,9 +706,11 @@ export class MidiSessionController {
         case 'NextCheckpoint':
           void this.#onTransportNav('next').catch(() => {});
           break;
+        case 'LoopToggle':
+          void this.#onToggleLoop().catch(() => {});
+          break;
         case 'PreviousTrack':
         case 'NextTrack':
-        case 'LoopToggle':
         case 'MetronomeToggle':
           // Wire-format-pinned: semantics do not exist yet, intentionally
           // not dispatched.
