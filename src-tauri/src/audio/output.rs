@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::decoder::DecodedAudio;
 use super::metronome::{ClickSound, MixerSettings, mix_sample, synthesize_click};
-use super::stretcher::{AudioStretcher, PlaybackDspParams};
+use super::stretcher::{AudioStretcher, MAX_AUDIO_CHANNELS, PlaybackDspParams};
 use super::transport::ScheduledClick;
 use super::watcher::{DefaultOutputAction, decide_default_output_action};
 use super::waveform::AudioError;
@@ -284,9 +284,14 @@ impl PlaybackRenderer {
             }
 
             let next_pos = self.source_frame_pos + (chunk_frames as f64) * tempo_ratio;
-            let latency = self.stretcher.input_latency() as i64;
-            let target_in_frame = next_pos.round() as i64 + latency;
-            let in_frames = (target_in_frame - self.stretcher_input_frame).max(0) as usize;
+            let in_lat = self.stretcher.input_latency() as i64;
+            let out_lat = self.stretcher.output_latency() as f64;
+            let target_in_frame = (next_pos + out_lat * tempo_ratio).round() as i64 + in_lat;
+            let max_in = ((chunk_frames as f64) * 2.0)
+                .ceil()
+                .min(AudioStretcher::max_in_chunk_frames() as f64) as i64;
+            let in_frames =
+                (target_in_frame - self.stretcher_input_frame).clamp(0, max_in) as usize;
             let start_in_frame = self.stretcher_input_frame;
             self.stretcher_input_frame += in_frames as i64;
 
@@ -339,24 +344,20 @@ impl PlaybackRenderer {
     }
 
     fn prime_stretcher_at_current_pos(&mut self) {
-        let base_frame = self.source_frame_pos.floor().max(0.0) as i64;
+        let target_pos = self.source_frame_pos.max(0.0);
         let tempo_ratio = self.stretcher.params().tempo_ratio;
         let out_sr = self.output_sample_rate;
         let out_ch = usize::from(self.output_channels);
         if let Some(track) = self.track.as_ref() {
-            self.stretcher.seek_prime_with(tempo_ratio, |offset, ch| {
-                sample_decoded_track(
-                    track,
-                    out_sr,
-                    out_ch,
-                    (base_frame + offset as i64) as f64,
-                    ch,
-                )
-            });
+            self.stretcher_input_frame =
+                self.stretcher
+                    .seek_prime_with(target_pos, tempo_ratio, |frame, ch| {
+                        sample_decoded_track(track, out_sr, out_ch, frame as f64, ch)
+                    });
         } else {
             self.stretcher.reset();
+            self.stretcher_input_frame = 0;
         }
-        self.stretcher_input_frame = base_frame + self.stretcher.input_latency() as i64;
         self.stretcher_primed = true;
     }
 
@@ -504,9 +505,9 @@ fn validate_output_format(sample_rate: u32, channels: u16) -> Result<(), AudioEr
             "output sample rate must be greater than zero",
         ));
     }
-    if channels == 0 {
+    if channels == 0 || channels > MAX_AUDIO_CHANNELS {
         return Err(AudioError::InvalidInput(
-            "output channel count must be greater than zero",
+            "output channel count must be between 1 and 16",
         ));
     }
     Ok(())

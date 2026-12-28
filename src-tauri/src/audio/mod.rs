@@ -16,8 +16,8 @@ pub use output::{
 pub use session::{LoadedTrackAudio, PlaybackSession, TransportSnapshot};
 pub use stretcher::{
     AudioStretcher, DEFAULT_FINE_TUNE_CENTS, DEFAULT_PITCH_SEMITONES, DEFAULT_TEMPO_RATIO,
-    MAX_FINE_TUNE_CENTS, MAX_PITCH_SEMITONES, MAX_TEMPO_RATIO, MIN_FINE_TUNE_CENTS,
-    MIN_PITCH_SEMITONES, MIN_TEMPO_RATIO, PlaybackDspParams,
+    MAX_AUDIO_CHANNELS, MAX_FINE_TUNE_CENTS, MAX_PITCH_SEMITONES, MAX_TEMPO_RATIO,
+    MIN_FINE_TUNE_CENTS, MIN_PITCH_SEMITONES, MIN_TEMPO_RATIO, PlaybackDspParams,
 };
 pub use transport::{
     CheckpointMarker, ScheduledClick, TransportController, compute_jump_count_in,

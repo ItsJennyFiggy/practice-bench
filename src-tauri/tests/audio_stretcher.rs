@@ -1,10 +1,11 @@
 use std::f32::consts::TAU;
 
 use practice_bench_lib::audio::{
-    ClickSound, DEFAULT_FINE_TUNE_CENTS, DEFAULT_PITCH_SEMITONES, DEFAULT_TEMPO_RATIO,
-    DecodedAudio, MAX_FINE_TUNE_CENTS, MAX_PITCH_SEMITONES, MAX_TEMPO_RATIO, MIN_FINE_TUNE_CENTS,
-    MIN_PITCH_SEMITONES, MIN_TEMPO_RATIO, MixerSettings, PlaybackDspParams, PlaybackRenderer,
-    ScheduledClick, synthesize_click,
+    AudioStretcher, ClickSound, DEFAULT_FINE_TUNE_CENTS, DEFAULT_PITCH_SEMITONES,
+    DEFAULT_TEMPO_RATIO, DecodedAudio, MAX_AUDIO_CHANNELS, MAX_FINE_TUNE_CENTS,
+    MAX_PITCH_SEMITONES, MAX_TEMPO_RATIO, MIN_FINE_TUNE_CENTS, MIN_PITCH_SEMITONES,
+    MIN_TEMPO_RATIO, MixerSettings, PlaybackDspParams, PlaybackRenderer, ScheduledClick,
+    synthesize_click,
 };
 use practice_bench_lib::commands::audio::set_playback_dsp_state;
 use practice_bench_lib::commands::{AppErrorCode, AppState};
@@ -427,8 +428,214 @@ fn pre_roll_clock_advances_at_tempo_ratio_before_entering_stretched_track() {
     assert!(rms(&post_zero[8_000..]) > 0.15);
 }
 
+fn max_sample_step(samples: &[f32]) -> f32 {
+    samples
+        .windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0_f32, f32::max)
+}
+
+fn peak_abs_index(samples: &[f32]) -> usize {
+    samples
+        .iter()
+        .enumerate()
+        .max_by(|(_, a), (_, b)| a.abs().total_cmp(&b.abs()))
+        .map_or(0, |(idx, _)| idx)
+}
+
 #[test]
-fn seek_load_unload_and_format_change_clear_stretcher_tail_and_click_voices() {
+fn dsp_impulse_aligns_with_metronome_click_and_expected_wall_clock_time() {
+    let sr = 48_000_u32;
+    let track_frames = sr as usize; // 1,000 ms
+    let impulse_frame = (sr / 2) as usize; // 500 ms
+    let mut impulse_samples = vec![0.0_f32; track_frames];
+    impulse_samples[impulse_frame] = 1.0;
+
+    let cases = [
+        (
+            "0.5x tempo",
+            PlaybackDspParams {
+                tempo_ratio: 0.5,
+                pitch_semitones: 0,
+                fine_tune_cents: 0,
+            },
+            1_000.0_f64,
+            (sr * 2) as usize,
+        ),
+        (
+            "1.0x +4 st",
+            PlaybackDspParams {
+                tempo_ratio: 1.0,
+                pitch_semitones: 4,
+                fine_tune_cents: 0,
+            },
+            500.0_f64,
+            sr as usize,
+        ),
+    ];
+
+    for (label, params, expected_wall_ms, render_frames) in cases {
+        let track = DecodedAudio {
+            sample_rate: sr,
+            channels: 1,
+            duration_ms: 1_000,
+            samples: impulse_samples.clone(),
+        };
+        let click = [ScheduledClick {
+            timestamp_ms: 500,
+            accent: true,
+        }];
+
+        // Render stretched track alone to locate the heard impulse peak.
+        let mut track_only = PlaybackRenderer::new(sr, 1).expect("renderer");
+        track_only.load_track(track.clone());
+        track_only.set_scheduled_clicks(&click);
+        track_only.set_mixer(MixerSettings {
+            track_volume: 1.0,
+            cue_volume: 0.0,
+            track_muted: false,
+            cue_muted: true,
+        });
+        track_only.set_playback_dsp(params).expect("set dsp");
+        track_only.set_playing(true);
+        let mut track_out = vec![0.0_f32; render_frames];
+        track_only.render_interleaved(&mut track_out);
+
+        // Render scheduled click alone on an identical renderer to locate exact click onset.
+        let mut click_only = PlaybackRenderer::new(sr, 1).expect("renderer");
+        click_only.load_track(track);
+        click_only.set_scheduled_clicks(&click);
+        click_only.set_mixer(MixerSettings {
+            track_volume: 0.0,
+            cue_volume: 1.0,
+            track_muted: true,
+            cue_muted: false,
+        });
+        click_only.set_playback_dsp(params).expect("set dsp");
+        click_only.set_playing(true);
+        let mut click_out = vec![0.0_f32; render_frames];
+        click_only.render_interleaved(&mut click_out);
+
+        let impulse_peak_idx = peak_abs_index(&track_out);
+        let impulse_peak_amp = track_out[impulse_peak_idx].abs();
+        assert!(
+            impulse_peak_amp > 0.05,
+            "{label}: expected audible stretched impulse, got peak {impulse_peak_amp}"
+        );
+
+        let click_onset_idx = click_out
+            .iter()
+            .position(|&s| s.abs() > 1e-4)
+            .expect("expected scheduled click onset");
+
+        let impulse_ms = (impulse_peak_idx as f64 * 1_000.0) / f64::from(sr);
+        let click_ms = (click_onset_idx as f64 * 1_000.0) / f64::from(sr);
+        let wall_offset_ms = impulse_ms - expected_wall_ms;
+        let click_offset_ms = impulse_ms - click_ms;
+
+        assert!(
+            wall_offset_ms.abs() <= 15.0,
+            "{label}: impulse arrived at {impulse_ms:.2} ms vs expected {expected_wall_ms:.2} ms (offset {wall_offset_ms:+.2} ms)"
+        );
+        assert!(
+            click_offset_ms.abs() <= 15.0,
+            "{label}: impulse ({impulse_ms:.2} ms) skewed vs metronome click ({click_ms:.2} ms), offset {click_offset_ms:+.2} ms"
+        );
+    }
+}
+
+#[test]
+fn dsp_mode_preserves_final_50ms_track_tail_without_truncation() {
+    let sr = 48_000_u32;
+    let total_frames = sr as usize; // 1,000 ms
+    let tail_start = (sr * 950 / 1_000) as usize; // final 50 ms = [950 ms .. 1,000 ms)
+    let mut samples = vec![0.0_f32; total_frames];
+    for (idx, slot) in samples[tail_start..].iter_mut().enumerate() {
+        let t = idx as f32 / sr as f32;
+        *slot = 0.7 * (TAU * 440.0 * t).sin();
+    }
+
+    for (label, params, total_out_frames) in [
+        (
+            "0.5x tempo",
+            PlaybackDspParams {
+                tempo_ratio: 0.5,
+                pitch_semitones: 0,
+                fine_tune_cents: 0,
+            },
+            (sr * 2) as usize,
+        ),
+        (
+            "1.0x +4 st",
+            PlaybackDspParams {
+                tempo_ratio: 1.0,
+                pitch_semitones: 4,
+                fine_tune_cents: 0,
+            },
+            sr as usize,
+        ),
+        (
+            "1.25x tempo",
+            PlaybackDspParams {
+                tempo_ratio: 1.25,
+                pitch_semitones: 0,
+                fine_tune_cents: 0,
+            },
+            38_400_usize,
+        ),
+    ] {
+        let mut renderer = PlaybackRenderer::new(sr, 1).expect("renderer");
+        renderer.load_track(DecodedAudio {
+            sample_rate: sr,
+            channels: 1,
+            duration_ms: 1_000,
+            samples: samples.clone(),
+        });
+        renderer.set_playback_dsp(params).expect("set dsp");
+        renderer.set_playing(true);
+
+        let mut out = vec![0.0_f32; total_out_frames];
+        renderer.render_interleaved(&mut out);
+        assert_eq!(renderer.position_ms(), 1_000);
+        assert!(!renderer.is_playing());
+
+        let final_50ms_frames = (sr * 50 / 1_000) as usize;
+        let tail_rms = rms(&out[total_out_frames - final_50ms_frames..]);
+        assert!(
+            tail_rms > 0.15,
+            "{label}: expected non-zero audio energy in final 50 ms tail, got RMS {tail_rms:.4}"
+        );
+    }
+}
+
+#[test]
+fn seek_into_loud_region_in_dsp_mode_reaches_full_amplitude_after_declick() {
+    let sr = 48_000_u32;
+    let mut renderer = PlaybackRenderer::new(sr, 1).expect("renderer");
+    renderer.load_track(sine_track(sr, 1, (sr * 2) as usize, 440.0, 0.7));
+    renderer
+        .set_playback_dsp(PlaybackDspParams {
+            tempo_ratio: 0.5,
+            pitch_semitones: 4,
+            fine_tune_cents: 0,
+        })
+        .expect("set dsp");
+    renderer.seek_ms(1_000);
+    renderer.set_playing(true);
+
+    // 20 ms output (960 frames); declick ramp finishes at 5 ms (240 frames).
+    let mut out = vec![0.0_f32; 960];
+    renderer.render_interleaved(&mut out);
+    assert!(out.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+    let onset_rms = rms(&out[240..480]); // 5 ms .. 10 ms post-seek
+    assert!(
+        onset_rms > 0.25,
+        "expected near-full amplitude within 10 ms after seek into loud region, got RMS {onset_rms:.4}"
+    );
+}
+
+#[test]
+fn seek_into_silence_clears_stretcher_tail_and_click_voices() {
     let sr = 48_000_u32;
     let dsp = PlaybackDspParams {
         tempo_ratio: 0.5,
@@ -436,7 +643,6 @@ fn seek_load_unload_and_format_change_clear_stretcher_tail_and_click_voices() {
         fine_tune_cents: 0,
     };
 
-    // 1. Seek into a silent region clears stretcher tail and in-flight click voices.
     let mut samples = sine_track(sr, 1, sr as usize, 440.0, 0.8).samples;
     samples.extend(vec![0.0_f32; sr as usize]);
     let mut renderer = PlaybackRenderer::new(sr, 1).expect("renderer");
@@ -456,19 +662,41 @@ fn seek_load_unload_and_format_change_clear_stretcher_tail_and_click_voices() {
     // Render 500 ms of source (1,000 ms wall-clock) so stretcher is full and click at 495 ms is active.
     let mut loud = vec![0.0_f32; sr as usize];
     renderer.render_interleaved(&mut loud);
-    assert!(rms(&loud[8_000..]) > 0.2);
+    assert!(rms(&loud[loud.len() - 480..]) > 0.2);
 
-    renderer.seek_ms(1_000);
+    // Seek well inside the silent region (past STFT pre-seek history of the 1,000 ms boundary).
+    renderer.seek_ms(1_200);
     let mut after_seek = vec![1.0_f32; 12_000];
     renderer.render_interleaved(&mut after_seek);
     assert!(
         after_seek.iter().all(|&s| s == 0.0),
         "expected zero stale stretcher tail or click voice after seek into silence"
     );
+}
 
-    // 2. Loading a silent track after playing loud audio clears stretcher tail and click voices.
-    renderer.seek_ms(0);
+#[test]
+fn load_track_clears_stretcher_tail_and_click_voices() {
+    let sr = 48_000_u32;
+    let dsp = PlaybackDspParams {
+        tempo_ratio: 0.5,
+        pitch_semitones: 5,
+        fine_tune_cents: 0,
+    };
+
+    let mut renderer = PlaybackRenderer::new(sr, 1).expect("renderer");
+    renderer.load_track(sine_track(sr, 1, (sr * 2) as usize, 440.0, 0.8));
+    renderer.set_scheduled_clicks(&[ScheduledClick {
+        timestamp_ms: 495,
+        accent: true,
+    }]);
+    renderer.set_playback_dsp(dsp).expect("set dsp");
+    renderer.set_playing(true);
+
+    // Positive control immediately before load_track.
+    let mut loud = vec![0.0_f32; sr as usize];
     renderer.render_interleaved(&mut loud);
+    assert!(rms(&loud[loud.len() - 480..]) > 0.2);
+
     renderer.load_track(DecodedAudio {
         sample_rate: sr,
         channels: 1,
@@ -480,49 +708,107 @@ fn seek_load_unload_and_format_change_clear_stretcher_tail_and_click_voices() {
     renderer.render_interleaved(&mut after_load);
     assert!(
         after_load.iter().all(|&s| s == 0.0),
-        "expected zero stale stretcher tail after load_track"
+        "expected zero stale stretcher tail or click voice after load_track"
     );
+}
 
-    // 3. Switching output format directly (without seeking) clears stretcher tail and active click voices.
-    let mut loud_with_click = PlaybackRenderer::new(sr, 1).expect("renderer");
-    loud_with_click.load_track(DecodedAudio {
+#[test]
+fn set_output_format_clears_active_click_voices_and_stretcher_state() {
+    let sr = 48_000_u32;
+    let dsp = PlaybackDspParams {
+        tempo_ratio: 0.5,
+        pitch_semitones: 5,
+        fine_tune_cents: 0,
+    };
+
+    let mut samples = sine_track(sr, 1, sr as usize, 440.0, 0.8).samples;
+    samples.extend(vec![0.0_f32; sr as usize]);
+    let mut renderer = PlaybackRenderer::new(sr, 1).expect("renderer");
+    renderer.load_track(DecodedAudio {
         sample_rate: sr,
         channels: 1,
         duration_ms: 2_000,
-        samples: {
-            let mut s = sine_track(sr, 1, sr as usize, 440.0, 0.8).samples;
-            s.extend(vec![0.0_f32; sr as usize]);
-            s
-        },
+        samples,
     });
-    loud_with_click.set_scheduled_clicks(&[ScheduledClick {
-        timestamp_ms: 995,
+    renderer.set_scheduled_clicks(&[ScheduledClick {
+        timestamp_ms: 1_195,
         accent: true,
     }]);
-    loud_with_click.set_playback_dsp(dsp).expect("set dsp");
-    loud_with_click.set_playing(true);
-    let mut to_boundary = vec![0.0_f32; (sr * 2) as usize];
-    loud_with_click.render_interleaved(&mut to_boundary);
-    assert_eq!(loud_with_click.position_ms(), 1_000);
-    assert!(loud_with_click.is_playing());
-    // Positive control: audio and the 995 ms click are actively sounding right at the 1,000 ms boundary.
+    renderer.set_playback_dsp(dsp).expect("set dsp");
+    renderer.set_playing(true);
+
+    // Render to 1,200 ms source (2,400 ms wall-clock at 0.5x): past the loud region's STFT
+    // history while the 1,195 ms click voice is actively sounding at the format-change boundary.
+    let mut to_boundary = vec![0.0_f32; (sr * 24 / 10) as usize];
+    renderer.render_interleaved(&mut to_boundary);
+    assert_eq!(renderer.position_ms(), 1_200);
+    assert!(renderer.is_playing());
     assert!(rms(&to_boundary[to_boundary.len() - 480..]) > 0.1);
-    loud_with_click
+
+    renderer
         .set_output_format(44_100, 2)
         .expect("reconfigure output format");
     let mut after_reconfig = vec![1.0_f32; 12_000];
-    loud_with_click.render_interleaved(&mut after_reconfig);
+    renderer.render_interleaved(&mut after_reconfig);
     assert!(
         after_reconfig.iter().all(|&s| s == 0.0),
-        "expected zero stale tail or click voice after set_output_format"
+        "expected zero stale stretcher tail or click voice after set_output_format"
+    );
+}
+
+#[test]
+fn unload_track_stops_playback_and_clears_active_audio() {
+    let sr = 48_000_u32;
+    let mut renderer = PlaybackRenderer::new(sr, 1).expect("renderer");
+    renderer.load_track(sine_track(sr, 1, (sr * 2) as usize, 440.0, 0.8));
+    renderer
+        .set_playback_dsp(PlaybackDspParams {
+            tempo_ratio: 0.5,
+            pitch_semitones: 5,
+            fine_tune_cents: 0,
+        })
+        .expect("set dsp");
+    renderer.set_playing(true);
+
+    // Positive control immediately before unload_track.
+    let mut loud = vec![0.0_f32; sr as usize];
+    renderer.render_interleaved(&mut loud);
+    assert!(renderer.is_playing());
+    assert!(rms(&loud[loud.len() - 480..]) > 0.2);
+
+    renderer.unload_track();
+    assert!(!renderer.is_playing());
+    let mut after_unload = vec![1.0_f32; 1_024];
+    renderer.render_interleaved(&mut after_unload);
+    assert!(after_unload.iter().all(|&s| s == 0.0));
+}
+
+#[test]
+fn renderer_and_stretcher_reject_invalid_sample_rate_or_channel_counts() {
+    for (sr, ch) in [(0, 2), (48_000, 0), (48_000, MAX_AUDIO_CHANNELS + 1)] {
+        assert!(
+            AudioStretcher::new(sr, ch).is_err(),
+            "AudioStretcher::new({sr}, {ch}) must reject invalid format"
+        );
+        assert!(
+            PlaybackRenderer::new(sr, ch).is_err(),
+            "PlaybackRenderer::new({sr}, {ch}) must reject invalid format"
+        );
+    }
+
+    let mut stretcher = AudioStretcher::new(48_000, MAX_AUDIO_CHANNELS).expect("max channels ok");
+    assert!(
+        stretcher
+            .reconfigure(48_000, MAX_AUDIO_CHANNELS + 1)
+            .is_err()
     );
 
-    // 4. Unloading clears playback state and outputs silence.
-    loud_with_click.unload_track();
-    assert!(!loud_with_click.is_playing());
-    let mut after_unload = vec![1.0_f32; 1_024];
-    loud_with_click.render_interleaved(&mut after_unload);
-    assert!(after_unload.iter().all(|&s| s == 0.0));
+    let mut renderer = PlaybackRenderer::new(48_000, MAX_AUDIO_CHANNELS).expect("max channels ok");
+    assert!(
+        renderer
+            .set_output_format(48_000, MAX_AUDIO_CHANNELS + 1)
+            .is_err()
+    );
 }
 
 #[test]
@@ -550,7 +836,8 @@ fn bypass_dsp_transitions_apply_declick_ramp_and_live_dsp_updates_stay_continuou
     assert!(dsp_block.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
     assert!(rms(&dsp_block[8_000..]) > 0.15);
 
-    // Live DSP -> DSP change updates parameters without resetting position or emitting non-finite output.
+    // Live DSP -> DSP change updates parameters without resetting position or introducing a step pop.
+    let steady_step = max_sample_step(&dsp_block[8_000..]);
     let pos_before_live = renderer.position_ms();
     renderer
         .set_playback_dsp(PlaybackDspParams {
@@ -564,6 +851,17 @@ fn bypass_dsp_transitions_apply_declick_ramp_and_live_dsp_updates_stay_continuou
     renderer.render_interleaved(&mut live_block);
     assert!(live_block.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
     assert!(rms(&live_block) > 0.15);
+
+    let boundary_jump = (live_block[0] - *dsp_block.last().expect("last sample")).abs();
+    let transition_step = max_sample_step(&live_block);
+    assert!(
+        boundary_jump <= (steady_step * 2.5).max(0.1),
+        "discontinuous jump at live DSP boundary: boundary_jump={boundary_jump:.4}, steady_step={steady_step:.4}"
+    );
+    assert!(
+        transition_step <= (steady_step * 2.5).max(0.1),
+        "discontinuous step during live DSP transition: transition_step={transition_step:.4}, steady_step={steady_step:.4}"
+    );
 
     // DSP -> Bypass triggers 5 ms declick ramp starting from silence.
     renderer
