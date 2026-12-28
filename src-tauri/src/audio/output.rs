@@ -9,6 +9,10 @@ use cpal::{Device, DeviceId, FromSample, SampleFormat, SizedSample, Stream, Stre
 use serde::{Deserialize, Serialize};
 
 use super::decoder::DecodedAudio;
+use super::loop_ramp::{
+    DEFAULT_LOOP_COUNT_IN_BPM, LoopBounds, LoopRepeatMode, LoopSettings, LoopStateSnapshot,
+    RampBoundaryAction, SpeedRampConfig, SpeedRampSnapshot, SpeedRampState,
+};
 use super::metronome::{ClickSound, MixerSettings, mix_sample, synthesize_click};
 use super::stretcher::{AudioStretcher, MAX_AUDIO_CHANNELS, PlaybackDspParams};
 use super::transport::ScheduledClick;
@@ -19,6 +23,21 @@ const DECLICK_RAMP_MS: u32 = 5;
 const DECLICK_FADE_WAIT_MS: u64 = 12;
 const MAX_CLICK_VOICES: usize = 8;
 const POSITION_EPSILON: f64 = 1e-9;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum LoopTransition {
+    None,
+    Gap {
+        remaining_frames: u64,
+    },
+    CountIn {
+        elapsed_frames: u64,
+        total_frames: u64,
+        beat_frames: f64,
+        total_beats: u32,
+        next_beat: u32,
+    },
+}
 
 /// Metadata describing an OS audio output endpoint available for practice playback.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +67,12 @@ pub struct PlaybackRenderer {
     click_events: Vec<(i64, f64, bool)>,
     next_click_idx: usize,
     active_click_voices: [Option<(usize, bool)>; MAX_CLICK_VOICES],
+    loop_bounds: Option<LoopBounds>,
+    loop_enabled: bool,
+    loop_settings: LoopSettings,
+    loop_bpm: f64,
+    speed_ramp: SpeedRampState,
+    loop_transition: LoopTransition,
 }
 
 impl PlaybackRenderer {
@@ -74,6 +99,12 @@ impl PlaybackRenderer {
             click_events: Vec::new(),
             next_click_idx: 0,
             active_click_voices: [None; MAX_CLICK_VOICES],
+            loop_bounds: None,
+            loop_enabled: false,
+            loop_settings: LoopSettings::default(),
+            loop_bpm: DEFAULT_LOOP_COUNT_IN_BPM,
+            speed_ramp: SpeedRampState::default(),
+            loop_transition: LoopTransition::None,
         })
     }
 
@@ -97,6 +128,7 @@ impl PlaybackRenderer {
         self.output_channels = output_channels;
         self.stretcher
             .reconfigure(output_sample_rate, output_channels)?;
+        self.loop_transition = LoopTransition::None;
         self.reset_dsp_and_voices();
         self.sync_next_click_idx();
         self.gain = 0.0;
@@ -114,6 +146,146 @@ impl PlaybackRenderer {
 
     pub fn playback_dsp(&self) -> PlaybackDspParams {
         self.stretcher.params()
+    }
+
+    pub fn loop_state_snapshot(&self) -> LoopStateSnapshot {
+        LoopStateSnapshot {
+            bounds: self.loop_bounds,
+            enabled: self.loop_enabled,
+            settings: self.loop_settings,
+        }
+    }
+
+    pub fn speed_ramp_snapshot(&self) -> SpeedRampSnapshot {
+        self.speed_ramp.snapshot()
+    }
+
+    pub fn loop_bounds(&self) -> Option<LoopBounds> {
+        self.loop_bounds
+    }
+
+    pub fn loop_enabled(&self) -> bool {
+        self.loop_enabled
+    }
+
+    pub fn set_loop_bpm(&mut self, bpm: f64) {
+        self.loop_bpm = if bpm.is_finite() && bpm > 0.0 {
+            bpm
+        } else {
+            DEFAULT_LOOP_COUNT_IN_BPM
+        };
+    }
+
+    /// Sets validated `[start_ms, end_ms]` loop bounds without auto-starting playback.
+    pub fn set_loop_bounds(&mut self, bounds: LoopBounds) -> Result<(), AudioError> {
+        let duration_ms = self
+            .track
+            .as_ref()
+            .ok_or(AudioError::InvalidInput("no track loaded"))?
+            .duration_ms;
+        bounds.validate(duration_ms)?;
+        self.loop_bounds = Some(bounds);
+        self.loop_transition = LoopTransition::None;
+        Ok(())
+    }
+
+    /// Clears loop bounds, disarms loop and Speed Ramp, and resets any active wrap transition.
+    pub fn clear_loop_bounds(&mut self) {
+        self.loop_bounds = None;
+        self.disarm_loop_preserve_bounds();
+    }
+
+    /// Updates loop enabled state and/or settings without ever auto-starting playback.
+    /// Turning loop off preserves bounds and disarms Speed Ramp.
+    pub fn set_loop_config(
+        &mut self,
+        enabled: bool,
+        settings: Option<LoopSettings>,
+    ) -> Result<(), AudioError> {
+        if let Some(next_settings) = settings {
+            next_settings.validate()?;
+        }
+        if enabled {
+            if self.track.is_none() {
+                return Err(AudioError::InvalidInput("no track loaded"));
+            }
+            if self.loop_bounds.is_none() {
+                return Err(AudioError::InvalidInput(
+                    "loop bounds must be set before enabling loop",
+                ));
+            }
+        }
+        if let Some(next_settings) = settings {
+            self.loop_settings = next_settings;
+        }
+        if enabled {
+            self.loop_enabled = true;
+        } else {
+            self.disarm_loop_preserve_bounds();
+        }
+        Ok(())
+    }
+
+    /// Disarms looping and Speed Ramp while preserving configured bounds and settings.
+    pub fn disarm_loop_preserve_bounds(&mut self) {
+        self.loop_enabled = false;
+        self.speed_ramp.disarm();
+        self.loop_transition = LoopTransition::None;
+    }
+
+    /// Arms Speed Ramp (applying `start_ratio` live without auto-starting playback) or disarms it.
+    pub fn set_speed_ramp(
+        &mut self,
+        enabled: bool,
+        config: Option<SpeedRampConfig>,
+        auto_bounds: Option<LoopBounds>,
+    ) -> Result<(), AudioError> {
+        if let Some(next_config) = config {
+            next_config.validate()?;
+        }
+        if !enabled {
+            if let Some(next_config) = config {
+                self.speed_ramp.set_config(next_config);
+            }
+            self.speed_ramp.disarm();
+            return Ok(());
+        }
+
+        let duration_ms = self
+            .track
+            .as_ref()
+            .ok_or(AudioError::InvalidInput("no track loaded"))?
+            .duration_ms;
+        let resolved_bounds = match self.loop_bounds.or(auto_bounds) {
+            Some(bounds) => {
+                bounds.validate(duration_ms)?;
+                bounds
+            }
+            None => {
+                return Err(AudioError::InvalidInput(
+                    "loop bounds must be set before enabling speed ramp",
+                ));
+            }
+        };
+        let resolved_config = config.unwrap_or_else(|| self.speed_ramp.config());
+        resolved_config.validate()?;
+
+        let mut dsp = self.stretcher.params();
+        dsp.tempo_ratio = resolved_config.start_ratio;
+        self.set_playback_dsp(dsp)?;
+
+        self.loop_bounds = Some(resolved_bounds);
+        self.loop_enabled = true;
+        self.speed_ramp.arm(resolved_config);
+        self.loop_transition = LoopTransition::None;
+        let end_frame = ms_to_frame(
+            i64::try_from(resolved_bounds.end_ms).unwrap_or(i64::MAX),
+            self.output_sample_rate,
+        );
+        if self.source_frame_pos >= (end_frame as f64) - POSITION_EPSILON {
+            self.seek_ms(i64::try_from(resolved_bounds.start_ms).unwrap_or(i64::MAX));
+        }
+        Ok(())
     }
 
     /// Updates tempo/pitch DSP parameters live; resets stretcher and triggers declick only on bypass transitions.
@@ -142,6 +314,9 @@ impl PlaybackRenderer {
         } else if self.is_playing {
             self.is_playing = false;
             self.fading_out = self.gain > 0.0;
+            if !self.fading_out {
+                self.loop_transition = LoopTransition::None;
+            }
         }
     }
 
@@ -173,6 +348,7 @@ impl PlaybackRenderer {
         self.source_frame_pos = ms_to_frame(position_ms, self.output_sample_rate) as f64;
         self.gain = 0.0;
         self.fading_out = false;
+        self.loop_transition = LoopTransition::None;
         self.reset_dsp_and_voices();
         self.sync_next_click_idx();
     }
@@ -227,11 +403,35 @@ impl PlaybackRenderer {
 
         let ramp_step = 1.0 / (ramp_frames_for_rate(self.output_sample_rate) as f32);
         let total_out_frames = self.total_track_output_frames();
-        let tempo_ratio = self.stretcher.params().tempo_ratio;
-        let bypass = self.stretcher.is_bypass();
 
         let mut frame_idx = 0;
         while frame_idx < total_frames {
+            if self.loop_transition != LoopTransition::None {
+                let finished = self.render_loop_transition(
+                    output,
+                    &mut frame_idx,
+                    total_frames,
+                    out_ch,
+                    full_len,
+                    ramp_step,
+                );
+                if finished {
+                    return;
+                }
+                continue;
+            }
+
+            let loop_end_frame = self.active_loop_end_frame(total_out_frames);
+            if let Some(loop_end) = loop_end_frame
+                && self.source_frame_pos >= (loop_end as f64) - POSITION_EPSILON
+            {
+                if !self.handle_loop_boundary(loop_end) {
+                    output[frame_idx * out_ch..full_len].fill(0.0);
+                    return;
+                }
+                continue;
+            }
+
             if let Some(end_frame) = total_out_frames
                 && self.source_frame_pos >= (end_frame as f64) - POSITION_EPSILON
             {
@@ -239,6 +439,9 @@ impl PlaybackRenderer {
                 self.stop_at_track_end(end_frame);
                 return;
             }
+
+            let tempo_ratio = self.stretcher.params().tempo_ratio;
+            let bypass = self.stretcher.is_bypass();
 
             if bypass || self.track.is_none() || self.source_frame_pos < -POSITION_EPSILON {
                 let frame_gain = self.step_declick_gain(ramp_step);
@@ -277,7 +480,13 @@ impl PlaybackRenderer {
 
             let mut chunk_frames =
                 (total_frames - frame_idx).min(AudioStretcher::max_out_chunk_frames());
-            if let Some(end_frame) = total_out_frames {
+            let stop_boundary = match (loop_end_frame, total_out_frames) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+            };
+            if let Some(end_frame) = stop_boundary {
                 let remaining_src = ((end_frame as f64) - self.source_frame_pos).max(0.0);
                 let frames_until_end = (remaining_src / tempo_ratio).ceil() as usize;
                 chunk_frames = chunk_frames.min(frames_until_end.max(1));
@@ -310,6 +519,11 @@ impl PlaybackRenderer {
             }
 
             for local_frame in 0..chunk_frames {
+                if let Some(loop_end) = loop_end_frame
+                    && self.source_frame_pos >= (loop_end as f64) - POSITION_EPSILON
+                {
+                    break;
+                }
                 if let Some(end_frame) = total_out_frames
                     && self.source_frame_pos >= (end_frame as f64) - POSITION_EPSILON
                 {
@@ -336,10 +550,226 @@ impl PlaybackRenderer {
             }
         }
 
-        if let Some(end_frame) = total_out_frames
-            && self.source_frame_pos >= (end_frame as f64) - POSITION_EPSILON
-        {
-            self.stop_at_track_end(end_frame);
+        if self.loop_transition == LoopTransition::None {
+            if let Some(loop_end) = self.active_loop_end_frame(total_out_frames)
+                && self.source_frame_pos >= (loop_end as f64) - POSITION_EPSILON
+            {
+                let _ = self.handle_loop_boundary(loop_end);
+                return;
+            }
+            if let Some(end_frame) = total_out_frames
+                && self.source_frame_pos >= (end_frame as f64) - POSITION_EPSILON
+            {
+                self.stop_at_track_end(end_frame);
+            }
+        }
+    }
+
+    fn active_loop_end_frame(&self, total_out_frames: Option<i64>) -> Option<i64> {
+        if !self.loop_enabled {
+            return None;
+        }
+        let bounds = self.loop_bounds?;
+        let end_frame = ms_to_frame(
+            i64::try_from(bounds.end_ms).unwrap_or(i64::MAX),
+            self.output_sample_rate,
+        );
+        Some(total_out_frames.map_or(end_frame, |total| end_frame.min(total)))
+    }
+
+    /// Processes a loop wrap at `loop_end_frame` without heap allocation.
+    /// Returns `true` to continue playback or `false` when Speed Ramp stops playback.
+    fn handle_loop_boundary(&mut self, loop_end_frame: i64) -> bool {
+        let Some(bounds) = self.loop_bounds else {
+            return true;
+        };
+        let start_frame = ms_to_frame(
+            i64::try_from(bounds.start_ms).unwrap_or(i64::MAX),
+            self.output_sample_rate,
+        );
+        if loop_end_frame <= start_frame {
+            self.stop_at_track_end(loop_end_frame);
+            return false;
+        }
+
+        let (next_tempo, transition_mode, keep_playing) = if self.speed_ramp.is_enabled() {
+            match self
+                .speed_ramp
+                .advance_repeat_boundary(self.loop_settings.repeat_mode)
+            {
+                RampBoundaryAction::ContinueAt {
+                    tempo_ratio,
+                    transition,
+                } => (Some(tempo_ratio), transition, true),
+                RampBoundaryAction::CompleteHold { tempo_ratio } => {
+                    (Some(tempo_ratio), self.loop_settings.repeat_mode, true)
+                }
+                RampBoundaryAction::CompleteStop => (None, LoopRepeatMode::Seamless, false),
+                RampBoundaryAction::RestartCycle {
+                    tempo_ratio,
+                    transition,
+                } => (Some(tempo_ratio), transition, true),
+            }
+        } else {
+            (None, self.loop_settings.repeat_mode, true)
+        };
+
+        if !keep_playing {
+            self.stop_at_track_end(loop_end_frame);
+            return false;
+        }
+
+        if let Some(tempo_ratio) = next_tempo {
+            let mut dsp = self.stretcher.params();
+            dsp.tempo_ratio = tempo_ratio;
+            let applied = self.stretcher.set_params(dsp);
+            debug_assert!(
+                applied.is_ok(),
+                "validated speed ramp tempo ratio failed: {applied:?}"
+            );
+            let _ = applied;
+        }
+
+        self.source_frame_pos = start_frame as f64;
+        self.reset_dsp_and_voices();
+        self.sync_next_click_idx();
+
+        match transition_mode {
+            LoopRepeatMode::Seamless => {
+                self.loop_transition = LoopTransition::None;
+                if !self.fading_out {
+                    self.gain = 0.0;
+                }
+            }
+            LoopRepeatMode::Gap => {
+                let gap_frames = ((u128::from(self.loop_settings.gap_ms)
+                    * u128::from(self.output_sample_rate))
+                    / 1_000) as u64;
+                self.loop_transition = if gap_frames > 0 {
+                    LoopTransition::Gap {
+                        remaining_frames: gap_frames,
+                    }
+                } else {
+                    LoopTransition::None
+                };
+                if !self.fading_out {
+                    self.gain = 0.0;
+                }
+            }
+            LoopRepeatMode::CountIn => {
+                let effective_tempo = self.stretcher.params().tempo_ratio;
+                let effective_bpm = self.loop_bpm * effective_tempo;
+                let beat_frames = (60.0 * f64::from(self.output_sample_rate)) / effective_bpm;
+                let total_beats = self.loop_settings.count_in_beats;
+                let total_frames = (f64::from(total_beats) * beat_frames).round().max(1.0) as u64;
+                self.loop_transition = LoopTransition::CountIn {
+                    elapsed_frames: 0,
+                    total_frames,
+                    beat_frames,
+                    total_beats,
+                    next_beat: 0,
+                };
+                if !self.fading_out {
+                    self.gain = 1.0;
+                }
+            }
+        }
+
+        true
+    }
+
+    /// Renders active `Gap` or `CountIn` transition frames. Returns `true` when playback
+    /// faded out and `render_interleaved` should return immediately.
+    fn render_loop_transition(
+        &mut self,
+        output: &mut [f32],
+        frame_idx: &mut usize,
+        total_frames: usize,
+        out_ch: usize,
+        full_len: usize,
+        ramp_step: f32,
+    ) -> bool {
+        match self.loop_transition {
+            LoopTransition::None => false,
+            LoopTransition::Gap {
+                mut remaining_frames,
+            } => {
+                if self.fading_out {
+                    self.finish_fade_out();
+                    output[*frame_idx * out_ch..full_len].fill(0.0);
+                    return true;
+                }
+                let to_render = ((total_frames - *frame_idx) as u64).min(remaining_frames) as usize;
+                let start = *frame_idx * out_ch;
+                let end = (*frame_idx + to_render) * out_ch;
+                output[start..end].fill(0.0);
+                *frame_idx += to_render;
+                remaining_frames -= to_render as u64;
+                if remaining_frames == 0 {
+                    self.loop_transition = LoopTransition::None;
+                    self.gain = 0.0;
+                } else {
+                    self.loop_transition = LoopTransition::Gap { remaining_frames };
+                }
+                false
+            }
+            LoopTransition::CountIn {
+                mut elapsed_frames,
+                total_frames: count_in_frames,
+                beat_frames,
+                total_beats,
+                mut next_beat,
+            } => {
+                while *frame_idx < total_frames && elapsed_frames < count_in_frames {
+                    if !self.fading_out {
+                        while next_beat < total_beats {
+                            let beat_start = (f64::from(next_beat) * beat_frames).round() as u64;
+                            if elapsed_frames >= beat_start {
+                                self.trigger_click_voice(next_beat == 0);
+                                next_beat += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+
+                    let frame_gain = self.step_declick_gain(ramp_step);
+                    let cue_sample = self.step_active_click_voices();
+                    let sample = mix_sample(0.0, cue_sample, self.mixer) * frame_gain;
+                    let base = *frame_idx * out_ch;
+                    for ch_idx in 0..out_ch {
+                        output[base + ch_idx] = sample;
+                    }
+                    *frame_idx += 1;
+                    elapsed_frames += 1;
+
+                    if self.fading_out && self.gain <= 0.0 {
+                        self.finish_fade_out();
+                        output[*frame_idx * out_ch..full_len].fill(0.0);
+                        return true;
+                    }
+                }
+
+                if elapsed_frames >= count_in_frames {
+                    self.loop_transition = LoopTransition::None;
+                    self.stretcher.reset();
+                    self.stretcher_primed = false;
+                    self.stretcher_input_frame = 0;
+                    self.sync_next_click_idx();
+                    if !self.fading_out {
+                        self.gain = 0.0;
+                    }
+                } else {
+                    self.loop_transition = LoopTransition::CountIn {
+                        elapsed_frames,
+                        total_frames: count_in_frames,
+                        beat_frames,
+                        total_beats,
+                        next_beat,
+                    };
+                }
+                false
+            }
         }
     }
 
@@ -381,6 +811,11 @@ impl PlaybackRenderer {
         self.gain = 0.0;
         self.click_events.clear();
         self.next_click_idx = 0;
+        self.loop_bounds = None;
+        self.loop_enabled = false;
+        self.loop_bpm = DEFAULT_LOOP_COUNT_IN_BPM;
+        self.speed_ramp.disarm();
+        self.loop_transition = LoopTransition::None;
         self.reset_dsp_and_voices();
     }
 
@@ -393,6 +828,7 @@ impl PlaybackRenderer {
 
     fn finish_fade_out(&mut self) {
         self.fading_out = false;
+        self.loop_transition = LoopTransition::None;
         self.reset_dsp_and_voices();
     }
 
@@ -401,6 +837,7 @@ impl PlaybackRenderer {
         self.is_playing = false;
         self.fading_out = false;
         self.gain = 0.0;
+        self.loop_transition = LoopTransition::None;
         self.reset_dsp_and_voices();
     }
 
@@ -438,6 +875,10 @@ impl PlaybackRenderer {
                 break;
             }
         }
+        self.step_active_click_voices()
+    }
+
+    fn step_active_click_voices(&mut self) -> f32 {
         let mut sum = 0.0_f32;
         for slot in &mut self.active_click_voices {
             if let Some((idx, accent)) = slot {

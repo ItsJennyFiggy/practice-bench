@@ -2,11 +2,16 @@ import type { Page } from '@playwright/test';
 import type {
   AudioOutputDeviceInfo,
   Checkpoint,
+  LoopBounds,
+  LoopRepeatMode,
+  LoopSettings,
   MidiBindingRecord,
   MidiConnectionState,
   MidiIngestResult,
   PracticeAction,
+  RampCompletionMode,
   Song,
+  SpeedRampConfig,
   Track,
   TransportSnapshot,
 } from '../src/lib/api';
@@ -101,6 +106,22 @@ export async function installTauriMock(
     let tempoRatio = 1.0;
     let pitchSemitones = 0;
     let fineTuneCents = 0;
+    let loopBounds: LoopBounds | null = null;
+    let loopEnabled = false;
+    let loopSettings: LoopSettings = {
+      repeat_mode: 'seamless',
+      gap_ms: 1500,
+      count_in_beats: 4,
+    };
+    let rampEnabled = false;
+    let rampConfig: SpeedRampConfig = {
+      start_ratio: 0.7,
+      target_ratio: 1.0,
+      step_ratio: 0.05,
+      repeats_per_step: 2,
+      bump_mode: 'count_in',
+      completion_mode: 'hold_tempo',
+    };
 
     const makeId = (prefix: string): string => `${prefix}-${nextEntityId++}`;
 
@@ -112,16 +133,48 @@ export async function installTauriMock(
     const stripExt = (fileName: string): string =>
       fileName.replace(/\.[^.]+$/, '') || fileName;
 
-    const snapshot = (): TransportSnapshot => ({
-      track_id: loadedTrackId,
-      is_playing: isPlaying,
-      position_ms: positionMs,
-      duration_ms: loadedTrackId ? TRACK_DURATION_MS : 0,
-      active_count_in: [],
-      tempo_ratio: tempoRatio,
-      pitch_semitones: pitchSemitones,
-      fine_tune_cents: fineTuneCents,
-    });
+    const totalRampSteps = (cfg: SpeedRampConfig): number =>
+      Math.floor(
+        Math.max(0, cfg.target_ratio - cfg.start_ratio - 1e-9) / cfg.step_ratio,
+      ) + 2;
+
+    const snapshot = (): TransportSnapshot => {
+      const steps = totalRampSteps(rampConfig);
+      const passes = steps * rampConfig.repeats_per_step;
+      return {
+        track_id: loadedTrackId,
+        is_playing: isPlaying,
+        position_ms: positionMs,
+        duration_ms: loadedTrackId ? TRACK_DURATION_MS : 0,
+        active_count_in: [],
+        tempo_ratio: tempoRatio,
+        pitch_semitones: pitchSemitones,
+        fine_tune_cents: fineTuneCents,
+        loop_state: {
+          bounds: loopBounds ? { ...loopBounds } : null,
+          enabled: loopEnabled,
+          settings: { ...loopSettings },
+        },
+        speed_ramp: {
+          enabled: rampEnabled,
+          config: { ...rampConfig },
+          current_pass: rampEnabled ? 1 : 0,
+          total_passes: passes,
+          current_step_index: 0,
+          total_steps: steps,
+          repeats_completed_in_step: 0,
+          active_tempo_ratio: rampConfig.start_ratio,
+          next_tempo_ratio:
+            steps > 1
+              ? Math.min(
+                  rampConfig.target_ratio,
+                  rampConfig.start_ratio + rampConfig.step_ratio,
+                )
+              : null,
+          completed: false,
+        },
+      };
+    };
 
     const sortedTrackCheckpoints = (trackId: string): Checkpoint[] =>
       checkpoints
@@ -860,6 +913,9 @@ export async function installTauriMock(
           loadedTrackId = track.id;
           isPlaying = false;
           positionMs = 0;
+          loopBounds = null;
+          loopEnabled = false;
+          rampEnabled = false;
           return {
             track_id: track.id,
             duration_ms: TRACK_DURATION_MS,
@@ -871,6 +927,9 @@ export async function installTauriMock(
           loadedTrackId = null;
           isPlaying = false;
           positionMs = 0;
+          loopBounds = null;
+          loopEnabled = false;
+          rampEnabled = false;
           return snapshot();
         case 'sync_active_track_markers':
           return snapshot();
@@ -961,6 +1020,101 @@ export async function installTauriMock(
           tempoRatio = p.tempo_ratio;
           pitchSemitones = p.pitch_semitones;
           fineTuneCents = p.fine_tune_cents;
+          return snapshot();
+        }
+        case 'set_loop_bounds': {
+          if (!loadedTrackId) {
+            return invalidInput('no track loaded');
+          }
+          const startMs = validateTimestampMs(args.startMs);
+          const endMs = validateTimestampMs(args.endMs);
+          if (endMs > TRACK_DURATION_MS || endMs - startMs < 500) {
+            return invalidInput('invalid loop bounds');
+          }
+          loopBounds = { start_ms: startMs, end_ms: endMs };
+          return snapshot();
+        }
+        case 'clear_loop_bounds':
+          loopBounds = null;
+          loopEnabled = false;
+          rampEnabled = false;
+          return snapshot();
+        case 'set_loop_config': {
+          const enabled = Boolean(args.enabled);
+          if (args.settings !== null && args.settings !== undefined) {
+            const s = args.settings as Record<string, unknown>;
+            if (
+              typeof s.gap_ms !== 'number' ||
+              !Number.isInteger(s.gap_ms) ||
+              s.gap_ms < 500 ||
+              s.gap_ms > 5000 ||
+              typeof s.count_in_beats !== 'number' ||
+              !Number.isInteger(s.count_in_beats) ||
+              s.count_in_beats < 1 ||
+              s.count_in_beats > 16
+            ) {
+              return invalidInput('invalid loop settings');
+            }
+            loopSettings = {
+              repeat_mode: s.repeat_mode as LoopRepeatMode,
+              gap_ms: s.gap_ms,
+              count_in_beats: s.count_in_beats,
+            };
+          }
+          if (enabled && (!loadedTrackId || !loopBounds)) {
+            return invalidInput('loop bounds must be set before enabling loop');
+          }
+          loopEnabled = enabled;
+          if (!enabled) {
+            rampEnabled = false;
+          }
+          return snapshot();
+        }
+        case 'set_speed_ramp': {
+          const enabled = Boolean(args.enabled);
+          if (args.config !== null && args.config !== undefined) {
+            const c = args.config as Record<string, unknown>;
+            if (
+              typeof c.start_ratio !== 'number' ||
+              !Number.isFinite(c.start_ratio) ||
+              typeof c.target_ratio !== 'number' ||
+              !Number.isFinite(c.target_ratio) ||
+              c.start_ratio < 0.3 ||
+              c.target_ratio > 1.5 ||
+              c.start_ratio >= c.target_ratio ||
+              typeof c.step_ratio !== 'number' ||
+              !Number.isFinite(c.step_ratio) ||
+              c.step_ratio < 0.01 ||
+              c.step_ratio > 0.5 ||
+              typeof c.repeats_per_step !== 'number' ||
+              !Number.isInteger(c.repeats_per_step) ||
+              c.repeats_per_step < 1 ||
+              c.repeats_per_step > 20
+            ) {
+              return invalidInput('invalid speed ramp config');
+            }
+            rampConfig = {
+              start_ratio: c.start_ratio,
+              target_ratio: c.target_ratio,
+              step_ratio: c.step_ratio,
+              repeats_per_step: c.repeats_per_step,
+              bump_mode: c.bump_mode as LoopRepeatMode,
+              completion_mode: c.completion_mode as RampCompletionMode,
+            };
+          }
+          if (enabled) {
+            if (!loadedTrackId) {
+              return invalidInput('no track loaded');
+            }
+            if (!loopBounds) {
+              loopBounds = { start_ms: 0, end_ms: TRACK_DURATION_MS };
+            }
+            loopEnabled = true;
+            rampEnabled = true;
+            tempoRatio = rampConfig.start_ratio;
+          } else {
+            rampEnabled = false;
+          }
           return snapshot();
         }
         case 'list_audio_output_devices':

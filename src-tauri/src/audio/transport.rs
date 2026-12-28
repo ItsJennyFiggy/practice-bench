@@ -108,6 +108,14 @@ impl TransportController {
         &self.active_count_in
     }
 
+    pub fn checkpoints(&self) -> &[CheckpointMarker] {
+        &self.checkpoints
+    }
+
+    pub fn track_default_bpm(&self) -> Option<f64> {
+        self.track_default_bpm
+    }
+
     /// Seeks cleanly within track bounds and clears any pending pre-roll count-in state.
     pub fn seek_ms(&mut self, position_ms: u64) {
         let clamped = position_ms.min(self.track_duration_ms);
@@ -187,7 +195,7 @@ impl TransportController {
     }
 
     // Use target checkpoint timestamp during pre-roll so mid-count-in nav resolves against target.
-    fn effective_position_ms(&self) -> i64 {
+    pub(crate) fn effective_position_ms(&self) -> i64 {
         self.pending_checkpoint_ms
             .map_or(self.position_ms, |ts| i64::try_from(ts).unwrap_or(i64::MAX))
     }

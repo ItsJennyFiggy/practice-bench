@@ -5,6 +5,7 @@ import {
   makeCheckpoint,
   makeSong,
   makeTrack,
+  makeTransportSnapshot,
   resetAppApiMocks,
   waitOutMidiHazardWindow,
 } from './test/app-test-harness';
@@ -215,16 +216,10 @@ describe('App MIDI session, dispatch, startup, and hot-plug behavior', () => {
           peaks: [0.5, 0.8],
           rms: [0.25, 0.4],
         },
-        snapshot: {
+        snapshot: makeTransportSnapshot({
           track_id: 't1',
-          is_playing: false,
-          position_ms: 0,
           duration_ms: 120_000,
-          active_count_in: [],
-          tempo_ratio: 1,
-          pitch_semitones: 0,
-          fine_tune_cents: 0,
-        },
+        }),
       });
       const playBtn =
         target.querySelector<HTMLButtonElement>('#play-pause-btn')!;
@@ -582,30 +577,24 @@ describe('App MIDI session, dispatch, startup, and hot-plug behavior', () => {
         expect(apiMocks.nextCheckpoint).toHaveBeenCalledTimes(1);
       });
 
-      secondNav.resolve({
-        track_id: 't1',
-        is_playing: false,
-        position_ms: 25_000,
-        duration_ms: 120_000,
-        active_count_in: [],
-        tempo_ratio: 1,
-        pitch_semitones: 0,
-        fine_tune_cents: 0,
-      });
+      secondNav.resolve(
+        makeTransportSnapshot({
+          track_id: 't1',
+          position_ms: 25_000,
+          duration_ms: 120_000,
+        }),
+      );
       await vi.waitFor(() => {
         expect(timecodeText()).toBe('00:25.0');
       });
 
-      firstNav.resolve({
-        track_id: 't1',
-        is_playing: false,
-        position_ms: 5_000,
-        duration_ms: 120_000,
-        active_count_in: [],
-        tempo_ratio: 1,
-        pitch_semitones: 0,
-        fine_tune_cents: 0,
-      });
+      firstNav.resolve(
+        makeTransportSnapshot({
+          track_id: 't1',
+          position_ms: 5_000,
+          duration_ms: 120_000,
+        }),
+      );
       await waitOutMidiHazardWindow();
       expect(timecodeText()).toBe('00:25.0');
     });
@@ -966,16 +955,10 @@ describe('App MIDI session, dispatch, startup, and hot-plug behavior', () => {
           peaks: [0.5, 0.8],
           rms: [0.25, 0.4],
         },
-        snapshot: {
+        snapshot: makeTransportSnapshot({
           track_id: 't1',
-          is_playing: false,
-          position_ms: 0,
           duration_ms: 120_000,
-          active_count_in: [],
-          tempo_ratio: 1,
-          pitch_semitones: 0,
-          fine_tune_cents: 0,
-        },
+        }),
       });
       const playBtn =
         target.querySelector<HTMLButtonElement>('#play-pause-btn')!;

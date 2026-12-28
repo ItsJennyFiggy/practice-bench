@@ -115,6 +115,50 @@ export interface PlaybackDspParams {
   fine_tune_cents: number;
 }
 
+export type LoopRepeatMode = 'seamless' | 'gap' | 'count_in';
+
+export type RampCompletionMode =
+  'hold_tempo' | 'stop_playback' | 'restart_cycle';
+
+export interface LoopBounds {
+  start_ms: number;
+  end_ms: number;
+}
+
+export interface LoopSettings {
+  repeat_mode: LoopRepeatMode;
+  gap_ms: number;
+  count_in_beats: number;
+}
+
+export interface LoopStateSnapshot {
+  bounds: LoopBounds | null;
+  enabled: boolean;
+  settings: LoopSettings;
+}
+
+export interface SpeedRampConfig {
+  start_ratio: number;
+  target_ratio: number;
+  step_ratio: number;
+  repeats_per_step: number;
+  bump_mode: LoopRepeatMode;
+  completion_mode: RampCompletionMode;
+}
+
+export interface SpeedRampSnapshot {
+  enabled: boolean;
+  config: SpeedRampConfig;
+  current_pass: number;
+  total_passes: number;
+  current_step_index: number;
+  total_steps: number;
+  repeats_completed_in_step: number;
+  active_tempo_ratio: number;
+  next_tempo_ratio: number | null;
+  completed: boolean;
+}
+
 export interface TransportSnapshot {
   track_id: string | null;
   is_playing: boolean;
@@ -124,6 +168,8 @@ export interface TransportSnapshot {
   tempo_ratio: number;
   pitch_semitones: number;
   fine_tune_cents: number;
+  loop_state: LoopStateSnapshot;
+  speed_ramp: SpeedRampSnapshot;
 }
 
 export interface LoadedTrackAudio {
@@ -527,7 +573,7 @@ export function listSettings(): Promise<Record<string, string>> {
   return invoke('list_settings');
 }
 
-// Audio commands (15)
+// Audio commands (19)
 
 export function loadTrackAudio(
   trackId: string,
@@ -588,6 +634,37 @@ export function setPlaybackDsp(
   params: PlaybackDspParams,
 ): Promise<TransportSnapshot> {
   return invoke('set_playback_dsp', { params });
+}
+
+export function setLoopBounds(
+  startMs: number,
+  endMs: number,
+): Promise<TransportSnapshot> {
+  return invoke('set_loop_bounds', { startMs, endMs });
+}
+
+export function clearLoopBounds(): Promise<TransportSnapshot> {
+  return invoke('clear_loop_bounds');
+}
+
+export function setLoopConfig(params: {
+  enabled: boolean;
+  settings?: LoopSettings | null;
+}): Promise<TransportSnapshot> {
+  return invoke('set_loop_config', {
+    enabled: params.enabled,
+    settings: params.settings ?? null,
+  });
+}
+
+export function setSpeedRamp(params: {
+  enabled: boolean;
+  config?: SpeedRampConfig | null;
+}): Promise<TransportSnapshot> {
+  return invoke('set_speed_ramp', {
+    enabled: params.enabled,
+    config: params.config ?? null,
+  });
 }
 
 export function listAudioOutputDevices(): Promise<AudioOutputDeviceInfo[]> {

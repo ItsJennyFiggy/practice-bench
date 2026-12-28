@@ -19,6 +19,7 @@ import {
   type WorkspaceApi,
   type WorkspaceController,
 } from './workspace-controller.svelte';
+import { makeTransportSnapshot } from '../test/app-test-harness';
 
 function makeSong(id: string, title: string, activeTrackId: string): Song {
   return {
@@ -50,16 +51,10 @@ function makeTrack(id: string, songId: string, label = `Track ${id}`): Track {
 }
 
 function makeSnapshot(): TransportSnapshot {
-  return {
+  return makeTransportSnapshot({
     track_id: 't1',
-    is_playing: false,
-    position_ms: 0,
     duration_ms: 120_000,
-    active_count_in: [],
-    tempo_ratio: 1,
-    pitch_semitones: 0,
-    fine_tune_cents: 0,
-  };
+  });
 }
 
 function deferred<T>() {

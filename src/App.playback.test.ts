@@ -6,6 +6,7 @@ import {
   makeCheckpoint,
   makeSong,
   makeTrack,
+  makeTransportSnapshot,
   resetAppApiMocks,
   waitOutMidiHazardWindow,
 } from './test/app-test-harness';
@@ -196,16 +197,11 @@ describe('App playback and transport behavior', () => {
         peaks: [0.5, 0.8],
         rms: [0.25, 0.4],
       },
-      snapshot: {
+      snapshot: makeTransportSnapshot({
         track_id: 't1',
-        is_playing: false,
         position_ms: 24_500,
         duration_ms: 120_000,
-        active_count_in: [],
-        tempo_ratio: 1,
-        pitch_semitones: 0,
-        fine_tune_cents: 0,
-      },
+      }),
     }));
 
     mounted = mount(App, { target });
@@ -299,16 +295,10 @@ describe('App playback and transport behavior', () => {
             peaks: [0.5, 0.8],
             rms: [0.25, 0.4],
           },
-          snapshot: {
+          snapshot: makeTransportSnapshot({
             track_id: 't1',
-            is_playing: false,
-            position_ms: 0,
             duration_ms: 120_000,
-            active_count_in: [],
-            tempo_ratio: 1,
-            pitch_semitones: 0,
-            fine_tune_cents: 0,
-          },
+          }),
         };
       }
       return secondLoadPromise;
@@ -370,16 +360,10 @@ describe('App playback and transport behavior', () => {
         peaks: [0.4, 0.9],
         rms: [0.2, 0.45],
       },
-      snapshot: {
+      snapshot: makeTransportSnapshot({
         track_id: 't2',
-        is_playing: false,
-        position_ms: 0,
         duration_ms: 90_000,
-        active_count_in: [],
-        tempo_ratio: 1,
-        pitch_semitones: 0,
-        fine_tune_cents: 0,
-      },
+      }),
     });
     await vi.waitFor(() => {
       expect(playBtn.disabled).toBe(false);
@@ -414,16 +398,10 @@ describe('App playback and transport behavior', () => {
             peaks: [0.5, 0.8],
             rms: [0.25, 0.4],
           },
-          snapshot: {
+          snapshot: makeTransportSnapshot({
             track_id: 't1',
-            is_playing: false,
-            position_ms: 0,
             duration_ms: 120_000,
-            active_count_in: [],
-            tempo_ratio: 1,
-            pitch_semitones: 0,
-            fine_tune_cents: 0,
-          },
+          }),
         };
       }
       return secondLoadPromise;
@@ -480,16 +458,10 @@ describe('App playback and transport behavior', () => {
         peaks: [0.4, 0.9],
         rms: [0.2, 0.45],
       },
-      snapshot: {
+      snapshot: makeTransportSnapshot({
         track_id: 't2',
-        is_playing: false,
-        position_ms: 0,
         duration_ms: 90_000,
-        active_count_in: [],
-        tempo_ratio: 1,
-        pitch_semitones: 0,
-        fine_tune_cents: 0,
-      },
+      }),
     });
 
     await vi.waitFor(() => {

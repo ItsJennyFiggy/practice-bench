@@ -1,20 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { LoadedTrackAudio, TransportSnapshot } from '../api';
+import { makeTransportSnapshot } from '../../test/app-test-harness';
 import { createTransportStore, type TransportApi } from './transport.svelte';
 
 const makeSnapshot = (
   overrides: Partial<TransportSnapshot> = {},
-): TransportSnapshot => ({
-  track_id: 't1',
-  is_playing: false,
-  position_ms: 0,
-  duration_ms: 120000,
-  active_count_in: [],
-  tempo_ratio: 1,
-  pitch_semitones: 0,
-  fine_tune_cents: 0,
-  ...overrides,
-});
+): TransportSnapshot =>
+  makeTransportSnapshot({
+    track_id: 't1',
+    duration_ms: 120000,
+    ...overrides,
+  });
 
 const makeLoaded = (
   trackId: string,

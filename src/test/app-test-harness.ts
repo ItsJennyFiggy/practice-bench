@@ -1,5 +1,65 @@
 import { vi } from 'vitest';
-import type { Checkpoint, PracticeAction, Song, Track } from '../lib/api';
+import type {
+  Checkpoint,
+  LoopStateSnapshot,
+  PracticeAction,
+  Song,
+  SpeedRampSnapshot,
+  Track,
+  TransportSnapshot,
+} from '../lib/api';
+
+export function makeDefaultLoopState(): LoopStateSnapshot {
+  return {
+    bounds: null,
+    enabled: false,
+    settings: {
+      repeat_mode: 'seamless',
+      gap_ms: 1500,
+      count_in_beats: 4,
+    },
+  };
+}
+
+export function makeDefaultSpeedRamp(): SpeedRampSnapshot {
+  return {
+    enabled: false,
+    config: {
+      start_ratio: 0.7,
+      target_ratio: 1.0,
+      step_ratio: 0.05,
+      repeats_per_step: 2,
+      bump_mode: 'count_in',
+      completion_mode: 'hold_tempo',
+    },
+    current_pass: 0,
+    total_passes: 14,
+    current_step_index: 0,
+    total_steps: 7,
+    repeats_completed_in_step: 0,
+    active_tempo_ratio: 0.7,
+    next_tempo_ratio: 0.75,
+    completed: false,
+  };
+}
+
+export function makeTransportSnapshot(
+  overrides: Partial<TransportSnapshot> = {},
+): TransportSnapshot {
+  return {
+    track_id: null,
+    is_playing: false,
+    position_ms: 0,
+    duration_ms: 0,
+    active_count_in: [],
+    tempo_ratio: 1,
+    pitch_semitones: 0,
+    fine_tune_cents: 0,
+    loop_state: makeDefaultLoopState(),
+    speed_ramp: makeDefaultSpeedRamp(),
+    ...overrides,
+  };
+}
 
 export function createAppApiMocks() {
   return {
@@ -187,16 +247,16 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
   apiMocks.onAudioOutputChanged.mockResolvedValue(() => {});
   apiMocks.setMixer.mockResolvedValue(undefined);
   apiMocks.setClickSound.mockResolvedValue(undefined);
-  apiMocks.setPlaybackDsp.mockImplementation(async (params) => ({
-    track_id: activeLoadedTrackId,
-    is_playing: activeIsPlaying,
-    position_ms: 0,
-    duration_ms: activeLoadedTrackId ? 120_000 : 0,
-    active_count_in: [],
-    tempo_ratio: params.tempo_ratio,
-    pitch_semitones: params.pitch_semitones,
-    fine_tune_cents: params.fine_tune_cents,
-  }));
+  apiMocks.setPlaybackDsp.mockImplementation(async (params) =>
+    makeTransportSnapshot({
+      track_id: activeLoadedTrackId,
+      is_playing: activeIsPlaying,
+      duration_ms: activeLoadedTrackId ? 120_000 : 0,
+      tempo_ratio: params.tempo_ratio,
+      pitch_semitones: params.pitch_semitones,
+      fine_tune_cents: params.fine_tune_cents,
+    }),
+  );
   apiMocks.setTrackVolumeOverride.mockRejectedValue(
     new Error('setTrackVolumeOverride mock not configured'),
   );
@@ -247,40 +307,23 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
   apiMocks.unloadTrackAudio.mockImplementation(async () => {
     activeLoadedTrackId = null;
     activeIsPlaying = false;
-    return {
-      track_id: null,
-      is_playing: false,
-      position_ms: 0,
-      duration_ms: 0,
-      active_count_in: [],
-      tempo_ratio: 1,
-      pitch_semitones: 0,
-      fine_tune_cents: 0,
-    };
+    return makeTransportSnapshot();
   });
   apiMocks.setPlaying.mockImplementation(async (playing: boolean) => {
     activeIsPlaying = playing;
-    return {
+    return makeTransportSnapshot({
       track_id: activeLoadedTrackId,
       is_playing: activeIsPlaying,
-      position_ms: 0,
       duration_ms: activeLoadedTrackId ? 120_000 : 0,
-      active_count_in: [],
-      tempo_ratio: 1,
-      pitch_semitones: 0,
-      fine_tune_cents: 0,
-    };
+    });
   });
-  apiMocks.getTransportSnapshot.mockImplementation(async () => ({
-    track_id: activeLoadedTrackId,
-    is_playing: activeIsPlaying,
-    position_ms: 0,
-    duration_ms: activeLoadedTrackId ? 120_000 : 0,
-    active_count_in: [],
-    tempo_ratio: 1,
-    pitch_semitones: 0,
-    fine_tune_cents: 0,
-  }));
+  apiMocks.getTransportSnapshot.mockImplementation(async () =>
+    makeTransportSnapshot({
+      track_id: activeLoadedTrackId,
+      is_playing: activeIsPlaying,
+      duration_ms: activeLoadedTrackId ? 120_000 : 0,
+    }),
+  );
   apiMocks.addCheckpoint.mockImplementation(async (input) =>
     makeCheckpoint(
       'cp-new',
@@ -288,48 +331,33 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
       input?.timestampMs ?? 0,
     ),
   );
-  apiMocks.syncActiveTrackMarkers.mockImplementation(
-    async (trackId?: string) => ({
+  apiMocks.syncActiveTrackMarkers.mockImplementation(async (trackId?: string) =>
+    makeTransportSnapshot({
       track_id: trackId ?? activeLoadedTrackId,
-      is_playing: false,
-      position_ms: 0,
       duration_ms: 120_000,
-      active_count_in: [],
-      tempo_ratio: 1,
-      pitch_semitones: 0,
-      fine_tune_cents: 0,
     }),
   );
-  apiMocks.restartCheckpoint.mockImplementation(async () => ({
-    track_id: activeLoadedTrackId ?? 't1',
-    is_playing: false,
-    position_ms: 15_000,
-    duration_ms: 120_000,
-    active_count_in: [],
-    tempo_ratio: 1,
-    pitch_semitones: 0,
-    fine_tune_cents: 0,
-  }));
-  apiMocks.previousCheckpoint.mockImplementation(async () => ({
-    track_id: activeLoadedTrackId ?? 't1',
-    is_playing: false,
-    position_ms: 5_000,
-    duration_ms: 120_000,
-    active_count_in: [],
-    tempo_ratio: 1,
-    pitch_semitones: 0,
-    fine_tune_cents: 0,
-  }));
-  apiMocks.nextCheckpoint.mockImplementation(async () => ({
-    track_id: activeLoadedTrackId ?? 't1',
-    is_playing: false,
-    position_ms: 25_000,
-    duration_ms: 120_000,
-    active_count_in: [],
-    tempo_ratio: 1,
-    pitch_semitones: 0,
-    fine_tune_cents: 0,
-  }));
+  apiMocks.restartCheckpoint.mockImplementation(async () =>
+    makeTransportSnapshot({
+      track_id: activeLoadedTrackId ?? 't1',
+      position_ms: 15_000,
+      duration_ms: 120_000,
+    }),
+  );
+  apiMocks.previousCheckpoint.mockImplementation(async () =>
+    makeTransportSnapshot({
+      track_id: activeLoadedTrackId ?? 't1',
+      position_ms: 5_000,
+      duration_ms: 120_000,
+    }),
+  );
+  apiMocks.nextCheckpoint.mockImplementation(async () =>
+    makeTransportSnapshot({
+      track_id: activeLoadedTrackId ?? 't1',
+      position_ms: 25_000,
+      duration_ms: 120_000,
+    }),
+  );
   apiMocks.setActiveTrack.mockImplementation(async (songId, trackId) =>
     makeSong(songId, 'Song', trackId),
   );
@@ -343,16 +371,10 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
       peaks: [0.5, 0.8],
       rms: [0.25, 0.4],
     },
-    snapshot: {
+    snapshot: makeTransportSnapshot({
       track_id: trackId,
-      is_playing: false,
-      position_ms: 0,
       duration_ms: 120_000,
-      active_count_in: [],
-      tempo_ratio: 1,
-      pitch_semitones: 0,
-      fine_tune_cents: 0,
-    },
+    }),
   }));
 
   return { stubLoadTrackAudio };

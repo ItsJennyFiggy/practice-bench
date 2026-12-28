@@ -15,6 +15,7 @@ import {
   createTransportStore,
   type TransportApi,
 } from './stores/transport.svelte';
+import { makeTransportSnapshot } from '../test/app-test-harness';
 
 function makeTrack(id: string, songId = 's1'): Track {
   return {
@@ -55,17 +56,11 @@ function makeCheckpoint(
 function makeSnapshot(
   overrides: Partial<TransportSnapshot> = {},
 ): TransportSnapshot {
-  return {
+  return makeTransportSnapshot({
     track_id: 't1',
-    is_playing: false,
-    position_ms: 0,
     duration_ms: 120_000,
-    active_count_in: [],
-    tempo_ratio: 1,
-    pitch_semitones: 0,
-    fine_tune_cents: 0,
     ...overrides,
-  };
+  });
 }
 
 function makeLoadedAudio(

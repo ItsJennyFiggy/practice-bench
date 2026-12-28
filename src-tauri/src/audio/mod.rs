@@ -1,4 +1,5 @@
 pub mod decoder;
+pub mod loop_ramp;
 pub mod metronome;
 pub mod output;
 pub mod session;
@@ -8,6 +9,15 @@ pub mod watcher;
 pub mod waveform;
 
 pub use decoder::{DecodedAudio, decode_audio_file, decode_waveform_overview, read_audio_title};
+pub use loop_ramp::{
+    DEFAULT_LOOP_COUNT_IN_BEATS, DEFAULT_LOOP_COUNT_IN_BPM, DEFAULT_LOOP_GAP_MS,
+    DEFAULT_RAMP_START_RATIO, DEFAULT_RAMP_STEP_RATIO, DEFAULT_RAMP_TARGET_RATIO,
+    DEFAULT_REPEATS_PER_STEP, LoopBounds, LoopRepeatMode, LoopSettings, LoopStateSnapshot,
+    MAX_LOOP_COUNT_IN_BEATS, MAX_LOOP_GAP_MS, MAX_RAMP_STEP_RATIO, MAX_REPEATS_PER_STEP,
+    MIN_LOOP_COUNT_IN_BEATS, MIN_LOOP_GAP_MS, MIN_LOOP_SPAN_MS, MIN_RAMP_STEP_RATIO,
+    MIN_REPEATS_PER_STEP, RampBoundaryAction, RampCompletionMode, SpeedRampConfig,
+    SpeedRampSnapshot, SpeedRampState, auto_snap_loop_bounds, resolve_loop_bpm,
+};
 pub use metronome::{ClickSound, MixerSettings, mix_sample, synthesize_click};
 pub use output::{
     AudioOutputDeviceInfo, AudioOutputHost, AudioStreamInfo, LiveAudioStream, OpenedAudioStream,
