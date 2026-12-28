@@ -1311,6 +1311,10 @@
     opacity: 0.5;
   }
 
+  .encoder-group.is-dimmed .encoder-step-btn:disabled {
+    opacity: 1;
+  }
+
   .encoder-step-btn:focus-visible,
   .encoder-readout-btn:focus-visible,
   .encoder-reset-btn:focus-visible {
@@ -1320,22 +1324,27 @@
   }
 
   .encoder-reset-btn {
-    width: 18px;
+    width: 22px;
     flex: none;
     padding: 0;
     border: 0;
     background: transparent;
-    color: var(--color-ink-muted);
+    color: var(--color-ink-primary);
+    opacity: 0.72;
     font-family: var(--font-mono);
-    font-size: var(--text-body-sm-size);
+    font-size: var(--text-body-md-size);
     line-height: 1;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
+    transition:
+      opacity var(--motion-state-change),
+      background-color var(--motion-state-change);
   }
 
   .encoder-reset-btn:hover {
+    opacity: 1;
     color: var(--color-ink-primary);
     background: var(--color-surface-hover);
   }

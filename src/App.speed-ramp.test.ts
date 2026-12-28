@@ -296,7 +296,7 @@ describe('App Speed Ramp trainer and status bar loop readout', () => {
     await vi.waitFor(() => {
       expect(
         target.querySelector('#bottom-cursor-readout')?.textContent?.trim(),
-      ).toBe('Cursor 00:44.6  ·  Loop 0:18.4 (0:34.2 – 0:52.6)');
+      ).toBe('Cursor 00:44.6  ·  Loop 00:18.4 (00:34.2 – 00:52.6)');
     });
   });
 
@@ -320,7 +320,7 @@ describe('App Speed Ramp trainer and status bar loop readout', () => {
     await vi.waitFor(() => {
       expect(
         target.querySelector('#bottom-cursor-readout')?.textContent?.trim(),
-      ).toBe('Cursor 00:30.0  ·  Loop 0:25.0 (0:20.0 – 0:45.0)');
+      ).toBe('Cursor 00:30.0  ·  Loop 00:25.0 (00:20.0 – 00:45.0)');
       expect(loopBtn.disabled).toBe(false);
       expect(loopBtn.getAttribute('aria-pressed')).toBe('true');
       expect(
@@ -345,7 +345,7 @@ describe('App Speed Ramp trainer and status bar loop readout', () => {
     await vi.waitFor(() => {
       expect(
         target.querySelector('#bottom-cursor-readout')?.textContent?.trim(),
-      ).toBe('Cursor 00:10.0  ·  Loop 2:00.0 (0:00.0 – 2:00.0)');
+      ).toBe('Cursor 00:10.0  ·  Loop 02:00.0 (00:00.0 – 02:00.0)');
       expect(loopBtn.disabled).toBe(false);
       expect(loopBtn.getAttribute('aria-pressed')).toBe('true');
     });

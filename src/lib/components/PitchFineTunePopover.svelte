@@ -135,7 +135,7 @@
   });
 </script>
 
-<section
+<div
   bind:this={popoverEl}
   class="pitch-popover"
   role="dialog"
@@ -265,7 +265,7 @@
       oninput={(event) => commitCents(Number(event.currentTarget.value))}
     />
   </div>
-</section>
+</div>
 
 <style>
   .pitch-popover {
