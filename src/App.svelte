@@ -186,6 +186,19 @@
   });
 
   let selectedCheckpointId = $derived(playback.selectedCheckpointId);
+  let activeCheckpoint = $derived(
+    selectedCheckpointId !== null
+      ? (checkpoints.find((cp) => cp.id === selectedCheckpointId) ?? null)
+      : null,
+  );
+  let transportBaseBpm = $derived(
+    activeCheckpoint !== null &&
+      activeCheckpoint.bpm_override !== null &&
+      Number.isFinite(activeCheckpoint.bpm_override) &&
+      activeCheckpoint.bpm_override > 0
+      ? activeCheckpoint.bpm_override
+      : (activeTrack?.default_bpm ?? null),
+  );
   let isActiveTrackOffline = $derived(playback.isActiveTrackOffline);
   let isTrackReady = $derived(playback.isTrackReady);
   let waveform = $derived(playback.waveform);
@@ -1515,7 +1528,7 @@
       settingsLoading.defaultCueVolume}
     activeTrackId={activeTrack?.id ?? null}
     {hasTrackVolumeOverride}
-    defaultBpm={activeTrack?.default_bpm ?? null}
+    baseBpm={transportBaseBpm}
     tempoRatio={activeDsp.tempo_ratio}
     pitchSemitones={activeDsp.pitch_semitones}
     fineTuneCents={activeDsp.fine_tune_cents}
