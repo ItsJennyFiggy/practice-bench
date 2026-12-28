@@ -235,6 +235,9 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
       position_ms: 0,
       duration_ms: 0,
       active_count_in: [],
+      tempo_ratio: 1,
+      pitch_semitones: 0,
+      fine_tune_cents: 0,
     };
   });
   apiMocks.setPlaying.mockImplementation(async (playing: boolean) => {
@@ -245,6 +248,9 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
       position_ms: 0,
       duration_ms: activeLoadedTrackId ? 120_000 : 0,
       active_count_in: [],
+      tempo_ratio: 1,
+      pitch_semitones: 0,
+      fine_tune_cents: 0,
     };
   });
   apiMocks.getTransportSnapshot.mockImplementation(async () => ({
@@ -253,6 +259,9 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
     position_ms: 0,
     duration_ms: activeLoadedTrackId ? 120_000 : 0,
     active_count_in: [],
+    tempo_ratio: 1,
+    pitch_semitones: 0,
+    fine_tune_cents: 0,
   }));
   apiMocks.addCheckpoint.mockImplementation(async (input) =>
     makeCheckpoint(
@@ -268,6 +277,9 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
       position_ms: 0,
       duration_ms: 120_000,
       active_count_in: [],
+      tempo_ratio: 1,
+      pitch_semitones: 0,
+      fine_tune_cents: 0,
     }),
   );
   apiMocks.restartCheckpoint.mockImplementation(async () => ({
@@ -276,6 +288,9 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
     position_ms: 15_000,
     duration_ms: 120_000,
     active_count_in: [],
+    tempo_ratio: 1,
+    pitch_semitones: 0,
+    fine_tune_cents: 0,
   }));
   apiMocks.previousCheckpoint.mockImplementation(async () => ({
     track_id: activeLoadedTrackId ?? 't1',
@@ -283,6 +298,9 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
     position_ms: 5_000,
     duration_ms: 120_000,
     active_count_in: [],
+    tempo_ratio: 1,
+    pitch_semitones: 0,
+    fine_tune_cents: 0,
   }));
   apiMocks.nextCheckpoint.mockImplementation(async () => ({
     track_id: activeLoadedTrackId ?? 't1',
@@ -290,6 +308,9 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
     position_ms: 25_000,
     duration_ms: 120_000,
     active_count_in: [],
+    tempo_ratio: 1,
+    pitch_semitones: 0,
+    fine_tune_cents: 0,
   }));
   apiMocks.setActiveTrack.mockImplementation(async (songId, trackId) =>
     makeSong(songId, 'Song', trackId),
@@ -310,6 +331,9 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
       position_ms: 0,
       duration_ms: 120_000,
       active_count_in: [],
+      tempo_ratio: 1,
+      pitch_semitones: 0,
+      fine_tune_cents: 0,
     },
   }));
 

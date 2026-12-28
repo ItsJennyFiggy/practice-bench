@@ -98,6 +98,9 @@ export async function installTauriMock(
     let loadedTrackId: string | null = null;
     let isPlaying = false;
     let positionMs = 0;
+    let tempoRatio = 1.0;
+    let pitchSemitones = 0;
+    let fineTuneCents = 0;
 
     const makeId = (prefix: string): string => `${prefix}-${nextEntityId++}`;
 
@@ -115,6 +118,9 @@ export async function installTauriMock(
       position_ms: positionMs,
       duration_ms: loadedTrackId ? TRACK_DURATION_MS : 0,
       active_count_in: [],
+      tempo_ratio: tempoRatio,
+      pitch_semitones: pitchSemitones,
+      fine_tune_cents: fineTuneCents,
     });
 
     const sortedTrackCheckpoints = (trackId: string): Checkpoint[] =>
@@ -852,6 +858,37 @@ export async function installTauriMock(
           return null;
         case 'set_click_sound':
           return null;
+        case 'set_playback_dsp': {
+          const p = (args.params ?? {}) as Record<string, unknown>;
+          if (
+            typeof p.tempo_ratio !== 'number' ||
+            !Number.isFinite(p.tempo_ratio) ||
+            p.tempo_ratio < 0.3 ||
+            p.tempo_ratio > 1.5
+          ) {
+            return invalidInput('tempo ratio out of range');
+          }
+          if (
+            typeof p.pitch_semitones !== 'number' ||
+            !Number.isInteger(p.pitch_semitones) ||
+            p.pitch_semitones < -12 ||
+            p.pitch_semitones > 12
+          ) {
+            return invalidInput('pitch semitones out of range');
+          }
+          if (
+            typeof p.fine_tune_cents !== 'number' ||
+            !Number.isInteger(p.fine_tune_cents) ||
+            p.fine_tune_cents < -50 ||
+            p.fine_tune_cents > 50
+          ) {
+            return invalidInput('fine tune cents out of range');
+          }
+          tempoRatio = p.tempo_ratio;
+          pitchSemitones = p.pitch_semitones;
+          fineTuneCents = p.fine_tune_cents;
+          return snapshot();
+        }
         case 'list_audio_output_devices':
           return audioDevices.map((d) => ({ ...d }));
         case 'select_audio_output_device': {

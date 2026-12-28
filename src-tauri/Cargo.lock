@@ -2506,6 +2506,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "signalsmith-stretch-rust",
  "symphonia",
  "tauri",
  "tauri-build",
@@ -3004,6 +3005,12 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "signalsmith-stretch-rust"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c7cc3186d82e8b0750dea26c5945bc2c73c237ec255f2326fca8d2a168630d2a"
 
 [[package]]
 name = "simd-adler32"

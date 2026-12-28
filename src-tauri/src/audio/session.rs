@@ -5,19 +5,23 @@ use serde::{Deserialize, Serialize};
 use super::decoder::DecodedAudio;
 use super::metronome::{ClickSound, MixerSettings};
 use super::output::PlaybackRenderer;
+use super::stretcher::PlaybackDspParams;
 use super::transport::{
     CheckpointMarker, ScheduledClick, TransportController, compute_playback_cues,
 };
 use super::waveform::{AudioError, WaveformOverview, compute_waveform_overview};
 
 /// Observable playback and count-in state shared across the IPC boundary.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TransportSnapshot {
     pub track_id: Option<String>,
     pub is_playing: bool,
     pub position_ms: i64,
     pub duration_ms: u64,
     pub active_count_in: Vec<ScheduledClick>,
+    pub tempo_ratio: f64,
+    pub pitch_semitones: i32,
+    pub fine_tune_cents: i32,
 }
 
 /// Decoded waveform overview plus initial paused transport snapshot returned on track load.
@@ -101,9 +105,7 @@ impl PlaybackSession {
     pub fn unload_track(&mut self) -> Result<TransportSnapshot, AudioError> {
         {
             let mut guard = self.lock_renderer()?;
-            guard.set_playing(false);
-            guard.set_scheduled_clicks(&[]);
-            guard.seek_ms(0);
+            guard.unload_track();
         }
         self.transport = None;
         self.active_track_id = None;
@@ -200,11 +202,26 @@ impl PlaybackSession {
         Ok(())
     }
 
+    pub fn set_playback_dsp(
+        &mut self,
+        params: PlaybackDspParams,
+    ) -> Result<TransportSnapshot, AudioError> {
+        {
+            let mut guard = self.lock_renderer()?;
+            guard.set_playback_dsp(params)?;
+        }
+        self.snapshot()
+    }
+
     /// Reads the live audio position/playing state and synchronizes any active pre-roll state.
     pub fn snapshot(&mut self) -> Result<TransportSnapshot, AudioError> {
-        let (is_playing, position_ms) = {
+        let (is_playing, position_ms, dsp) = {
             let guard = self.lock_renderer()?;
-            (guard.is_playing(), guard.position_ms())
+            (
+                guard.is_playing(),
+                guard.position_ms(),
+                guard.playback_dsp(),
+            )
         };
         let active_count_in = if let Some(transport) = self.transport.as_mut() {
             transport.sync_playhead_ms(position_ms);
@@ -218,6 +235,9 @@ impl PlaybackSession {
             position_ms,
             duration_ms: self.duration_ms,
             active_count_in,
+            tempo_ratio: dsp.tempo_ratio,
+            pitch_semitones: dsp.pitch_semitones,
+            fine_tune_cents: dsp.fine_tune_cents,
         })
     }
 
@@ -236,12 +256,16 @@ impl PlaybackSession {
         let merged = merge_clicks(transport.active_count_in(), &self.playback_cues);
         guard.set_scheduled_clicks(&merged);
         guard.seek_ms(landing_ms);
+        let dsp = guard.playback_dsp();
         Ok(Some(TransportSnapshot {
             track_id: self.active_track_id.clone(),
             is_playing: guard.is_playing(),
             position_ms: guard.position_ms(),
             duration_ms: self.duration_ms,
             active_count_in: transport.active_count_in().to_vec(),
+            tempo_ratio: dsp.tempo_ratio,
+            pitch_semitones: dsp.pitch_semitones,
+            fine_tune_cents: dsp.fine_tune_cents,
         }))
     }
 
