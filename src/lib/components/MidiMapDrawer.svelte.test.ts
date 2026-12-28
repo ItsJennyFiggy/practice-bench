@@ -153,6 +153,29 @@ describe('MidiMapDrawer', () => {
     ).toContain('+ Bind');
   });
 
+  it('shows a pedal-combo binding pill with its pedal-plus-notes label', () => {
+    mountDrawer({
+      effectiveBindings: makeBindings({
+        NextCheckpoint: {
+          origin: 'global',
+          trigger: {
+            PedalCombo: { controller: 64, threshold: 64, notes: [60, 64] },
+          },
+          label: 'Sustain (CC64) + C4 + E4',
+          globalTrigger: {
+            PedalCombo: { controller: 64, threshold: 64, notes: [60, 64] },
+          },
+          globalLabel: 'Sustain (CC64) + C4 + E4',
+        },
+      }),
+    });
+
+    expect(
+      target.querySelector('[data-midi-action="NextCheckpoint"] .binding-pill')
+        ?.textContent,
+    ).toContain('Sustain (CC64) + C4 + E4');
+  });
+
   it('requests clearing a global binding when Clear is clicked in Global Defaults', () => {
     const { onClearGlobal } = mountDrawer();
 
@@ -352,7 +375,7 @@ describe('MidiMapDrawer', () => {
       target
         .querySelector('[data-midi-action="PlayPause"] .listening-text')
         ?.textContent?.trim(),
-    ).toBe('Press key, chord, or pedal…');
+    ).toBe('Press key, chord, or pedal + keys…');
 
     cancelBtn.click();
     flushSync();

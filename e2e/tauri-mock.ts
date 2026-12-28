@@ -362,6 +362,32 @@ export async function installTauriMock(
         }
         return text;
       }
+      if (key === 'PedalCombo') {
+        const combo = record.PedalCombo;
+        if (
+          typeof combo !== 'object' ||
+          combo === null ||
+          Array.isArray(combo)
+        ) {
+          return reject();
+        }
+        const comboRecord = combo as Record<string, unknown>;
+        if (Object.keys(comboRecord).length !== 3) {
+          return reject();
+        }
+        const { controller, threshold, notes } = comboRecord;
+        if (
+          !isMidiByte(controller) ||
+          !isMidiByte(threshold) ||
+          (threshold as number) < 1 ||
+          !Array.isArray(notes) ||
+          notes.length === 0 ||
+          !notes.every(isMidiByte)
+        ) {
+          return reject();
+        }
+        return text;
+      }
       return reject();
     };
 

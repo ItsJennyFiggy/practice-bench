@@ -144,7 +144,14 @@ export interface AudioStreamInfo {
 export type MidiTrigger =
   | { Note: number }
   | { Chord: number[] }
-  | { ControlChange: { controller: number; threshold: number } };
+  | { ControlChange: { controller: number; threshold: number } }
+  | {
+      PedalCombo: {
+        controller: number;
+        threshold: number;
+        notes: number[];
+      };
+    };
 
 export type MidiEvent =
   | { NoteOn: { channel: number; note: number; velocity: number } }
