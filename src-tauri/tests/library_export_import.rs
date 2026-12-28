@@ -600,3 +600,152 @@ fn import_rejects_out_of_range_and_non_finite_volume_override_without_changes() 
 
     assert_eq!(env.store.list_songs().expect("songs"), [existing_song]);
 }
+
+#[test]
+fn export_then_import_round_trips_track_dsp_overrides_and_nulls() {
+    let mut source = TestEnv::new();
+    let min_audio = source.audio("min.wav", b"min dsp");
+    let custom_audio = source.audio("custom.wav", b"custom dsp");
+    let max_audio = source.audio("max.wav", b"max dsp");
+    let default_audio = source.audio("default.wav", b"default dsp");
+    let (song, min_track) = source
+        .store
+        .import_track_as_song(&min_audio, Some("Nocturne"), Some("Min"), None)
+        .expect("import min");
+    let custom_track = source
+        .store
+        .add_version(&song.id, &custom_audio, Some("Custom"), None)
+        .expect("add custom");
+    let max_track = source
+        .store
+        .add_version(&song.id, &max_audio, Some("Max"), None)
+        .expect("add max");
+    let default_track = source
+        .store
+        .add_version(&song.id, &default_audio, Some("Default"), None)
+        .expect("add default");
+
+    source
+        .store
+        .update_track_dsp(&min_track.id, Some(0.3), Some(-12), Some(-50))
+        .expect("set min dsp");
+    source
+        .store
+        .update_track_dsp(&custom_track.id, Some(0.75), Some(3), Some(-15))
+        .expect("set custom dsp");
+    source
+        .store
+        .update_track_dsp(&max_track.id, Some(1.5), Some(12), Some(50))
+        .expect("set max dsp");
+    assert_eq!(
+        source
+            .store
+            .get_track(&default_track.id)
+            .expect("default")
+            .tempo_ratio,
+        None
+    );
+
+    let export_path = source.dir.path().join("library-dsp.json");
+    source
+        .store
+        .export_library_to_file(&export_path)
+        .expect("export");
+
+    let mut target = LibraryStore::open_in_memory().expect("target");
+    target
+        .import_library_from_file(&export_path)
+        .expect("import");
+
+    let imported_song = &target.list_songs().expect("songs")[0];
+    let imported_tracks = target.list_tracks(&imported_song.id).expect("tracks");
+    assert_eq!(imported_tracks.len(), 4);
+
+    assert_eq!(imported_tracks[0].tempo_ratio, Some(0.3));
+    assert_eq!(imported_tracks[0].pitch_semitones, Some(-12));
+    assert_eq!(imported_tracks[0].fine_tune_cents, Some(-50));
+
+    assert_eq!(imported_tracks[1].tempo_ratio, Some(0.75));
+    assert_eq!(imported_tracks[1].pitch_semitones, Some(3));
+    assert_eq!(imported_tracks[1].fine_tune_cents, Some(-15));
+
+    assert_eq!(imported_tracks[2].tempo_ratio, Some(1.5));
+    assert_eq!(imported_tracks[2].pitch_semitones, Some(12));
+    assert_eq!(imported_tracks[2].fine_tune_cents, Some(50));
+
+    assert_eq!(imported_tracks[3].tempo_ratio, None);
+    assert_eq!(imported_tracks[3].pitch_semitones, None);
+    assert_eq!(imported_tracks[3].fine_tune_cents, None);
+}
+
+#[test]
+fn import_defaults_missing_dsp_fields_in_legacy_export_to_none() {
+    let mut env = TestEnv::new();
+    let legacy_export = single_song_export("Legacy V2", "/music/legacy-v2.flac", "legacy-v2-fp");
+    let track_json = &legacy_export["songs"][0]["tracks"][0];
+    assert!(track_json.get("tempo_ratio").is_none());
+    assert!(track_json.get("pitch_semitones").is_none());
+    assert!(track_json.get("fine_tune_cents").is_none());
+    let path = env.export_file("legacy-v2.json", &legacy_export);
+
+    let summary = env
+        .store
+        .import_library_from_file(&path)
+        .expect("legacy export without DSP fields should import cleanly");
+    assert_eq!(summary.songs_imported, 1);
+
+    let song = &env.store.list_songs().expect("songs")[0];
+    let tracks = env.store.list_tracks(&song.id).expect("tracks");
+    assert_eq!(tracks[0].tempo_ratio, None);
+    assert_eq!(tracks[0].pitch_semitones, None);
+    assert_eq!(tracks[0].fine_tune_cents, None);
+}
+
+#[test]
+fn import_rejects_out_of_range_and_non_finite_track_dsp_without_changes() {
+    let mut env = TestEnv::new();
+    let existing_audio = env.audio("existing.wav", b"existing audio");
+    let (existing_song, _) = env
+        .store
+        .import_track_as_song(&existing_audio, Some("Existing"), None, None)
+        .expect("seed existing song");
+
+    for (name, field, invalid_value) in [
+        ("tempo-low.json", "tempo_ratio", json!(0.29)),
+        ("tempo-high.json", "tempo_ratio", json!(1.51)),
+        ("pitch-low.json", "pitch_semitones", json!(-13)),
+        ("pitch-high.json", "pitch_semitones", json!(13)),
+        ("cents-low.json", "fine_tune_cents", json!(-51)),
+        ("cents-high.json", "fine_tune_cents", json!(51)),
+    ] {
+        let mut export = single_song_export("Invalid DSP", "/music/invalid.flac", "bad-dsp");
+        export["songs"][0]["tracks"][0][field] = invalid_value;
+        let path = env.export_file(name, &export);
+
+        let err = env
+            .store
+            .import_library_from_file(&path)
+            .expect_err("out-of-range DSP field must fail import");
+        assert!(matches!(err, LibraryError::InvalidExport(_)));
+    }
+
+    for (name, raw_literal) in [
+        ("dsp-nan.json", "NaN"),
+        ("dsp-inf.json", "Infinity"),
+        ("dsp-neg-inf.json", "-Infinity"),
+    ] {
+        let raw = format!(
+            r#"{{"format_version":1,"songs":[{{"title":"Bad","active_track_index":0,"tracks":[{{"label":"Orig","file_path":"/music/bad.flac","file_size":10,"fingerprint":"bad-dsp-nf","default_bpm":null,"tempo_ratio":{raw_literal},"checkpoints":[]}}]}}]}}"#
+        );
+        let path = env.dir.path().join(name);
+        fs::write(&path, raw).expect("write non-finite DSP fixture");
+
+        let err = env
+            .store
+            .import_library_from_file(&path)
+            .expect_err("non-finite tempo_ratio must fail import");
+        assert!(matches!(err, LibraryError::InvalidExport(_)));
+    }
+
+    assert_eq!(env.store.list_songs().expect("songs"), [existing_song]);
+}

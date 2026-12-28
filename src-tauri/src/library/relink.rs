@@ -18,7 +18,7 @@ impl LibraryStore {
     /// Lists all tracks whose file paths are missing from disk without mutating library metadata.
     pub fn list_offline_tracks(&self) -> Result<Vec<Track>, LibraryError> {
         let mut stmt = self.connection().prepare(
-            "SELECT id, song_id, label, file_path, file_size, fingerprint, default_bpm, volume_override, sort_order, created_at, updated_at
+            "SELECT id, song_id, label, file_path, file_size, fingerprint, default_bpm, volume_override, tempo_ratio, pitch_semitones, fine_tune_cents, sort_order, created_at, updated_at
              FROM tracks ORDER BY song_id ASC, sort_order ASC, created_at ASC",
         )?;
         let tracks = stmt

@@ -10,7 +10,7 @@ use super::checkpoints::prepare_checkpoint_input;
 use super::models::LibraryError;
 use super::store::{
     LibraryStore, next_song_timestamp, normalize_non_empty, normalize_volume_override,
-    validate_bpm, validate_volume_override,
+    validate_bpm, validate_track_dsp, validate_volume_override,
 };
 
 /// Version of the portable library JSON format; bump on breaking layout changes.
@@ -49,6 +49,12 @@ struct ExportedTrack {
     default_bpm: Option<f64>,
     #[serde(default)]
     volume_override: Option<f64>,
+    #[serde(default)]
+    tempo_ratio: Option<f64>,
+    #[serde(default)]
+    pitch_semitones: Option<i32>,
+    #[serde(default)]
+    fine_tune_cents: Option<i32>,
     checkpoints: Vec<ExportedCheckpoint>,
 }
 
@@ -74,6 +80,9 @@ struct ValidatedTrack {
     fingerprint: String,
     default_bpm: Option<f64>,
     volume_override: Option<f64>,
+    tempo_ratio: Option<f64>,
+    pitch_semitones: Option<i32>,
+    fine_tune_cents: Option<i32>,
     checkpoints: Vec<ValidatedCheckpoint>,
 }
 
@@ -211,6 +220,9 @@ impl LibraryStore {
                     fingerprint: track.fingerprint,
                     default_bpm: track.default_bpm,
                     volume_override: track.volume_override,
+                    tempo_ratio: track.tempo_ratio,
+                    pitch_semitones: track.pitch_semitones,
+                    fine_tune_cents: track.fine_tune_cents,
                     checkpoints,
                 });
             }
@@ -289,6 +301,12 @@ fn validate_exported_track(track: &ExportedTrack) -> Result<ValidatedTrack, Libr
         .map_err(map_export_validation)?;
     validate_bpm(track.default_bpm).map_err(map_export_validation)?;
     validate_volume_override(track.volume_override).map_err(map_export_validation)?;
+    validate_track_dsp(
+        track.tempo_ratio,
+        track.pitch_semitones,
+        track.fine_tune_cents,
+    )
+    .map_err(map_export_validation)?;
     let volume_override = normalize_volume_override(track.volume_override);
     let file_size_i64 = i64::try_from(track.file_size).map_err(|_| {
         LibraryError::InvalidExport("file size exceeds SQLite integer range".to_string())
@@ -319,6 +337,9 @@ fn validate_exported_track(track: &ExportedTrack) -> Result<ValidatedTrack, Libr
         fingerprint,
         default_bpm: track.default_bpm,
         volume_override,
+        tempo_ratio: track.tempo_ratio,
+        pitch_semitones: track.pitch_semitones,
+        fine_tune_cents: track.fine_tune_cents,
         checkpoints,
     })
 }
@@ -371,8 +392,8 @@ fn insert_validated_track(
 ) -> Result<String, LibraryError> {
     let track_id = Uuid::new_v4().to_string();
     tx.execute(
-        "INSERT INTO tracks (id, song_id, label, file_path, file_size, fingerprint, default_bpm, volume_override, sort_order, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        "INSERT INTO tracks (id, song_id, label, file_path, file_size, fingerprint, default_bpm, volume_override, tempo_ratio, pitch_semitones, fine_tune_cents, sort_order, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             track_id,
             song_id,
@@ -382,6 +403,9 @@ fn insert_validated_track(
             track.fingerprint,
             track.default_bpm,
             track.volume_override,
+            track.tempo_ratio,
+            track.pitch_semitones,
+            track.fine_tune_cents,
             sort_index(sort_order)?,
             timestamp,
             timestamp,

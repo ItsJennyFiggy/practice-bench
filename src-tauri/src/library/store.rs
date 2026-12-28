@@ -7,6 +7,10 @@ use uuid::Uuid;
 use super::fingerprint::{default_display_name, fingerprint_file};
 use super::migrations;
 use super::models::{FileFingerprint, LibraryError, Song, Track};
+use crate::audio::{
+    AudioError, DEFAULT_FINE_TUNE_CENTS, DEFAULT_PITCH_SEMITONES, DEFAULT_TEMPO_RATIO,
+    PlaybackDspParams,
+};
 
 /// SQLite-backed store handle for the local PracticeBench library.
 pub struct LibraryStore {
@@ -206,6 +210,42 @@ impl LibraryStore {
         Ok(track)
     }
 
+    /// Updates or clears a track's saved tempo and pitch overrides in SQLite without changing song ordering.
+    pub fn update_track_dsp(
+        &mut self,
+        track_id: &str,
+        tempo_ratio: Option<f64>,
+        pitch_semitones: Option<i32>,
+        fine_tune_cents: Option<i32>,
+    ) -> Result<Track, LibraryError> {
+        validate_track_dsp(tempo_ratio, pitch_semitones, fine_tune_cents)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut track = query_track(&tx, track_id)?;
+        let updated_at = next_song_timestamp(&tx, track.updated_at)?;
+
+        tx.execute(
+            "UPDATE tracks
+             SET tempo_ratio = ?1, pitch_semitones = ?2, fine_tune_cents = ?3, updated_at = ?4
+             WHERE id = ?5",
+            params![
+                tempo_ratio,
+                pitch_semitones,
+                fine_tune_cents,
+                updated_at,
+                track_id
+            ],
+        )?;
+        tx.commit()?;
+
+        track.tempo_ratio = tempo_ratio;
+        track.pitch_semitones = pitch_semitones;
+        track.fine_tune_cents = fine_tune_cents;
+        track.updated_at = updated_at;
+        Ok(track)
+    }
+
     /// Deletes a song and cascades its tracks, checkpoints, and song MIDI overrides without touching disk files.
     pub fn delete_song(&mut self, song_id: &str) -> Result<(), LibraryError> {
         let tx = self
@@ -373,7 +413,7 @@ impl LibraryStore {
     pub fn list_tracks(&self, song_id: &str) -> Result<Vec<Track>, LibraryError> {
         query_song(&self.conn, song_id)?;
         let mut stmt = self.conn.prepare(
-            "SELECT id, song_id, label, file_path, file_size, fingerprint, default_bpm, volume_override, sort_order, created_at, updated_at
+            "SELECT id, song_id, label, file_path, file_size, fingerprint, default_bpm, volume_override, tempo_ratio, pitch_semitones, fine_tune_cents, sort_order, created_at, updated_at
              FROM tracks WHERE song_id = ?1 ORDER BY sort_order ASC, created_at ASC",
         )?;
         let rows = stmt.query_map(params![song_id], row_to_track)?;
@@ -424,8 +464,8 @@ fn insert_track(
 ) -> Result<Track, LibraryError> {
     let id = Uuid::new_v4().to_string();
     tx.execute(
-        "INSERT INTO tracks (id, song_id, label, file_path, file_size, fingerprint, default_bpm, volume_override, sort_order, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9, ?10)",
+        "INSERT INTO tracks (id, song_id, label, file_path, file_size, fingerprint, default_bpm, volume_override, tempo_ratio, pitch_semitones, fine_tune_cents, sort_order, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL, NULL, NULL, ?8, ?9, ?10)",
         params![
             id,
             song_id,
@@ -449,6 +489,9 @@ fn insert_track(
         fingerprint: prepared.fingerprint.hash.clone(),
         default_bpm: prepared.default_bpm,
         volume_override: None,
+        tempo_ratio: None,
+        pitch_semitones: None,
+        fine_tune_cents: None,
         sort_order,
         created_at: timestamp,
         updated_at: timestamp,
@@ -480,7 +523,7 @@ fn row_to_song(row: &Row<'_>) -> rusqlite::Result<Song> {
 
 pub(super) fn query_track(conn: &Connection, track_id: &str) -> Result<Track, LibraryError> {
     conn.query_row(
-        "SELECT id, song_id, label, file_path, file_size, fingerprint, default_bpm, volume_override, sort_order, created_at, updated_at
+        "SELECT id, song_id, label, file_path, file_size, fingerprint, default_bpm, volume_override, tempo_ratio, pitch_semitones, fine_tune_cents, sort_order, created_at, updated_at
          FROM tracks WHERE id = ?1",
         params![track_id],
         row_to_track,
@@ -510,9 +553,12 @@ pub(super) fn row_to_track(row: &Row<'_>) -> rusqlite::Result<Track> {
         fingerprint: row.get(5)?,
         default_bpm: row.get(6)?,
         volume_override: row.get(7)?,
-        sort_order: row.get(8)?,
-        created_at: row.get(9)?,
-        updated_at: row.get(10)?,
+        tempo_ratio: row.get(8)?,
+        pitch_semitones: row.get(9)?,
+        fine_tune_cents: row.get(10)?,
+        sort_order: row.get(11)?,
+        created_at: row.get(12)?,
+        updated_at: row.get(13)?,
     })
 }
 
@@ -562,6 +608,22 @@ pub(super) fn validate_volume_override(volume: Option<f64>) -> Result<(), Librar
 
 pub(super) fn normalize_volume_override(volume: Option<f64>) -> Option<f64> {
     volume.map(|level| if level == 0.0 { 0.0 } else { level })
+}
+
+pub(super) fn validate_track_dsp(
+    tempo_ratio: Option<f64>,
+    pitch_semitones: Option<i32>,
+    fine_tune_cents: Option<i32>,
+) -> Result<(), LibraryError> {
+    let params = PlaybackDspParams {
+        tempo_ratio: tempo_ratio.unwrap_or(DEFAULT_TEMPO_RATIO),
+        pitch_semitones: pitch_semitones.unwrap_or(DEFAULT_PITCH_SEMITONES),
+        fine_tune_cents: fine_tune_cents.unwrap_or(DEFAULT_FINE_TUNE_CENTS),
+    };
+    params.validate().map_err(|err| match err {
+        AudioError::InvalidInput(msg) => LibraryError::InvalidInput(msg),
+        _ => LibraryError::InvalidInput("invalid playback DSP parameters"),
+    })
 }
 
 fn now_unix_ms() -> i64 {
