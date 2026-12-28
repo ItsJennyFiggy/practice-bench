@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -110,7 +110,15 @@ pub fn parse_practice_action(raw: &str) -> Option<PracticeAction> {
 pub enum MidiTrigger {
     Note(u8),
     Chord(Vec<u8>),
-    ControlChange { controller: u8, threshold: u8 },
+    ControlChange {
+        controller: u8,
+        threshold: u8,
+    },
+    PedalCombo {
+        controller: u8,
+        threshold: u8,
+        notes: Vec<u8>,
+    },
 }
 
 impl MidiTrigger {
@@ -130,6 +138,34 @@ impl MidiTrigger {
             controller,
             threshold: DEFAULT_CC_THRESHOLD,
         }
+    }
+
+    /// Builds a deduplicated, sorted pedal-combo trigger using the default CC threshold (`64`).
+    /// Requires a valid `0..=127` controller and at least one valid `0..=127` note.
+    pub fn pedal_combo(controller: u8, notes: Vec<u8>) -> Option<Self> {
+        Self::pedal_combo_with_threshold(controller, DEFAULT_CC_THRESHOLD, notes)
+    }
+
+    /// Builds a deduplicated, sorted pedal-combo trigger with an explicit CC threshold (`1..=127`).
+    pub fn pedal_combo_with_threshold(
+        controller: u8,
+        threshold: u8,
+        mut notes: Vec<u8>,
+    ) -> Option<Self> {
+        if controller >= 0x80
+            || threshold == 0
+            || threshold >= 0x80
+            || notes.iter().any(|&note| note >= 0x80)
+        {
+            return None;
+        }
+        notes.sort_unstable();
+        notes.dedup();
+        (!notes.is_empty()).then_some(Self::PedalCombo {
+            controller,
+            threshold,
+            notes,
+        })
     }
 }
 
@@ -195,13 +231,28 @@ impl BindingResolver {
     }
 }
 
-/// Stateful, clock-injected MIDI matcher supporting single notes, chords, and rising-edge CC pedals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingNote {
+    note: u8,
+    started_at: u64,
+    /// `None` for plain chord candidates; `Some(controllers)` for notes buffered while one or
+    /// more multi-note `PedalCombo` bindings are active on those controllers.
+    pedal_controllers: Option<Vec<u8>>,
+}
+
+/// Stateful, clock-injected MIDI matcher supporting single notes, chords, CC pedals, and pedal combos.
+///
+/// Precedence on each `NoteOn` is: longest active multi-note `PedalCombo` > active 1-note
+/// `PedalCombo` > longest bare `Chord` (which may consume buffered notes when not subsumed by an
+/// active multi-note `PedalCombo`) > bare `Note`. Incomplete pedal-tagged notes fall back only to
+/// active 1-note `PedalCombo` bindings on expiry and drop silently on `NoteOff` or pedal release.
 #[derive(Debug, Clone)]
 pub struct MidiMatcher {
     chord_window_ms: u64,
     bindings: BTreeMap<PracticeAction, MidiTrigger>,
-    pending_notes: Vec<(u8, u64)>,
+    pending_notes: Vec<PendingNote>,
     cc_values: BTreeMap<u8, u8>,
+    deferred_cc: BTreeSet<PracticeAction>,
 }
 
 impl MidiMatcher {
@@ -211,13 +262,14 @@ impl MidiMatcher {
             bindings,
             pending_notes: Vec::new(),
             cc_values: BTreeMap::new(),
+            deferred_cc: BTreeSet::new(),
         }
     }
 
-    /// Replaces effective bindings on song switch while clearing in-flight chord buffers.
+    /// Replaces effective bindings on song switch while clearing in-flight buffers.
     pub fn set_bindings(&mut self, bindings: BTreeMap<PracticeAction, MidiTrigger>) {
         self.bindings = bindings;
-        self.pending_notes.clear();
+        self.clear_pending_notes();
     }
 
     /// Updates the chord simultaneity window in milliseconds.
@@ -225,10 +277,11 @@ impl MidiMatcher {
         self.chord_window_ms = chord_window_ms;
     }
 
-    /// Drops buffered chord-member notes, e.g. when Map Mode exits so input
-    /// captured while mapping never dispatches afterwards.
+    /// Drops buffered chord-member notes and combo deferral state, e.g. when Map Mode exits
+    /// so input captured while mapping never dispatches afterwards.
     pub fn clear_pending_notes(&mut self) {
         self.pending_notes.clear();
+        self.deferred_cc.clear();
     }
 
     /// Consumes raw MIDI bytes at `now_ms`, returning any triggered actions in deterministic order.
@@ -243,20 +296,33 @@ impl MidiMatcher {
             MidiEvent::ControlChange {
                 controller, value, ..
             } => self.handle_control_change(controller, value, &mut actions),
-            MidiEvent::NoteOff { .. } => {}
+            MidiEvent::NoteOff { note, .. } => {
+                self.pending_notes.retain(|pending| {
+                    !(pending.note == note && pending.pedal_controllers.is_some())
+                });
+            }
         }
         actions
     }
 
-    /// Flushes buffered single-note candidates whose chord window has elapsed by `now_ms`.
+    /// Flushes buffered note candidates whose chord window has elapsed by `now_ms`.
+    ///
+    /// Plain pending notes fall back to bare `Note` bindings; pedal-tagged pending notes fall back
+    /// only to active 1-note `PedalCombo` bindings and otherwise drop silently so incomplete
+    /// multi-note combos never fire stray bare notes while a pedal is held.
     pub fn poll_expired(&mut self, now_ms: u64) -> Vec<PracticeAction> {
         let mut still_pending = Vec::new();
         let mut flushed = Vec::new();
-        for &(note, started_at) in &self.pending_notes {
-            if now_ms.saturating_sub(started_at) > self.chord_window_ms {
-                self.push_single_note_actions(note, &mut flushed);
-            } else {
-                still_pending.push((note, started_at));
+        for pending in std::mem::take(&mut self.pending_notes) {
+            if now_ms.saturating_sub(pending.started_at) <= self.chord_window_ms {
+                still_pending.push(pending);
+                continue;
+            }
+            match pending.pedal_controllers {
+                Some(_) => {
+                    self.fire_single_note_pedal_combos(pending.note, &mut flushed);
+                }
+                None => self.push_single_note_actions(pending.note, &mut flushed),
             }
         }
         self.pending_notes = still_pending;
@@ -264,37 +330,111 @@ impl MidiMatcher {
     }
 
     fn handle_note_on(&mut self, note: u8, now_ms: u64, actions: &mut Vec<PracticeAction>) {
-        let matched = self
-            .bindings
-            .iter()
-            .filter_map(|(&action, trigger)| match trigger {
-                MidiTrigger::Chord(notes)
-                    if notes.contains(&note)
-                        && notes.iter().all(|&needed| {
-                            needed == note || self.pending_notes.iter().any(|&(p, _)| p == needed)
-                        }) =>
-                {
-                    Some((action, notes))
-                }
-                _ => None,
+        // 1. Check active multi-note PedalCombo completions (longest match wins).
+        let matched_combo = self
+            .active_pedal_combos()
+            .filter(|(_, controller, notes)| {
+                notes.len() >= 2
+                    && notes.contains(&note)
+                    && notes.iter().all(|&needed| {
+                        needed == note
+                            || self.pending_notes.iter().any(|p| {
+                                p.note == needed
+                                    && p.pedal_controllers
+                                        .as_ref()
+                                        .is_none_or(|ctrls| ctrls.contains(controller))
+                            })
+                    })
             })
-            .max_by_key(|(_, notes)| notes.len())
-            .map(|(action, notes)| (action, notes.to_vec()));
+            .max_by_key(|(_, _, notes)| notes.len())
+            .map(|(action, controller, notes)| (action, controller, notes.to_vec()));
 
-        if let Some((chord_action, matched_notes)) = matched {
-            actions.push(chord_action);
-            self.pending_notes
-                .retain(|(pending, _)| !matched_notes.contains(pending));
+        if let Some((action, controller, matched_notes)) = matched_combo {
+            actions.push(action);
+            self.suppress_deferred_cc(controller);
+            self.pending_notes.retain(|p| {
+                !(matched_notes.contains(&p.note)
+                    && p.pedal_controllers
+                        .as_ref()
+                        .is_none_or(|ctrls| ctrls.contains(&controller)))
+            });
             return;
         }
 
-        let in_chord = self
+        // 2. Check bare Chord completions unless an active 1-note PedalCombo claims this note
+        //    or an active multi-note PedalCombo still subsumes the chord's notes.
+        let has_active_one_note_combo = self
+            .active_pedal_combos()
+            .any(|(_, _, notes)| notes.len() == 1 && notes[0] == note);
+
+        if !has_active_one_note_combo {
+            let matched_chord = self
+                .bindings
+                .iter()
+                .filter_map(|(&action, trigger)| match trigger {
+                    MidiTrigger::Chord(notes)
+                        if notes.contains(&note)
+                            && notes.iter().all(|&needed| {
+                                needed == note
+                                    || self.pending_notes.iter().any(|p| p.note == needed)
+                            })
+                            && !self.active_pedal_combos().any(|(_, _, combo_notes)| {
+                                combo_notes.len() >= 2
+                                    && notes.iter().all(|n| combo_notes.contains(n))
+                            }) =>
+                    {
+                        Some((action, notes))
+                    }
+                    _ => None,
+                })
+                .max_by_key(|(_, notes)| notes.len())
+                .map(|(action, notes)| (action, notes.to_vec()));
+
+            if let Some((action, matched_notes)) = matched_chord {
+                actions.push(action);
+                self.pending_notes
+                    .retain(|p| !matched_notes.contains(&p.note));
+                return;
+            }
+        }
+
+        // 3. Buffer note if it belongs to any active multi-note PedalCombo.
+        let mut active_pedals: Vec<u8> = self
+            .active_pedal_combos()
+            .filter(|(_, _, notes)| notes.len() >= 2 && notes.contains(&note))
+            .map(|(_, controller, _)| controller)
+            .collect();
+        active_pedals.sort_unstable();
+        active_pedals.dedup();
+        if !active_pedals.is_empty() {
+            self.pending_notes.retain(|p| p.note != note);
+            self.pending_notes.push(PendingNote {
+                note,
+                started_at: now_ms,
+                pedal_controllers: Some(active_pedals),
+            });
+            return;
+        }
+
+        // 4. Check active 1-note PedalCombo matches (PedalCombo > Chord > Note).
+        if self.fire_single_note_pedal_combos(note, actions) {
+            self.pending_notes.retain(|p| p.note != note);
+            return;
+        }
+
+        // 5. Buffer bare Chord member or fire bare Note immediately.
+        if self
             .bindings
             .values()
-            .any(|trigger| matches!(trigger, MidiTrigger::Chord(notes) if notes.contains(&note)));
-        if in_chord {
-            self.pending_notes.retain(|&(pending, _)| pending != note);
-            self.pending_notes.push((note, now_ms));
+            .any(|trigger| matches!(trigger, MidiTrigger::Chord(notes) if notes.contains(&note)))
+        {
+            self.pending_notes
+                .retain(|p| !(p.pedal_controllers.is_none() && p.note == note));
+            self.pending_notes.push(PendingNote {
+                note,
+                started_at: now_ms,
+                pedal_controllers: None,
+            });
         } else {
             self.push_single_note_actions(note, actions);
         }
@@ -308,18 +448,96 @@ impl MidiMatcher {
     ) {
         // Record latest hardware value unconditionally so unbound/disabled periods still track releases.
         let prev = self.cc_values.insert(controller, value).unwrap_or(0);
+        let has_pedal_combo = self.bindings.values().any(|trigger| {
+            matches!(
+                trigger,
+                MidiTrigger::PedalCombo { controller: cc, .. } if *cc == controller
+            )
+        });
+
         for (&action, trigger) in &self.bindings {
             if let MidiTrigger::ControlChange {
                 controller: bound_cc,
                 threshold,
             } = trigger
                 && *bound_cc == controller
-                && prev < *threshold
-                && value >= *threshold
             {
-                actions.push(action);
+                if prev < *threshold && value >= *threshold {
+                    if has_pedal_combo {
+                        self.deferred_cc.insert(action);
+                    } else {
+                        actions.push(action);
+                    }
+                } else if prev >= *threshold
+                    && value < *threshold
+                    && self.deferred_cc.remove(&action)
+                {
+                    actions.push(action);
+                }
             }
         }
+
+        // Drop pending pedal-combo notes whose pedals have all fallen below threshold.
+        let bindings = &self.bindings;
+        let cc_values = &self.cc_values;
+        self.pending_notes
+            .retain_mut(|p| match &mut p.pedal_controllers {
+                Some(controllers) => {
+                    if controllers.contains(&controller)
+                        && !has_active_multi_note_pedal_combo(
+                            bindings, cc_values, controller, p.note,
+                        )
+                    {
+                        controllers.retain(|&c| c != controller);
+                    }
+                    !controllers.is_empty()
+                }
+                None => true,
+            });
+    }
+
+    fn suppress_deferred_cc(&mut self, controller: u8) {
+        let bindings = &self.bindings;
+        self.deferred_cc.retain(|action| {
+            !matches!(
+                bindings.get(action),
+                Some(MidiTrigger::ControlChange { controller: cc, .. }) if *cc == controller
+            )
+        });
+    }
+
+    fn active_pedal_combos(&self) -> impl Iterator<Item = (PracticeAction, u8, &[u8])> {
+        self.bindings.iter().filter_map(|(&action, trigger)| {
+            if let MidiTrigger::PedalCombo {
+                controller,
+                threshold,
+                notes,
+            } = trigger
+                && self.cc_values.get(controller).copied().unwrap_or(0) >= *threshold
+            {
+                Some((action, *controller, notes.as_slice()))
+            } else {
+                None
+            }
+        })
+    }
+
+    fn fire_single_note_pedal_combos(
+        &mut self,
+        note: u8,
+        actions: &mut Vec<PracticeAction>,
+    ) -> bool {
+        let matched: Vec<(PracticeAction, u8)> = self
+            .active_pedal_combos()
+            .filter(|&(_, _, notes)| notes.len() == 1 && notes[0] == note)
+            .map(|(action, controller, _)| (action, controller))
+            .collect();
+
+        for &(action, controller) in &matched {
+            actions.push(action);
+            self.suppress_deferred_cc(controller);
+        }
+        !matched.is_empty()
     }
 
     fn push_single_note_actions(&self, note: u8, actions: &mut Vec<PracticeAction>) {
@@ -329,4 +547,26 @@ impl MidiMatcher {
             }
         }
     }
+}
+
+fn has_active_multi_note_pedal_combo(
+    bindings: &BTreeMap<PracticeAction, MidiTrigger>,
+    cc_values: &BTreeMap<u8, u8>,
+    controller: u8,
+    note: u8,
+) -> bool {
+    let cc_val = cc_values.get(&controller).copied().unwrap_or(0);
+    bindings.values().any(|trigger| match trigger {
+        MidiTrigger::PedalCombo {
+            controller: bound_cc,
+            threshold,
+            notes,
+        } => {
+            *bound_cc == controller
+                && notes.len() >= 2
+                && cc_val >= *threshold
+                && notes.contains(&note)
+        }
+        _ => false,
+    })
 }
