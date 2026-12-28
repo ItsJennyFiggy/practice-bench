@@ -3,16 +3,31 @@ pub mod commands;
 pub mod library;
 pub mod midi;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use tauri::{Emitter, Manager};
 
+fn resolve_app_data_dir<R: tauri::Runtime>(app: &tauri::App<R>) -> tauri::Result<PathBuf> {
+    #[cfg(any(debug_assertions, feature = "webdriver-test"))]
+    if let Some(override_dir) =
+        std::env::var_os("PRACTICE_BENCH_DATA_DIR").filter(|value| !value.is_empty())
+    {
+        return Ok(PathBuf::from(override_dir));
+    }
+
+    app.path().app_data_dir()
+}
+
 /// Launches the PracticeBench Tauri application.
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
+    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    #[cfg(feature = "webdriver-test")]
+    let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
+
+    builder
         .setup(|app| {
-            let data_dir = app.path().app_data_dir()?;
+            let data_dir = resolve_app_data_dir(app)?;
             let state = commands::AppState::open_in_dir(&data_dir)?;
 
             let audio_err_handle = app.handle().clone();
