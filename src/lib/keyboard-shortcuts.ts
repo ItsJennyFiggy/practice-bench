@@ -67,6 +67,8 @@ export interface GlobalShortcutOptions {
   onRestartCheckpoint: () => void;
   onPreviousCheckpoint: () => void;
   onNextCheckpoint: () => void;
+  onSetLoopPoint: (point: 'a' | 'b') => void;
+  onToggleLoop: () => void;
 }
 
 const KEYBOARD_NAV_KEYS = new Set([
@@ -153,6 +155,15 @@ export function installGlobalKeyboardShortcuts(
     } else if (options.hasCheckpoints() && event.key === ']') {
       event.preventDefault();
       options.onNextCheckpoint();
+    } else if (event.key.toLowerCase() === 'i') {
+      event.preventDefault();
+      options.onSetLoopPoint('a');
+    } else if (event.key.toLowerCase() === 'o') {
+      event.preventDefault();
+      options.onSetLoopPoint('b');
+    } else if (event.key.toLowerCase() === 'l') {
+      event.preventDefault();
+      options.onToggleLoop();
     }
   };
 

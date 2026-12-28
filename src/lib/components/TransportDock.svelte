@@ -4,11 +4,14 @@
     AudioOutputDeviceInfo,
     AudioStreamInfo,
     ClickSound,
+    LoopBounds,
+    LoopSettings,
     MixerSettings,
     PlaybackDspParams,
     PracticeAction,
   } from '../api';
   import { formatTimecode } from '../format';
+  import { DEFAULT_LOOP_SETTINGS } from '../loop-contract';
   import {
     DEFAULT_FINE_TUNE_CENTS,
     DEFAULT_PITCH_SEMITONES,
@@ -29,6 +32,7 @@
     DEFAULT_CUE_VOLUME,
     DEFAULT_TRACK_VOLUME,
   } from '../settings-contract';
+  import LoopSettingsPopover from './LoopSettingsPopover.svelte';
   import NumericScrubber from './NumericScrubber.svelte';
   import PitchFineTunePopover from './PitchFineTunePopover.svelte';
   import VolumeOutputPopover from './VolumeOutputPopover.svelte';
@@ -49,6 +53,10 @@
     tempoRatio?: number;
     pitchSemitones?: number;
     fineTuneCents?: number;
+    loopBounds?: LoopBounds | null;
+    loopEnabled?: boolean;
+    loopSettings?: LoopSettings;
+    loopBpm?: number;
     clickSound: ClickSound;
     outputDevices: AudioOutputDeviceInfo[];
     preferredDevice: string | null;
@@ -76,6 +84,9 @@
     onResetTrackVolumeOverride?: () => Promise<void> | void;
     onResetToDefaults?: () => Promise<void> | void;
     onUpdatePlaybackDsp?: (params: PlaybackDspParams) => Promise<void> | void;
+    onToggleLoop?: () => void;
+    onUpdateLoopSettings?: (settings: LoopSettings) => Promise<void> | void;
+    onClearLoopBounds?: () => Promise<void> | void;
     onSelectClickSound: (sound: ClickSound) => Promise<void> | void;
     onSelectOutputDevice: (deviceName: string | null) => Promise<void> | void;
     onRefreshOutputDevices?: () => Promise<void> | void;
@@ -100,6 +111,10 @@
     tempoRatio = DEFAULT_TEMPO_RATIO,
     pitchSemitones = DEFAULT_PITCH_SEMITONES,
     fineTuneCents = DEFAULT_FINE_TUNE_CENTS,
+    loopBounds = null,
+    loopEnabled = false,
+    loopSettings = DEFAULT_LOOP_SETTINGS,
+    loopBpm = 120,
     clickSound,
     outputDevices,
     preferredDevice,
@@ -120,6 +135,9 @@
     onResetTrackVolumeOverride,
     onResetToDefaults,
     onUpdatePlaybackDsp,
+    onToggleLoop,
+    onUpdateLoopSettings,
+    onClearLoopBounds,
     onSelectClickSound,
     onSelectOutputDevice,
     onRefreshOutputDevices,
@@ -132,12 +150,18 @@
   let volumeBtnEl = $state<HTMLButtonElement | null>(null);
   let pitchOpen = $state(false);
   let pitchBtnEl = $state<HTMLButtonElement | null>(null);
+  let loopOpen = $state(false);
+  let loopSettingsBtnEl = $state<HTMLButtonElement | null>(null);
 
   $effect(() => {
     if (!hasTrack) {
       pitchOpen = false;
+      loopOpen = false;
     }
   });
+
+  let hasLoopBounds = $derived(loopBounds !== null);
+  let loopActive = $derived(hasTrack && loopEnabled && hasLoopBounds);
 
   let effectiveTempoRatio = $derived(
     hasTrack ? tempoRatio : DEFAULT_TEMPO_RATIO,
@@ -238,7 +262,58 @@
       return;
     }
     volumeOpen = false;
+    loopOpen = false;
     pitchOpen = true;
+  }
+
+  function toggleLoopPopover(): void {
+    if (!hasTrack) {
+      return;
+    }
+    if (loopOpen) {
+      loopOpen = false;
+      return;
+    }
+    volumeOpen = false;
+    pitchOpen = false;
+    loopOpen = true;
+  }
+
+  function handleLoopToggleClick(): void {
+    handleMappableClick('LoopToggle', () => {
+      if (!hasTrack || !hasLoopBounds) {
+        return;
+      }
+      onToggleLoop?.();
+    });
+  }
+
+  function emitLoopSettings(next: LoopSettings): void {
+    if (!hasTrack || !onUpdateLoopSettings) {
+      return;
+    }
+    try {
+      const result = onUpdateLoopSettings(next);
+      if (result && typeof (result as Promise<void>).catch === 'function') {
+        void (result as Promise<void>).catch(() => {});
+      }
+    } catch {
+      // Errors are surfaced by the store/caller.
+    }
+  }
+
+  function emitClearLoopBounds(): void {
+    if (!hasTrack || !onClearLoopBounds) {
+      return;
+    }
+    try {
+      const result = onClearLoopBounds();
+      if (result && typeof (result as Promise<void>).catch === 'function') {
+        void (result as Promise<void>).catch(() => {});
+      }
+    } catch {
+      // Errors are surfaced by the store/caller.
+    }
   }
 
   let displayTimecode = $derived(
@@ -286,6 +361,7 @@
   let nextCheckpointLabel = $derived(
     midiStateLabel('Next checkpoint', 'NextCheckpoint'),
   );
+  let loopToggleLabel = $derived(midiStateLabel('Loop A–B', 'LoopToggle'));
 
   /**
    * Map Mode reroutes clicks on the four mappable transport controls to MIDI
@@ -316,6 +392,7 @@
       return;
     }
     pitchOpen = false;
+    loopOpen = false;
     volumeOpen = true;
     if (onRefreshOutputDevices) {
       try {
@@ -662,6 +739,50 @@
     </div>
 
     <div class="utility-cluster">
+      <div
+        class="loop-split"
+        class:is-dimmed={!hasTrack && !midiMapOpen}
+        role="group"
+        aria-label="Loop A-B"
+      >
+        <button
+          id="loop-toggle-btn"
+          type="button"
+          class="loop-toggle-btn"
+          class:is-active={loopActive}
+          class:is-midi-mappable={midiMapOpen}
+          class:is-midi-bound={midiMapOpen && isMidiBound('LoopToggle')}
+          class:is-midi-armed={isMidiArmed('LoopToggle')}
+          data-midi-action="LoopToggle"
+          aria-pressed={loopActive}
+          aria-label={loopToggleLabel}
+          title={loopToggleLabel}
+          disabled={(!hasTrack || !hasLoopBounds) && !midiMapOpen}
+          onclick={handleLoopToggleClick}
+        >
+          <span class="loop-toggle-label">Loop A–B</span>
+          {#if midiMapOpen && isMidiBound('LoopToggle')}
+            <span class="midi-bound-dot" aria-hidden="true"></span>
+          {/if}
+          {@render dispatchPulse('LoopToggle', true)}
+        </button>
+        <button
+          bind:this={loopSettingsBtnEl}
+          id="loop-settings-btn"
+          type="button"
+          class="loop-settings-btn"
+          class:is-active={loopOpen}
+          aria-label="Loop settings"
+          aria-haspopup="dialog"
+          aria-expanded={loopOpen}
+          title="Loop settings"
+          disabled={!hasTrack}
+          onclick={toggleLoopPopover}
+        >
+          <span aria-hidden="true">▾</span>
+        </button>
+      </div>
+
       <button
         bind:this={volumeBtnEl}
         id="volume-btn"
@@ -752,6 +873,20 @@
       onChangePitch={commitPitch}
       onClose={() => {
         pitchOpen = false;
+      }}
+    />
+  {/if}
+
+  {#if loopOpen && hasTrack}
+    <LoopSettingsPopover
+      triggerEl={loopSettingsBtnEl}
+      settings={loopSettings}
+      bounds={loopBounds}
+      {loopBpm}
+      onUpdateSettings={emitLoopSettings}
+      onClearBounds={emitClearLoopBounds}
+      onClose={() => {
+        loopOpen = false;
       }}
     />
   {/if}
@@ -1295,5 +1430,101 @@
     background: color-mix(in srgb, var(--color-accent-midi) 18%, transparent);
     border-color: var(--color-accent-midi);
     color: var(--color-ink-primary);
+  }
+
+  .loop-split {
+    position: relative;
+    height: 28px;
+    display: inline-flex;
+    align-items: stretch;
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--radius-sm);
+    background: var(--color-surface-panel);
+    overflow: hidden;
+  }
+
+  .loop-split.is-dimmed {
+    opacity: 0.45;
+  }
+
+  .loop-toggle-btn {
+    position: relative;
+    padding: 0 var(--space-sm);
+    border: 0;
+    border-right: 1px solid var(--color-border-subtle);
+    background: transparent;
+    color: var(--color-ink-muted);
+    font-family: var(--font-sans);
+    font-size: var(--text-label-sm-size);
+    font-weight: 500;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-xs);
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background-color var(--motion-state-change),
+      color var(--motion-state-change);
+  }
+
+  .loop-toggle-btn:hover:not(:disabled) {
+    background: var(--color-surface-hover);
+    color: var(--color-ink-primary);
+  }
+
+  .loop-toggle-btn:disabled {
+    cursor: not-allowed;
+  }
+
+  .loop-toggle-btn.is-active {
+    background: color-mix(in srgb, var(--color-accent-loop) 16%, transparent);
+    color: var(--color-accent-loop);
+    font-weight: 600;
+  }
+
+  .loop-toggle-btn.is-midi-mappable {
+    background-color: color-mix(
+      in srgb,
+      var(--color-accent-midi) 15%,
+      transparent
+    );
+    box-shadow: inset 0 0 0 1px var(--color-accent-midi);
+  }
+
+  .loop-toggle-btn.is-midi-armed {
+    box-shadow: inset 0 0 0 2px var(--color-accent-midi);
+    animation: midi-armed-pulse-inset 1.2s ease-in-out infinite;
+  }
+
+  .loop-settings-btn {
+    padding: 0 6px;
+    border: 0;
+    background: transparent;
+    color: var(--color-ink-muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-keycap-size);
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition:
+      background-color var(--motion-state-change),
+      color var(--motion-state-change);
+  }
+
+  .loop-settings-btn:hover:not(:disabled) {
+    background: var(--color-surface-hover);
+    color: var(--color-ink-primary);
+  }
+
+  .loop-settings-btn:disabled {
+    cursor: not-allowed;
+  }
+
+  .loop-settings-btn.is-active {
+    color: var(--color-accent-loop);
   }
 </style>

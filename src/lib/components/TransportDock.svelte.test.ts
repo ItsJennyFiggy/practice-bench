@@ -28,6 +28,9 @@ describe('TransportDock', () => {
       onNextCheckpoint: vi.fn(),
       onUpdateMixer: vi.fn(),
       onUpdatePlaybackDsp: vi.fn(),
+      onToggleLoop: vi.fn(),
+      onUpdateLoopSettings: vi.fn(),
+      onClearLoopBounds: vi.fn(),
       onSelectClickSound: vi.fn(),
       onSelectOutputDevice: vi.fn(),
       onRefreshOutputDevices: vi.fn(),
@@ -1072,5 +1075,85 @@ describe('TransportDock', () => {
       target.querySelector('[aria-label="Pitch and fine-tune"]'),
     ).toBeNull();
     expect(document.activeElement).toBe(pitchBtn);
+  });
+
+  it('toggles the loop from the split-button with aria-pressed reflecting the enabled state', async () => {
+    const { onToggleLoop } = mountDock({
+      loopBounds: { start_ms: 34_200, end_ms: 52_600 },
+      loopEnabled: false,
+    });
+
+    const toggle = target.querySelector<HTMLButtonElement>('#loop-toggle-btn')!;
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+
+    toggle.click();
+    await tick();
+    expect(onToggleLoop).toHaveBeenCalledTimes(1);
+
+    unmount(mounted!);
+    mounted = null;
+    mountDock({
+      loopBounds: { start_ms: 34_200, end_ms: 52_600 },
+      loopEnabled: true,
+    });
+    const activeToggle =
+      target.querySelector<HTMLButtonElement>('#loop-toggle-btn')!;
+    expect(activeToggle.getAttribute('aria-pressed')).toBe('true');
+    expect(activeToggle.classList.contains('is-active')).toBe(true);
+  });
+
+  it('disables the whole loop split-button without a track and only the toggle without bounds', () => {
+    mountDock({ hasTrack: false });
+    expect(
+      target.querySelector<HTMLButtonElement>('#loop-toggle-btn')!.disabled,
+    ).toBe(true);
+    expect(
+      target.querySelector<HTMLButtonElement>('#loop-settings-btn')!.disabled,
+    ).toBe(true);
+
+    unmount(mounted!);
+    mounted = null;
+    mountDock({ hasTrack: true, loopBounds: null });
+    expect(
+      target.querySelector<HTMLButtonElement>('#loop-toggle-btn')!.disabled,
+    ).toBe(true);
+    expect(
+      target.querySelector<HTMLButtonElement>('#loop-settings-btn')!.disabled,
+    ).toBe(false);
+  });
+
+  it('keeps the Loop settings popover mutually exclusive with the Volume and Pitch popovers', async () => {
+    mountDock({
+      loopBounds: { start_ms: 34_200, end_ms: 52_600 },
+      loopEnabled: true,
+    });
+
+    target.querySelector<HTMLButtonElement>('#volume-btn')!.click();
+    await tick();
+    expect(
+      target.querySelector('[aria-label="Volume and output popover"]'),
+    ).not.toBeNull();
+
+    target.querySelector<HTMLButtonElement>('#loop-settings-btn')!.click();
+    await tick();
+    expect(
+      target.querySelector('[aria-label="Volume and output popover"]'),
+    ).toBeNull();
+    expect(target.querySelector('.loop-popover')).not.toBeNull();
+
+    target.querySelector<HTMLButtonElement>('#pitch-readout-btn')!.click();
+    await tick();
+    expect(target.querySelector('.loop-popover')).toBeNull();
+    expect(
+      target.querySelector('[aria-label="Pitch and fine-tune"]'),
+    ).not.toBeNull();
+
+    target.querySelector<HTMLButtonElement>('#loop-settings-btn')!.click();
+    await tick();
+    expect(
+      target.querySelector('[aria-label="Pitch and fine-tune"]'),
+    ).toBeNull();
+    expect(target.querySelector('.loop-popover')).not.toBeNull();
   });
 });

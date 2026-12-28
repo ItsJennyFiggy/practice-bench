@@ -112,6 +112,35 @@ describe('createPreviewFixture workstation mode', () => {
       expect(createPreviewFixture(mode).dispatchBindings).toBeUndefined();
     }
   });
+
+  it('models an active A–B loop over Theme A so the loop lane and split-button render', () => {
+    const fixture = createPreviewFixture('workstation');
+
+    expect(fixture.loopBounds).toEqual({ start_ms: 34_200, end_ms: 52_600 });
+    expect(fixture.loopEnabled).toBe(true);
+    expect(fixture.loopSettings).toEqual({
+      repeat_mode: 'seamless',
+      gap_ms: 1500,
+      count_in_beats: 4,
+    });
+    const activeTrack = fixture.tracksBySongId['s1'].find(
+      (t) => t.id === 't2',
+    )!;
+    expect(activeTrack.loop_start_ms).toBe(34_200);
+    expect(activeTrack.loop_end_ms).toBe(52_600);
+
+    for (const mode of [
+      'empty',
+      'offline',
+      'popover',
+      'midi-map',
+      'settings',
+    ] as const) {
+      const other = createPreviewFixture(mode);
+      expect(other.loopBounds).toBeNull();
+      expect(other.loopEnabled).toBe(false);
+    }
+  });
 });
 
 describe('createPreviewFixture settings mode', () => {

@@ -120,6 +120,9 @@ function createTransportMocks() {
     nextCheckpoint: vi.fn<TransportApi['nextCheckpoint']>(),
     getTransportSnapshot: vi.fn<TransportApi['getTransportSnapshot']>(),
     setPlaybackDsp: vi.fn<TransportApi['setPlaybackDsp']>(),
+    setLoopBounds: vi.fn<TransportApi['setLoopBounds']>(),
+    clearLoopBounds: vi.fn<TransportApi['clearLoopBounds']>(),
+    setLoopConfig: vi.fn<TransportApi['setLoopConfig']>(),
   } satisfies Record<keyof TransportApi, ReturnType<typeof vi.fn>>;
 }
 

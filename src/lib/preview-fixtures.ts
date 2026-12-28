@@ -3,6 +3,8 @@ import type {
   AudioStreamInfo,
   Checkpoint,
   ClickSound,
+  LoopBounds,
+  LoopSettings,
   MidiConnectionState,
   MixerSettings,
   MidiTrigger,
@@ -13,6 +15,7 @@ import type {
 } from './api';
 import type { MidiLearnTarget, MidiMapScope } from './midi-learn';
 import { formatMidiTrigger } from './midi-trigger';
+import { DEFAULT_LOOP_SETTINGS } from './loop-contract';
 import { DEFAULT_CHORD_WINDOW_MS } from './settings-contract';
 import {
   PRACTICE_ACTIONS,
@@ -49,6 +52,9 @@ export interface PreviewFixture {
   positionMs: number;
   durationMs: number;
   isPlaying: boolean;
+  loopBounds: LoopBounds | null;
+  loopEnabled: boolean;
+  loopSettings: LoopSettings;
   offlineTrackIds: string[];
   initialVolumeOpen: boolean;
   initialSettingsOpen: boolean;
@@ -217,6 +223,9 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
       positionMs: 0,
       durationMs: 0,
       isPlaying: false,
+      loopBounds: null,
+      loopEnabled: false,
+      loopSettings: { ...DEFAULT_LOOP_SETTINGS },
       offlineTrackIds: [],
       initialVolumeOpen: false,
       initialSettingsOpen: false,
@@ -324,6 +333,11 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
         pitch_semitones: null,
         fine_tune_cents: null,
         ...EMPTY_LOOP_RAMP,
+        // The workstation preview models an active A–B loop over Theme A so
+        // the loop lane, overview span, and dock split-button are visible.
+        ...(mode === 'workstation'
+          ? { loop_start_ms: 34_200, loop_end_ms: 52_600 }
+          : {}),
         sort_order: 1,
         created_at: 100,
         updated_at: 200,
@@ -567,6 +581,10 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
     positionMs: 44_600,
     durationMs,
     isPlaying: mode === 'popover' || mode === 'midi-map',
+    loopBounds:
+      mode === 'workstation' ? { start_ms: 34_200, end_ms: 52_600 } : null,
+    loopEnabled: mode === 'workstation',
+    loopSettings: { ...DEFAULT_LOOP_SETTINGS },
     offlineTrackIds: mode === 'offline' ? ['t2', 't3'] : [],
     initialVolumeOpen: mode === 'popover',
     initialSettingsOpen: mode === 'settings',

@@ -4,6 +4,8 @@
   import type {
     Checkpoint,
     ClickSound,
+    LoopBounds,
+    LoopSettings,
     MixerSettings,
     PlaybackDspParams,
     Track,
@@ -19,6 +21,16 @@
   import WaveformTimeline from './lib/components/WaveformTimeline.svelte';
   import { formatTimecode } from './lib/format';
   import { installGlobalKeyboardShortcuts } from './lib/keyboard-shortcuts';
+  import {
+    clampLoopBounds,
+    clampLoopSettings,
+    DEFAULT_LOOP_SETTINGS,
+    isDefaultLoopSettings,
+    MIN_LOOP_SPAN_MS,
+    resolveLoopBpm,
+    resolveTrackLoopBounds,
+    resolveTrackLoopSettings,
+  } from './lib/loop-contract';
   import { createMidiSessionController } from './lib/midi-session-controller.svelte';
   import { installNativeFileDrop } from './lib/native-file-drop';
   import {
@@ -147,15 +159,18 @@
     getActiveTrack: () => activeTrack,
     isTrackReady: () => isTrackReady,
     hasCheckpoints: () => checkpoints.length > 0,
+    hasLoopBounds: () => loopBounds !== null,
     isDispatchBlocked: () => confirmation !== null || settingsOpen,
     onTogglePlayPause: () => playback.handleTogglePlayPause(),
     onTransportNav: (kind) => playback.handleTransportNav(kind),
+    onToggleLoop: () => handleToggleLoop(),
     clearAllErrors,
   });
   midiSession.startEffects();
   onDestroy(() => {
     trackVolumeSyncSeq += 1;
     dspSyncSeq += 1;
+    loopSyncSeq += 1;
     workspace.dispose();
     playback.dispose();
     midiSession.dispose();
@@ -168,6 +183,27 @@
   let isPlaying = $derived(playback.isPlaying);
   let positionMs = $derived(playback.positionMs);
   let durationMs = $derived(playback.durationMs);
+  let loopBounds = $derived<LoopBounds | null>(
+    preview ? preview.loopBounds : transport.loopBounds,
+  );
+  let loopEnabled = $derived(
+    preview ? preview.loopEnabled : transport.loopEnabled,
+  );
+  let loopSettings = $derived<LoopSettings>(
+    preview ? preview.loopSettings : transport.loopSettings,
+  );
+  // Read-only Loop BPM for the settings popover, mirroring the Rust
+  // resolve_loop_bpm chain: checkpoint override at/before A, then track
+  // default, then 120.
+  let loopBpm = $derived(
+    loopBounds
+      ? resolveLoopBpm(
+          loopBounds.start_ms,
+          activeTrack?.default_bpm ?? null,
+          checkpoints,
+        )
+      : (activeTrack?.default_bpm ?? 120),
+  );
   let mixer = $derived<MixerSettings>(
     preview ? preview.mixer : audioSettings.mixer,
   );
@@ -560,6 +596,315 @@
     await Promise.all(ops);
   }
 
+  // --- Loop A–B state, persistence, and hydration ---
+
+  interface LoopState {
+    bounds: LoopBounds | null;
+    settings: LoopSettings;
+  }
+
+  interface PendingTrackLoop {
+    desired: LoopState;
+    inFlight: boolean;
+    hasQueued: boolean;
+    queuedValue: LoopState;
+    promise: Promise<Track | null>;
+  }
+
+  let lastSyncedLoopTrackId: string | null = null;
+  let loopSyncSeq = 0;
+  const pendingTrackLoopWrites = new Map<string, PendingTrackLoop>();
+
+  function toPersistedTrackLoop(
+    trackId: string,
+    state: LoopState,
+  ): {
+    trackId: string;
+    startMs: number | null;
+    endMs: number | null;
+    settings: LoopSettings | null;
+  } {
+    return {
+      trackId,
+      startMs: state.bounds?.start_ms ?? null,
+      endMs: state.bounds?.end_ms ?? null,
+      // Null settings columns represent contract defaults, mirroring the
+      // DSP persistence convention.
+      settings: isDefaultLoopSettings(state.settings) ? null : state.settings,
+    };
+  }
+
+  function effectiveTrackLoop(track: Track | null): LoopState {
+    if (!track) {
+      return { bounds: null, settings: { ...DEFAULT_LOOP_SETTINGS } };
+    }
+    const pending = pendingTrackLoopWrites.get(track.id);
+    if (pending) {
+      return pending.desired;
+    }
+    return {
+      bounds: resolveTrackLoopBounds(track),
+      settings: resolveTrackLoopSettings(track),
+    };
+  }
+
+  /**
+   * The live loop state, preferring a coalesced in-flight write's desired
+   * value so rapid edits never persist a stale half-state (the
+   * `update_track_loop` command overwrites all loop columns per call).
+   */
+  function currentLoopState(): LoopState {
+    const track = activeTrack;
+    if (track && !preview) {
+      const pending = pendingTrackLoopWrites.get(track.id);
+      if (pending) {
+        return pending.desired;
+      }
+    }
+    return preview
+      ? { bounds: preview.loopBounds, settings: preview.loopSettings }
+      : {
+          bounds: transport.loopBounds,
+          settings: transport.loopSettings,
+        };
+  }
+
+  /**
+   * Persists a track's complete loop state while coalescing rapid edits: the
+   * first write starts immediately and newer states arriving while it is in
+   * flight overwrite a single pending slot drained once the current write
+   * settles (mirroring the volume-override and DSP write coalescers).
+   */
+  function persistTrackLoop(
+    trackId: string,
+    state: LoopState,
+  ): Promise<Track | null> {
+    const existing = pendingTrackLoopWrites.get(trackId);
+    if (existing?.inFlight) {
+      existing.desired = state;
+      existing.hasQueued = true;
+      existing.queuedValue = state;
+      return existing.promise;
+    }
+    const entry: PendingTrackLoop = {
+      desired: state,
+      inFlight: true,
+      hasQueued: false,
+      queuedValue: state,
+      promise: Promise.resolve(null),
+    };
+    pendingTrackLoopWrites.set(trackId, entry);
+    entry.promise = (async () => {
+      let nextToSend = state;
+      let lastResult: Track | null = null;
+      try {
+        while (true) {
+          try {
+            lastResult = await workspace.handleUpdateTrackLoop(
+              toPersistedTrackLoop(trackId, nextToSend),
+            );
+          } catch (error) {
+            if (!entry.hasQueued) {
+              throw error;
+            }
+          }
+          if (!entry.hasQueued) {
+            return lastResult;
+          }
+          nextToSend = entry.queuedValue;
+          entry.hasQueued = false;
+        }
+      } finally {
+        entry.inFlight = false;
+        if (pendingTrackLoopWrites.get(trackId) === entry) {
+          pendingTrackLoopWrites.delete(trackId);
+        }
+      }
+    })();
+    return entry.promise;
+  }
+
+  /**
+   * Hydrates the loaded track's persisted loop bounds and settings into the
+   * audio session once its audio finishes loading (the session clears loop
+   * bounds on every load). Keyed on the transport's loaded track id rather
+   * than the library selection so the push never races the audio load, and
+   * guarded by `loopSyncSeq` against stale track switches. The loop always
+   * hydrates disabled — enabled state is session-only, never persisted.
+   */
+  $effect(() => {
+    if (preview) {
+      return;
+    }
+    const track = activeTrack;
+    const loadedTrackId =
+      track !== null && transport.trackId === track.id ? track.id : null;
+    if (loadedTrackId === lastSyncedLoopTrackId) {
+      return;
+    }
+    lastSyncedLoopTrackId = loadedTrackId;
+    if (loadedTrackId === null) {
+      return;
+    }
+    const seq = ++loopSyncSeq;
+    untrack(() => {
+      void transport
+        .applyLoopState(
+          () => {
+            const current = activeTrack;
+            const target =
+              current && current.id === loadedTrackId ? current : track;
+            return effectiveTrackLoop(target);
+          },
+          () => seq === loopSyncSeq,
+        )
+        .catch(() => {});
+    });
+  });
+
+  /**
+   * Sets loop bounds from any caller (waveform badge drag, checkpoint Loop
+   * section, I/O keys). Never starts playback and never changes the enabled
+   * flag; the session applies the new bounds to the current enabled state.
+   */
+  async function handleSetLoopBounds(
+    startMs: number,
+    endMs: number,
+  ): Promise<void> {
+    const clamped = clampLoopBounds(startMs, endMs, durationMs);
+    if (!clamped) {
+      return;
+    }
+    const targetTrackId = activeTrack?.id ?? null;
+    const next: LoopState = {
+      bounds: clamped,
+      settings: currentLoopState().settings,
+    };
+    if (preview) {
+      preview.setLoopBounds(clamped.start_ms, clamped.end_ms);
+      if (targetTrackId !== null) {
+        await workspace.handleUpdateTrackLoop(
+          toPersistedTrackLoop(targetTrackId, next),
+        );
+      }
+      return;
+    }
+    loopSyncSeq += 1;
+    const ops: Promise<unknown>[] = [
+      transport.setLoopBounds(clamped.start_ms, clamped.end_ms),
+    ];
+    if (targetTrackId !== null) {
+      ops.push(persistTrackLoop(targetTrackId, next));
+    }
+    await Promise.all(ops);
+  }
+
+  async function handleClearLoopBounds(): Promise<void> {
+    const targetTrackId = activeTrack?.id ?? null;
+    const next: LoopState = {
+      bounds: null,
+      settings: currentLoopState().settings,
+    };
+    if (preview) {
+      preview.clearLoopBounds();
+      if (targetTrackId !== null) {
+        await workspace.handleUpdateTrackLoop(
+          toPersistedTrackLoop(targetTrackId, next),
+        );
+      }
+      return;
+    }
+    loopSyncSeq += 1;
+    const ops: Promise<unknown>[] = [transport.clearLoopBounds()];
+    if (targetTrackId !== null) {
+      ops.push(persistTrackLoop(targetTrackId, next));
+    }
+    await Promise.all(ops);
+  }
+
+  /**
+   * Toggles the loop on/off (dock split-button, L key, MIDI LoopToggle).
+   * Enabling requires existing bounds; disabling preserves them ghosted.
+   * Enabled state is session-only and never persisted or auto-started.
+   */
+  async function handleToggleLoop(): Promise<void> {
+    if (currentLoopState().bounds === null) {
+      return;
+    }
+    if (preview) {
+      preview.setLoopEnabled(!preview.loopEnabled);
+      return;
+    }
+    loopSyncSeq += 1;
+    await transport.setLoopConfig(!transport.loopEnabled);
+  }
+
+  async function handleUpdateLoopSettings(
+    settings: LoopSettings,
+  ): Promise<void> {
+    const clamped = clampLoopSettings(settings);
+    const targetTrackId = activeTrack?.id ?? null;
+    const next: LoopState = {
+      bounds: currentLoopState().bounds,
+      settings: clamped,
+    };
+    if (preview) {
+      preview.updateLoopSettings(clamped);
+      if (targetTrackId !== null) {
+        await workspace.handleUpdateTrackLoop(
+          toPersistedTrackLoop(targetTrackId, next),
+        );
+      }
+      return;
+    }
+    loopSyncSeq += 1;
+    const ops: Promise<unknown>[] = [
+      transport.setLoopConfig(transport.loopEnabled, clamped),
+    ];
+    if (targetTrackId !== null) {
+      ops.push(persistTrackLoop(targetTrackId, next));
+    }
+    await Promise.all(ops);
+  }
+
+  /**
+   * I/O keys: I sets A to the playhead (preserving B when the span stays
+   * valid, otherwise moving B to keep the minimum span), O sets B
+   * symmetrically. With no existing bounds, I loops to the track end and O
+   * loops from the track start. Invalid spans are a no-op.
+   */
+  function handleSetLoopPoint(point: 'a' | 'b'): void {
+    const duration = durationMs;
+    if (!Number.isFinite(duration) || duration < MIN_LOOP_SPAN_MS) {
+      return;
+    }
+    const position = Math.max(0, Math.min(duration, Math.round(positionMs)));
+    const bounds = currentLoopState().bounds;
+    let candidate: { start: number; end: number };
+    if (point === 'a') {
+      if (bounds && position <= bounds.end_ms - MIN_LOOP_SPAN_MS) {
+        candidate = { start: position, end: bounds.end_ms };
+      } else if (bounds) {
+        candidate = { start: position, end: position + MIN_LOOP_SPAN_MS };
+      } else {
+        candidate = { start: position, end: duration };
+      }
+    } else {
+      if (bounds && position >= bounds.start_ms + MIN_LOOP_SPAN_MS) {
+        candidate = { start: bounds.start_ms, end: position };
+      } else if (bounds) {
+        candidate = { start: position - MIN_LOOP_SPAN_MS, end: position };
+      } else {
+        candidate = { start: 0, end: position };
+      }
+    }
+    const clamped = clampLoopBounds(candidate.start, candidate.end, duration);
+    if (!clamped) {
+      return;
+    }
+    void handleSetLoopBounds(clamped.start_ms, clamped.end_ms).catch(() => {});
+  }
+
   // Whenever the active track changes, synchronize live track gain to
   // `track.volume_override ?? settings.defaultTrackVolume` so the previous
   // track's live gain never leaks onto the newly loaded track. Reading
@@ -866,6 +1211,12 @@
       onNextCheckpoint: () => {
         void handleTransportNav('next').catch(() => {});
       },
+      onSetLoopPoint: (point) => {
+        handleSetLoopPoint(point);
+      },
+      onToggleLoop: () => {
+        void handleToggleLoop().catch(() => {});
+      },
     });
 
     return () => {
@@ -927,6 +1278,10 @@
     tempoRatio={activeDsp.tempo_ratio}
     pitchSemitones={activeDsp.pitch_semitones}
     fineTuneCents={activeDsp.fine_tune_cents}
+    {loopBounds}
+    {loopEnabled}
+    {loopSettings}
+    {loopBpm}
     {clickSound}
     {outputDevices}
     {preferredDevice}
@@ -950,6 +1305,9 @@
     onResetTrackVolumeOverride={handleResetTrackVolumeOverride}
     onResetToDefaults={handleResetVolumesToDefaults}
     onUpdatePlaybackDsp={handleUpdatePlaybackDsp}
+    onToggleLoop={() => void handleToggleLoop().catch(() => {})}
+    onUpdateLoopSettings={handleUpdateLoopSettings}
+    onClearLoopBounds={handleClearLoopBounds}
     onSelectClickSound={handleSelectClickSound}
     onSelectOutputDevice={handleSelectOutputDevice}
     onRefreshOutputDevices={preview
@@ -1156,6 +1514,10 @@
           {theme}
           {beatGridVisible}
           wheelMode={waveformWheelMode}
+          {loopBounds}
+          {loopEnabled}
+          onUpdateLoopBounds={(startMs, endMs) =>
+            void handleSetLoopBounds(startMs, endMs).catch(() => {})}
           onSeek={(ms) => void handleSeek(ms)}
           onSelectCheckpoint={(cp) => void handleSelectCheckpoint(cp)}
           onUpdateCheckpoint={(checkpointId, patch) =>
@@ -1211,6 +1573,8 @@
             onDeleteCheckpoint={(checkpointId) =>
               workspace.handleDeleteCheckpoint(checkpointId)}
             onToggleBeatGrid={handleToggleBeatGrid}
+            onLoopSection={(startMs, endMs) =>
+              void handleSetLoopBounds(startMs, endMs).catch(() => {})}
           />
         {/if}
       </div>
