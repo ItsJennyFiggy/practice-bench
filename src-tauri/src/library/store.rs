@@ -8,9 +8,11 @@ use super::fingerprint::{default_display_name, fingerprint_file};
 use super::migrations;
 use super::models::{FileFingerprint, LibraryError, Song, Track};
 use crate::audio::{
-    AudioError, DEFAULT_FINE_TUNE_CENTS, DEFAULT_PITCH_SEMITONES, DEFAULT_TEMPO_RATIO,
-    PlaybackDspParams,
+    AudioError, DEFAULT_FINE_TUNE_CENTS, DEFAULT_PITCH_SEMITONES, DEFAULT_TEMPO_RATIO, LoopBounds,
+    LoopRepeatMode, LoopSettings, PlaybackDspParams, RampCompletionMode, SpeedRampConfig,
 };
+
+pub(super) const TRACK_SELECT_COLUMNS: &str = "id, song_id, label, file_path, file_size, fingerprint, default_bpm, volume_override, tempo_ratio, pitch_semitones, fine_tune_cents, loop_start_ms, loop_end_ms, loop_repeat_mode, loop_gap_ms, loop_count_in_beats, ramp_start_ratio, ramp_target_ratio, ramp_step_ratio, ramp_repeats_per_step, ramp_bump_mode, ramp_completion_mode, sort_order, created_at, updated_at";
 
 /// SQLite-backed store handle for the local PracticeBench library.
 pub struct LibraryStore {
@@ -246,6 +248,96 @@ impl LibraryStore {
         Ok(track)
     }
 
+    /// Updates or clears a track's saved A–B loop bounds and settings without changing song ordering.
+    pub fn update_track_loop(
+        &mut self,
+        track_id: &str,
+        start_ms: Option<u64>,
+        end_ms: Option<u64>,
+        settings: Option<LoopSettings>,
+    ) -> Result<Track, LibraryError> {
+        let bounds = validate_loop_bounds(start_ms, end_ms)?;
+        validate_loop_settings(settings)?;
+        let gap_ms_i64 = settings
+            .map(|s| {
+                i64::try_from(s.gap_ms)
+                    .map_err(|_| LibraryError::InvalidInput("loop gap exceeds SQLite range"))
+            })
+            .transpose()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut track = query_track(&tx, track_id)?;
+        let updated_at = next_song_timestamp(&tx, track.updated_at)?;
+
+        tx.execute(
+            "UPDATE tracks
+             SET loop_start_ms = ?1, loop_end_ms = ?2, loop_repeat_mode = ?3,
+                 loop_gap_ms = ?4, loop_count_in_beats = ?5, updated_at = ?6
+             WHERE id = ?7",
+            params![
+                bounds.map(|(s, _)| s),
+                bounds.map(|(_, e)| e),
+                settings.map(|s| s.repeat_mode.as_str()),
+                gap_ms_i64,
+                settings.map(|s| i64::from(s.count_in_beats)),
+                updated_at,
+                track_id,
+            ],
+        )?;
+        tx.commit()?;
+
+        track.loop_start_ms = start_ms;
+        track.loop_end_ms = end_ms;
+        track.loop_repeat_mode = settings.map(|s| s.repeat_mode);
+        track.loop_gap_ms = settings.map(|s| s.gap_ms);
+        track.loop_count_in_beats = settings.map(|s| s.count_in_beats);
+        track.updated_at = updated_at;
+        Ok(track)
+    }
+
+    /// Updates or clears a track's saved Speed Ramp config without changing song ordering.
+    pub fn update_track_speed_ramp(
+        &mut self,
+        track_id: &str,
+        config: Option<SpeedRampConfig>,
+    ) -> Result<Track, LibraryError> {
+        validate_speed_ramp_config(config)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut track = query_track(&tx, track_id)?;
+        let updated_at = next_song_timestamp(&tx, track.updated_at)?;
+
+        tx.execute(
+            "UPDATE tracks
+             SET ramp_start_ratio = ?1, ramp_target_ratio = ?2, ramp_step_ratio = ?3,
+                 ramp_repeats_per_step = ?4, ramp_bump_mode = ?5, ramp_completion_mode = ?6,
+                 updated_at = ?7
+             WHERE id = ?8",
+            params![
+                config.map(|c| c.start_ratio),
+                config.map(|c| c.target_ratio),
+                config.map(|c| c.step_ratio),
+                config.map(|c| i64::from(c.repeats_per_step)),
+                config.map(|c| c.bump_mode.as_str()),
+                config.map(|c| c.completion_mode.as_str()),
+                updated_at,
+                track_id,
+            ],
+        )?;
+        tx.commit()?;
+
+        track.ramp_start_ratio = config.map(|c| c.start_ratio);
+        track.ramp_target_ratio = config.map(|c| c.target_ratio);
+        track.ramp_step_ratio = config.map(|c| c.step_ratio);
+        track.ramp_repeats_per_step = config.map(|c| c.repeats_per_step);
+        track.ramp_bump_mode = config.map(|c| c.bump_mode);
+        track.ramp_completion_mode = config.map(|c| c.completion_mode);
+        track.updated_at = updated_at;
+        Ok(track)
+    }
+
     /// Deletes a song and cascades its tracks, checkpoints, and song MIDI overrides without touching disk files.
     pub fn delete_song(&mut self, song_id: &str) -> Result<(), LibraryError> {
         let tx = self
@@ -412,10 +504,10 @@ impl LibraryStore {
     /// Lists all tracks belonging to a song in ascending `sort_order`.
     pub fn list_tracks(&self, song_id: &str) -> Result<Vec<Track>, LibraryError> {
         query_song(&self.conn, song_id)?;
-        let mut stmt = self.conn.prepare(
-            "SELECT id, song_id, label, file_path, file_size, fingerprint, default_bpm, volume_override, tempo_ratio, pitch_semitones, fine_tune_cents, sort_order, created_at, updated_at
-             FROM tracks WHERE song_id = ?1 ORDER BY sort_order ASC, created_at ASC",
-        )?;
+        let sql = format!(
+            "SELECT {TRACK_SELECT_COLUMNS} FROM tracks WHERE song_id = ?1 ORDER BY sort_order ASC, created_at ASC"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(params![song_id], row_to_track)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
@@ -492,6 +584,17 @@ fn insert_track(
         tempo_ratio: None,
         pitch_semitones: None,
         fine_tune_cents: None,
+        loop_start_ms: None,
+        loop_end_ms: None,
+        loop_repeat_mode: None,
+        loop_gap_ms: None,
+        loop_count_in_beats: None,
+        ramp_start_ratio: None,
+        ramp_target_ratio: None,
+        ramp_step_ratio: None,
+        ramp_repeats_per_step: None,
+        ramp_bump_mode: None,
+        ramp_completion_mode: None,
         sort_order,
         created_at: timestamp,
         updated_at: timestamp,
@@ -522,17 +625,13 @@ fn row_to_song(row: &Row<'_>) -> rusqlite::Result<Song> {
 }
 
 pub(super) fn query_track(conn: &Connection, track_id: &str) -> Result<Track, LibraryError> {
-    conn.query_row(
-        "SELECT id, song_id, label, file_path, file_size, fingerprint, default_bpm, volume_override, tempo_ratio, pitch_semitones, fine_tune_cents, sort_order, created_at, updated_at
-         FROM tracks WHERE id = ?1",
-        params![track_id],
-        row_to_track,
-    )
-    .optional()?
-    .ok_or_else(|| LibraryError::NotFound {
-        entity: "track",
-        id: track_id.to_string(),
-    })
+    let sql = format!("SELECT {TRACK_SELECT_COLUMNS} FROM tracks WHERE id = ?1");
+    conn.query_row(&sql, params![track_id], row_to_track)
+        .optional()?
+        .ok_or_else(|| LibraryError::NotFound {
+            entity: "track",
+            id: track_id.to_string(),
+        })
 }
 
 pub(super) fn row_to_track(row: &Row<'_>) -> rusqlite::Result<Track> {
@@ -556,10 +655,84 @@ pub(super) fn row_to_track(row: &Row<'_>) -> rusqlite::Result<Track> {
         tempo_ratio: row.get(8)?,
         pitch_semitones: row.get(9)?,
         fine_tune_cents: row.get(10)?,
-        sort_order: row.get(11)?,
-        created_at: row.get(12)?,
-        updated_at: row.get(13)?,
+        loop_start_ms: optional_u64_column(row, 11, "loop_start_ms")?,
+        loop_end_ms: optional_u64_column(row, 12, "loop_end_ms")?,
+        loop_repeat_mode: optional_repeat_mode(row, 13, "loop_repeat_mode")?,
+        loop_gap_ms: optional_u64_column(row, 14, "loop_gap_ms")?,
+        loop_count_in_beats: optional_u32_column(row, 15, "loop_count_in_beats")?,
+        ramp_start_ratio: row.get(16)?,
+        ramp_target_ratio: row.get(17)?,
+        ramp_step_ratio: row.get(18)?,
+        ramp_repeats_per_step: optional_u32_column(row, 19, "ramp_repeats_per_step")?,
+        ramp_bump_mode: optional_repeat_mode(row, 20, "ramp_bump_mode")?,
+        ramp_completion_mode: optional_completion_mode(row, 21)?,
+        sort_order: row.get(22)?,
+        created_at: row.get(23)?,
+        updated_at: row.get(24)?,
     })
+}
+
+fn optional_u64_column(row: &Row<'_>, index: usize, name: &str) -> rusqlite::Result<Option<u64>> {
+    let raw: Option<i64> = row.get(index)?;
+    raw.map(|value| {
+        u64::try_from(value).map_err(|_| {
+            rusqlite::Error::FromSqlConversionFailure(
+                index,
+                rusqlite::types::Type::Integer,
+                format!("negative track {name}").into(),
+            )
+        })
+    })
+    .transpose()
+}
+
+fn optional_u32_column(row: &Row<'_>, index: usize, name: &str) -> rusqlite::Result<Option<u32>> {
+    let raw: Option<i64> = row.get(index)?;
+    raw.map(|value| {
+        u32::try_from(value).map_err(|_| {
+            rusqlite::Error::FromSqlConversionFailure(
+                index,
+                rusqlite::types::Type::Integer,
+                format!("out-of-range track {name}").into(),
+            )
+        })
+    })
+    .transpose()
+}
+
+fn optional_repeat_mode(
+    row: &Row<'_>,
+    index: usize,
+    name: &str,
+) -> rusqlite::Result<Option<LoopRepeatMode>> {
+    let raw: Option<String> = row.get(index)?;
+    raw.map(|value| {
+        LoopRepeatMode::parse(&value).ok_or_else(|| {
+            rusqlite::Error::FromSqlConversionFailure(
+                index,
+                rusqlite::types::Type::Text,
+                format!("invalid track {name}: {value}").into(),
+            )
+        })
+    })
+    .transpose()
+}
+
+fn optional_completion_mode(
+    row: &Row<'_>,
+    index: usize,
+) -> rusqlite::Result<Option<RampCompletionMode>> {
+    let raw: Option<String> = row.get(index)?;
+    raw.map(|value| {
+        RampCompletionMode::parse(&value).ok_or_else(|| {
+            rusqlite::Error::FromSqlConversionFailure(
+                index,
+                rusqlite::types::Type::Text,
+                format!("invalid track ramp_completion_mode: {value}").into(),
+            )
+        })
+    })
+    .transpose()
 }
 
 fn resolve_name(
@@ -620,10 +793,56 @@ pub(super) fn validate_track_dsp(
         pitch_semitones: pitch_semitones.unwrap_or(DEFAULT_PITCH_SEMITONES),
         fine_tune_cents: fine_tune_cents.unwrap_or(DEFAULT_FINE_TUNE_CENTS),
     };
-    params.validate().map_err(|err| match err {
+    params.validate().map_err(map_audio_validation)
+}
+
+pub(super) fn validate_loop_bounds(
+    start_ms: Option<u64>,
+    end_ms: Option<u64>,
+) -> Result<Option<(i64, i64)>, LibraryError> {
+    match (start_ms, end_ms) {
+        (None, None) => Ok(None),
+        (Some(_), None) | (None, Some(_)) => Err(LibraryError::InvalidInput(
+            "loop start and end must both be provided or both omitted",
+        )),
+        (Some(start), Some(end)) => {
+            let start_i64 = i64::try_from(start).map_err(|_| {
+                LibraryError::InvalidInput("loop start exceeds SQLite integer range")
+            })?;
+            let end_i64 = i64::try_from(end)
+                .map_err(|_| LibraryError::InvalidInput("loop end exceeds SQLite integer range"))?;
+            LoopBounds {
+                start_ms: start,
+                end_ms: end,
+            }
+            .validate(u64::MAX)
+            .map_err(map_audio_validation)?;
+            Ok(Some((start_i64, end_i64)))
+        }
+    }
+}
+
+pub(super) fn validate_loop_settings(settings: Option<LoopSettings>) -> Result<(), LibraryError> {
+    if let Some(s) = settings {
+        s.validate().map_err(map_audio_validation)?;
+    }
+    Ok(())
+}
+
+pub(super) fn validate_speed_ramp_config(
+    config: Option<SpeedRampConfig>,
+) -> Result<(), LibraryError> {
+    if let Some(cfg) = config {
+        cfg.validate().map_err(map_audio_validation)?;
+    }
+    Ok(())
+}
+
+fn map_audio_validation(err: AudioError) -> LibraryError {
+    match err {
         AudioError::InvalidInput(msg) => LibraryError::InvalidInput(msg),
-        _ => LibraryError::InvalidInput("invalid playback DSP parameters"),
-    })
+        _ => LibraryError::InvalidInput("invalid audio parameter"),
+    }
 }
 
 fn now_unix_ms() -> i64 {

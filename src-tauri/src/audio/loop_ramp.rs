@@ -33,6 +33,25 @@ pub enum LoopRepeatMode {
     CountIn,
 }
 
+impl LoopRepeatMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Seamless => "seamless",
+            Self::Gap => "gap",
+            Self::CountIn => "count_in",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "seamless" => Some(Self::Seamless),
+            "gap" => Some(Self::Gap),
+            "count_in" => Some(Self::CountIn),
+            _ => None,
+        }
+    }
+}
+
 /// Behavior after the final pass at `target_ratio` finishes during Speed Ramp.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -40,6 +59,25 @@ pub enum RampCompletionMode {
     HoldTempo,
     StopPlayback,
     RestartCycle,
+}
+
+impl RampCompletionMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::HoldTempo => "hold_tempo",
+            Self::StopPlayback => "stop_playback",
+            Self::RestartCycle => "restart_cycle",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "hold_tempo" => Some(Self::HoldTempo),
+            "stop_playback" => Some(Self::StopPlayback),
+            "restart_cycle" => Some(Self::RestartCycle),
+            _ => None,
+        }
+    }
 }
 
 /// Closed source-audio millisecond span `[start_ms, end_ms]` for A–B looping.

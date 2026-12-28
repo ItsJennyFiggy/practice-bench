@@ -49,6 +49,17 @@ export interface Track {
   tempo_ratio: number | null;
   pitch_semitones: number | null;
   fine_tune_cents: number | null;
+  loop_start_ms: number | null;
+  loop_end_ms: number | null;
+  loop_repeat_mode: LoopRepeatMode | null;
+  loop_gap_ms: number | null;
+  loop_count_in_beats: number | null;
+  ramp_start_ratio: number | null;
+  ramp_target_ratio: number | null;
+  ramp_step_ratio: number | null;
+  ramp_repeats_per_step: number | null;
+  ramp_bump_mode: LoopRepeatMode | null;
+  ramp_completion_mode: RampCompletionMode | null;
   sort_order: number;
   created_at: number;
   updated_at: number;
@@ -271,7 +282,7 @@ export function toAppError(error: unknown): AppError {
   return { code: 'internal', message: 'Unexpected error' };
 }
 
-// Library commands (26)
+// Library commands (28)
 
 export async function pickAudioFiles(
   options: { multiple?: boolean; title?: string } = {},
@@ -400,6 +411,27 @@ export function updateTrackDsp(params: {
     pitchSemitones: params.pitchSemitones ?? null,
     fineTuneCents: params.fineTuneCents ?? null,
   });
+}
+
+export function updateTrackLoop(params: {
+  trackId: string;
+  startMs?: number | null;
+  endMs?: number | null;
+  settings?: LoopSettings | null;
+}): Promise<Track> {
+  return invoke('update_track_loop', {
+    trackId: params.trackId,
+    startMs: params.startMs ?? null,
+    endMs: params.endMs ?? null,
+    settings: params.settings ?? null,
+  });
+}
+
+export function updateTrackSpeedRamp(
+  trackId: string,
+  config: SpeedRampConfig | null,
+): Promise<Track> {
+  return invoke('update_track_speed_ramp', { trackId, config });
 }
 
 export function setActiveTrack(songId: string, trackId: string): Promise<Song> {

@@ -3,7 +3,7 @@ use std::process::Command;
 
 use tauri::State;
 
-use crate::audio::read_audio_title;
+use crate::audio::{LoopSettings, SpeedRampConfig, read_audio_title};
 use crate::commands::{AppError, AppErrorCode, AppState};
 use crate::library::{Checkpoint, LibraryImportSummary, SiblingRelinkCandidate, Song, Track};
 
@@ -122,6 +122,26 @@ pub fn update_track_dsp(
     state.with_library(|store| {
         store.update_track_dsp(&track_id, tempo_ratio, pitch_semitones, fine_tune_cents)
     })
+}
+
+#[tauri::command(async)]
+pub fn update_track_loop(
+    state: State<'_, AppState>,
+    track_id: String,
+    start_ms: Option<u64>,
+    end_ms: Option<u64>,
+    settings: Option<LoopSettings>,
+) -> Result<Track, AppError> {
+    state.with_library(|store| store.update_track_loop(&track_id, start_ms, end_ms, settings))
+}
+
+#[tauri::command(async)]
+pub fn update_track_speed_ramp(
+    state: State<'_, AppState>,
+    track_id: String,
+    config: Option<SpeedRampConfig>,
+) -> Result<Track, AppError> {
+    state.with_library(|store| store.update_track_speed_ramp(&track_id, config))
 }
 
 #[tauri::command(async)]

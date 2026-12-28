@@ -278,6 +278,20 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
     },
   ];
 
+  const EMPTY_LOOP_RAMP = {
+    loop_start_ms: null,
+    loop_end_ms: null,
+    loop_repeat_mode: null,
+    loop_gap_ms: null,
+    loop_count_in_beats: null,
+    ramp_start_ratio: null,
+    ramp_target_ratio: null,
+    ramp_step_ratio: null,
+    ramp_repeats_per_step: null,
+    ramp_bump_mode: null,
+    ramp_completion_mode: null,
+  } as const;
+
   const tracksBySongId: Record<string, Track[]> = {
     s1: [
       {
@@ -292,6 +306,7 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
         tempo_ratio: null,
         pitch_semitones: null,
         fine_tune_cents: null,
+        ...EMPTY_LOOP_RAMP,
         sort_order: 0,
         created_at: 100,
         updated_at: 100,
@@ -308,6 +323,7 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
         tempo_ratio: mode === 'workstation' ? 0.75 : null,
         pitch_semitones: null,
         fine_tune_cents: null,
+        ...EMPTY_LOOP_RAMP,
         sort_order: 1,
         created_at: 100,
         updated_at: 200,
@@ -326,6 +342,7 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
         tempo_ratio: null,
         pitch_semitones: null,
         fine_tune_cents: null,
+        ...EMPTY_LOOP_RAMP,
         sort_order: 0,
         created_at: 100,
         updated_at: 100,
@@ -342,6 +359,7 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
         tempo_ratio: null,
         pitch_semitones: null,
         fine_tune_cents: null,
+        ...EMPTY_LOOP_RAMP,
         sort_order: 1,
         created_at: 100,
         updated_at: 150,
@@ -360,6 +378,7 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
         tempo_ratio: null,
         pitch_semitones: null,
         fine_tune_cents: null,
+        ...EMPTY_LOOP_RAMP,
         sort_order: 0,
         created_at: 100,
         updated_at: 100,
@@ -376,6 +395,7 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
         tempo_ratio: null,
         pitch_semitones: null,
         fine_tune_cents: null,
+        ...EMPTY_LOOP_RAMP,
         sort_order: 1,
         created_at: 100,
         updated_at: 120,
@@ -392,6 +412,7 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
         tempo_ratio: null,
         pitch_semitones: null,
         fine_tune_cents: null,
+        ...EMPTY_LOOP_RAMP,
         sort_order: 2,
         created_at: 100,
         updated_at: 140,
@@ -410,6 +431,7 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
         tempo_ratio: null,
         pitch_semitones: null,
         fine_tune_cents: null,
+        ...EMPTY_LOOP_RAMP,
         sort_order: 0,
         created_at: 100,
         updated_at: 100,
@@ -428,6 +450,7 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
         tempo_ratio: null,
         pitch_semitones: null,
         fine_tune_cents: null,
+        ...EMPTY_LOOP_RAMP,
         sort_order: 0,
         created_at: 100,
         updated_at: 100,

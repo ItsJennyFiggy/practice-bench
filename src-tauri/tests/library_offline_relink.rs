@@ -1,6 +1,9 @@
 use std::fs;
 use std::path::PathBuf;
 
+use practice_bench_lib::audio::{
+    LoopRepeatMode, LoopSettings, RampCompletionMode, SpeedRampConfig,
+};
 use practice_bench_lib::library::{LibraryError, LibraryStore};
 use tempfile::TempDir;
 
@@ -137,6 +140,75 @@ fn relink_track_preserves_saved_dsp_overrides() {
     assert_eq!(persisted.tempo_ratio, Some(0.75));
     assert_eq!(persisted.pitch_semitones, Some(-3));
     assert_eq!(persisted.fine_tune_cents, Some(20));
+}
+
+#[test]
+fn relink_track_preserves_saved_loop_and_speed_ramp_config() {
+    let mut env = TestEnv::new();
+    let old_path = env.audio("loop_old.wav", b"identical-loop-audio");
+    let (_, track) = env
+        .store
+        .import_track_as_song(&old_path, Some("Etude"), None, None)
+        .expect("import");
+    env.store
+        .update_track_loop(
+            &track.id,
+            Some(8_000),
+            Some(24_000),
+            Some(LoopSettings {
+                repeat_mode: LoopRepeatMode::Gap,
+                gap_ms: 1_500,
+                count_in_beats: 4,
+            }),
+        )
+        .expect("save loop");
+    env.store
+        .update_track_speed_ramp(
+            &track.id,
+            Some(SpeedRampConfig {
+                start_ratio: 0.65,
+                target_ratio: 1.0,
+                step_ratio: 0.05,
+                repeats_per_step: 3,
+                bump_mode: LoopRepeatMode::CountIn,
+                completion_mode: RampCompletionMode::RestartCycle,
+            }),
+        )
+        .expect("save speed ramp");
+
+    let new_dir = TempDir::new().expect("moved dir");
+    let new_path = new_dir.path().join("loop_moved.wav");
+    fs::rename(&old_path, &new_path).expect("move audio");
+
+    let offline = env.store.list_offline_tracks().expect("list offline");
+    assert_eq!(offline.len(), 1);
+    assert_eq!(offline[0].loop_start_ms, Some(8_000));
+    assert_eq!(offline[0].loop_end_ms, Some(24_000));
+    assert_eq!(offline[0].loop_repeat_mode, Some(LoopRepeatMode::Gap));
+    assert_eq!(offline[0].ramp_start_ratio, Some(0.65));
+    assert_eq!(
+        offline[0].ramp_completion_mode,
+        Some(RampCompletionMode::RestartCycle)
+    );
+
+    let relinked = env
+        .store
+        .relink_track(&track.id, &new_path, false)
+        .expect("relink");
+    assert_eq!(relinked.loop_start_ms, Some(8_000));
+    assert_eq!(relinked.loop_end_ms, Some(24_000));
+    assert_eq!(relinked.loop_repeat_mode, Some(LoopRepeatMode::Gap));
+    assert_eq!(relinked.loop_gap_ms, Some(1_500));
+    assert_eq!(relinked.loop_count_in_beats, Some(4));
+    assert_eq!(relinked.ramp_start_ratio, Some(0.65));
+    assert_eq!(relinked.ramp_target_ratio, Some(1.0));
+    assert_eq!(relinked.ramp_step_ratio, Some(0.05));
+    assert_eq!(relinked.ramp_repeats_per_step, Some(3));
+    assert_eq!(relinked.ramp_bump_mode, Some(LoopRepeatMode::CountIn));
+    assert_eq!(
+        relinked.ramp_completion_mode,
+        Some(RampCompletionMode::RestartCycle)
+    );
 }
 
 #[test]
