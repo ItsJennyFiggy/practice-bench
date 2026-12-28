@@ -32,6 +32,7 @@ src/
     └── *.ts / *.svelte.ts      # Frontend utilities & reactive helpers (keyboard shortcuts, native file drop, track-drag.svelte.ts, waveform math, MIDI capture/learn/trigger, dispatch feedback, preview session, contracts)
 
 e2e/                            # Playwright smoke tests and mocked IPC harness
+e2e-tauri/                      # WebdriverIO real-binary Tauri desktop E2E tests
 scripts/                        # Local developer tooling (format.mjs, check-invariants.mjs, mutants-diff.mjs)
 ```
 
@@ -43,7 +44,7 @@ scripts/                        # Local developer tooling (format.mjs, check-inv
 - **`library/` media safety:** User audio files are strictly read-only in place; never move, modify, or rename user media on disk.
 - **`library/` SQLite invariants:** Enforce `PRAGMA foreign_keys = ON`, `WAL` + `busy_timeout`, `CHECK (... IN (0, 1))` booleans, and `created_at`/`updated_at` on aggregate and media entities (`songs`, `tracks`) rather than child markers or config tables.
 - **`commands/` thinness:** Keep domain rules in `audio/`, `midi/`, and `library/`; `commands/` handles IPC marshaling plus thin cross-module or OS orchestration (such as stale-load fencing, live MIDI event reconciliation, and OS reveal-in-file-manager).
-- **Single IPC seam & shared contracts:** Frontend `invoke()`, `listen()`, and dialog calls go exclusively through `src/lib/api.ts` (the only direct Tauri webview hooks outside `api.ts` are native OS drag-and-drop via `@tauri-apps/api/webview` in `src/lib/native-file-drop.ts` and `data-tauri-drag-region` window dragging in `TransportDock.svelte`). Keep the 65 registered command names pinned 1:1 via `src-tauri/tests/ipc_command_contract.rs`, and keep `shared/ipc-error-codes.json`, `shared/chord-window-contract.json`, `shared/playback-dsp-contract.json`, `shared/loop-ramp-contract.json`, and `shared/factory-defaults.json` synchronized across Rust and TypeScript.
+- **Single IPC seam & shared contracts:** Frontend `invoke()`, `listen()`, and dialog calls go exclusively through `src/lib/api.ts` (the only direct Tauri webview hooks outside `api.ts` are native OS drag-and-drop via `@tauri-apps/api/webview` in `src/lib/native-file-drop.ts`, `data-tauri-drag-region` window dragging in `TransportDock.svelte`, and test-only `window.__TAURI_INTERNALS__.invoke` calls in `e2e-tauri/` for file-path commands whose native OS file pickers WebDriver cannot drive). Keep the 65 registered command names pinned 1:1 via `src-tauri/tests/ipc_command_contract.rs`, and keep `shared/ipc-error-codes.json`, `shared/chord-window-contract.json`, `shared/playback-dsp-contract.json`, `shared/loop-ramp-contract.json`, and `shared/factory-defaults.json` synchronized across Rust and TypeScript.
 - **Explicit Tauri v2 security:** Always configure a strict explicit CSP in `src-tauri/tauri.conf.json` (never `csp: null`) and explicitly allowlist every required window and dialog capability in `src-tauri/capabilities/default.json` (never assume `core:default` includes window drag or resize actions).
-- **Browser/Node TypeScript isolation:** Keep Node type definitions out of browser source (`tsconfig.app.json` vs. `tsconfig.node.json` and `tsconfig.e2e.json`).
+- **Browser/Node TypeScript isolation:** Keep Node type definitions out of browser source (`tsconfig.app.json` vs. `tsconfig.node.json`, `tsconfig.e2e.json`, and `tsconfig.wdio.json`).
 - **Opaque studio chrome:** Never use CSS `backdrop-filter` or translucent blur (avoids macOS WKWebView and Linux WebKitGTK regressions).

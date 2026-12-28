@@ -8,7 +8,7 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 
-function createSilentSineWav(
+function createQuietSineWav(
   durationSeconds: number,
   sampleRate = 44_100,
 ): Buffer {
@@ -59,7 +59,7 @@ const wavFixturePath = path.join(fixturesDir, 'practice-fixture.wav');
 mkdirSync(dataDir, { recursive: true });
 mkdirSync(fixturesDir, { recursive: true });
 if (!existsSync(wavFixturePath)) {
-  writeFileSync(wavFixturePath, createSilentSineWav(4));
+  writeFileSync(wavFixturePath, createQuietSineWav(30));
 }
 
 const binaryName =

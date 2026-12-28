@@ -63,6 +63,35 @@ async function invokeTauriCommand<T>(
   return result.value as T;
 }
 
+async function editExpandedCheckpointTimestamp(
+  timecode: string,
+): Promise<void> {
+  const timestampSpin = await $(
+    'button[role="spinbutton"][aria-label="Timestamp"]',
+  );
+  await timestampSpin.waitForClickable();
+  await timestampSpin.click();
+
+  const timestampInput = await $('input[aria-label="Timestamp"]');
+  await timestampInput.waitForDisplayed();
+  await browser.execute((nextValue: string) => {
+    const input = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Timestamp"]',
+    );
+    if (!input) {
+      throw new Error('input[aria-label="Timestamp"] not found');
+    }
+    input.value = nextValue;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    );
+  }, timecode);
+}
+
+// Sequential end-to-end session against a single launched app instance and
+// isolated PRACTICE_BENCH_DATA_DIR: later steps build on the imported song and
+// checkpoints created in earlier steps.
 describe('PracticeBench real Tauri desktop E2E', () => {
   const runDir = getRunDir();
   const wavFixturePath = path.join(runDir, 'fixtures', 'practice-fixture.wav');
@@ -118,27 +147,7 @@ describe('PracticeBench real Tauri desktop E2E', () => {
     await firstRow.waitForDisplayed();
     assert.equal(await firstRow.getAttribute('aria-expanded'), 'true');
 
-    const timestampSpin = await $(
-      'button[role="spinbutton"][aria-label="Timestamp"]',
-    );
-    await timestampSpin.waitForClickable();
-    await timestampSpin.click();
-
-    const timestampInput = await $('input[aria-label="Timestamp"]');
-    await timestampInput.waitForDisplayed();
-    await browser.execute(() => {
-      const input = document.querySelector<HTMLInputElement>(
-        'input[aria-label="Timestamp"]',
-      );
-      if (!input) {
-        throw new Error('input[aria-label="Timestamp"] not found');
-      }
-      input.value = '00:02.0';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      input.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
-      );
-    });
+    await editExpandedCheckpointTimestamp('00:02.0');
 
     await browser.waitUntil(
       async () => (await firstRow.getText()).includes('00:02.0'),
@@ -158,12 +167,27 @@ describe('PracticeBench real Tauri desktop E2E', () => {
       },
     );
 
+    await editExpandedCheckpointTimestamp('00:01.0');
+
+    await browser.waitUntil(
+      async () => {
+        const rows = await checkpointsPanel.$$('.checkpoint-row-btn');
+        if (rows.length !== 2) {
+          return false;
+        }
+        const firstText = await rows[0].getText();
+        const secondText = await rows[1].getText();
+        return firstText.includes('00:01.0') && secondText.includes('00:02.0');
+      },
+      {
+        timeout: 10_000,
+        timeoutMsg:
+          'Expected checkpoints to sort deterministically as 00:01.0 then 00:02.0',
+      },
+    );
+
     const rows = await checkpointsPanel.$$('.checkpoint-row-btn');
     const targetRow = rows[1];
-    assert.ok(
-      (await targetRow.getText()).includes('00:02.0'),
-      'Expected second sorted checkpoint row to be at 00:02.0',
-    );
 
     await targetRow.click();
 
@@ -187,10 +211,18 @@ describe('PracticeBench real Tauri desktop E2E', () => {
     const popover = await $('section[aria-label="Volume and output popover"]');
     await popover.waitForDisplayed();
 
-    assert.equal(await popover.$('.track-override-badge').isExisting(), false);
-
     const slider = await $('#track-volume-slider');
+    await slider.waitForDisplayed();
+    await browser.waitUntil(
+      async () => Boolean(await slider.getAttribute('aria-valuetext')),
+      {
+        timeout: 10_000,
+        timeoutMsg: 'Expected track volume slider value text to be ready',
+      },
+    );
     const initialValueText = await slider.getAttribute('aria-valuetext');
+
+    assert.equal(await popover.$('.track-override-badge').isExisting(), false);
 
     await browser.execute(() => {
       const el = document.querySelector<HTMLInputElement>(
@@ -246,15 +278,20 @@ describe('PracticeBench real Tauri desktop E2E', () => {
       existsSync(exportJsonPath),
       'Expected exported library JSON file to exist on disk',
     );
-    const exportedJson = readFileSync(exportJsonPath, 'utf8');
-    assert.ok(
-      exportedJson.includes('practice-fixture'),
-      'Expected exported JSON to include imported song',
+    const exported = JSON.parse(readFileSync(exportJsonPath, 'utf8')) as {
+      songs: Array<{
+        title: string;
+        tracks: Array<{ checkpoints: Array<{ timestamp_ms: number }> }>;
+      }>;
+    };
+    const exportedSong = exported.songs.find(
+      (song) => song.title === 'practice-fixture',
     );
-    assert.ok(
-      exportedJson.includes('2000'),
-      'Expected exported JSON to include 00:02.0 checkpoint timestamp',
+    assert.ok(exportedSong, 'Expected exported JSON to include imported song');
+    const checkpointTimestamps = exportedSong.tracks.flatMap((track) =>
+      track.checkpoints.map((cp) => cp.timestamp_ms),
     );
+    assert.deepEqual(checkpointTimestamps, [1000, 2000]);
 
     await browser.keys('Escape');
 
