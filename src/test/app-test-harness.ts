@@ -84,6 +84,7 @@ export function createAppApiMocks() {
     deleteTrack: vi.fn(),
     moveTrack: vi.fn(),
     setActiveTrack: vi.fn(),
+    setTrackDefaultBpm: vi.fn(),
     pickAudioFiles: vi.fn(),
     pickJsonSavePath: vi.fn(),
     pickJsonOpenPath: vi.fn(),
@@ -109,6 +110,8 @@ export function createAppApiMocks() {
     loadTrackAudio: vi.fn(),
     unloadTrackAudio: vi.fn(),
     addCheckpoint: vi.fn(),
+    updateCheckpoint: vi.fn(),
+    jumpToCheckpoint: vi.fn(),
     syncActiveTrackMarkers: vi.fn(),
     setPlaying: vi.fn(),
     restartCheckpoint: vi.fn(),
@@ -472,6 +475,61 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
       track_id: trackId ?? activeLoadedTrackId,
     }),
   );
+  apiMocks.setTrackDefaultBpm.mockImplementation(
+    async (trackId: string, defaultBpm: number | null) => ({
+      ...makeTrack(trackId, 's1', 'Track'),
+      default_bpm: defaultBpm,
+    }),
+  );
+  apiMocks.updateCheckpoint.mockImplementation(async (input) => {
+    const existing = activeCheckpoints.find((cp) => cp.id === input?.id);
+    if (existing) {
+      return {
+        ...existing,
+        name: input?.name ?? existing.name,
+        timestamp_ms: input?.timestampMs ?? existing.timestamp_ms,
+        bpm_override:
+          input?.bpmOverride !== undefined
+            ? input.bpmOverride
+            : existing.bpm_override,
+        count_in_beats: input?.countInBeats ?? existing.count_in_beats,
+        cue_during_playback:
+          input?.cueDuringPlayback ?? existing.cue_during_playback,
+      };
+    }
+    return {
+      ...makeCheckpoint(
+        input?.id ?? 'cp-updated',
+        activeLoadedTrackId ?? 't1',
+        input?.timestampMs ?? 0,
+      ),
+      name: input?.name ?? 'Checkpoint',
+      bpm_override: input?.bpmOverride ?? null,
+      count_in_beats: input?.countInBeats ?? 0,
+      cue_during_playback: input?.cueDuringPlayback ?? false,
+    };
+  });
+  apiMocks.jumpToCheckpoint.mockImplementation(async (checkpointId: string) => {
+    const match = activeCheckpoints.find((cp) => cp.id === checkpointId);
+    if (match) {
+      const bpm =
+        match.bpm_override !== null &&
+        Number.isFinite(match.bpm_override) &&
+        match.bpm_override > 0
+          ? match.bpm_override
+          : null;
+      if (match.count_in_beats > 0 && bpm !== null) {
+        activePositionMs =
+          match.timestamp_ms -
+          Math.round(match.count_in_beats * (60_000 / bpm));
+      } else {
+        activePositionMs = match.timestamp_ms;
+      }
+    }
+    return sessionSnapshot({
+      track_id: activeLoadedTrackId ?? 't1',
+    });
+  });
   apiMocks.restartCheckpoint.mockImplementation(async () => {
     activePositionMs = 15_000;
     return sessionSnapshot({

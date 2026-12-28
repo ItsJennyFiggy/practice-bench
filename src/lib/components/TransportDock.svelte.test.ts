@@ -883,7 +883,7 @@ describe('TransportDock', () => {
   it('disables and mutes Tempo and Pitch controls at default readouts when no track is loaded', () => {
     mountDock({
       hasTrack: false,
-      defaultBpm: 112,
+      baseBpm: 112,
       tempoRatio: 0.75,
       pitchSemitones: -2,
       fineTuneCents: 15,
@@ -911,8 +911,8 @@ describe('TransportDock', () => {
     );
   });
 
-  it('displays derived BPM beside tempo percentage only when defaultBpm is set', () => {
-    mountDock({ tempoRatio: 0.75, defaultBpm: 112 });
+  it('displays derived BPM beside tempo percentage only when baseBpm is set', () => {
+    mountDock({ tempoRatio: 0.75, baseBpm: 112 });
     expect(
       target
         .querySelector('[aria-label="Tempo percentage"]')
@@ -921,7 +921,7 @@ describe('TransportDock', () => {
 
     unmount(mounted!);
     mounted = null;
-    mountDock({ tempoRatio: 0.75, defaultBpm: null });
+    mountDock({ tempoRatio: 0.75, baseBpm: null });
     expect(
       target
         .querySelector('[aria-label="Tempo percentage"]')
@@ -932,7 +932,7 @@ describe('TransportDock', () => {
   it('steps tempo by 5%, flags non-default state, disables at bounds, and resets to 100%', () => {
     const { onUpdatePlaybackDsp } = mountDock({
       tempoRatio: 0.75,
-      defaultBpm: 112,
+      baseBpm: 112,
       pitchSemitones: 1,
       fineTuneCents: -5,
     });

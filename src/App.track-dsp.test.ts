@@ -1,8 +1,9 @@
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Song, Track } from './lib/api';
+import type { Checkpoint, Song, Track } from './lib/api';
 import {
   deferred,
+  makeCheckpoint,
   makeSong,
   makeTrack,
   resetAppApiMocks,
@@ -26,12 +27,13 @@ import App from './App.svelte';
 describe('App per-track tempo and pitch DSP', () => {
   let target: HTMLElement;
   let mounted: ReturnType<typeof mount> | null = null;
+  let stubCheckpoints!: ReturnType<typeof resetAppApiMocks>['stubCheckpoints'];
 
   beforeEach(() => {
     document.head.innerHTML = '<meta name="color-scheme" content="dark" />';
     document.body.innerHTML = '<div id="app"></div>';
     target = document.getElementById('app')!;
-    resetAppApiMocks(apiMocks);
+    ({ stubCheckpoints } = resetAppApiMocks(apiMocks));
   });
 
   afterEach(() => {
@@ -219,5 +221,322 @@ describe('App per-track tempo and pitch DSP', () => {
       pitch_semitones: 0,
       fine_tune_cents: 0,
     });
+  });
+
+  function mountLibraryWithCheckpoints(
+    track: Track,
+    checkpoints: Checkpoint[],
+  ) {
+    stubCheckpoints(checkpoints.map((cp) => ({ ...cp })));
+    return mountLibrary([makeSong('s1', 'Nocturne', track.id)], [track]);
+  }
+
+  function clickCheckpointRow(name: string): void {
+    const row = [
+      ...target.querySelectorAll<HTMLButtonElement>('.checkpoint-row-btn'),
+    ].find((el) => el.textContent?.includes(name));
+    if (!row) {
+      throw new Error(`Checkpoint row not found: ${name}`);
+    }
+    row.click();
+    flushSync();
+  }
+
+  it('derives the transport bar BPM readout from the active checkpoint override scaled by tempo ratio', async () => {
+    mountLibraryWithCheckpoints(
+      {
+        ...makeTrack('t1', 's1', 'Take 1'),
+        default_bpm: 112,
+        tempo_ratio: 0.75,
+      },
+      [
+        {
+          ...makeCheckpoint('c1', 't1', 0),
+          name: 'Intro',
+          bpm_override: 100,
+          count_in_beats: 0,
+          sort_order: 0,
+        },
+        {
+          ...makeCheckpoint('c2', 't1', 30_000),
+          name: 'Chorus',
+          bpm_override: null,
+          count_in_beats: 0,
+          sort_order: 1,
+        },
+      ],
+    );
+
+    await vi.waitFor(() => {
+      expect(
+        target
+          .querySelector('[aria-label="Tempo percentage"]')
+          ?.textContent?.trim(),
+      ).toBe('75% · 75 BPM');
+    });
+  });
+
+  it('falls back to the track default BPM when switching to a checkpoint without a BPM override', async () => {
+    mountLibraryWithCheckpoints(
+      {
+        ...makeTrack('t1', 's1', 'Take 1'),
+        default_bpm: 112,
+        tempo_ratio: 0.75,
+      },
+      [
+        {
+          ...makeCheckpoint('c1', 't1', 0),
+          name: 'Intro',
+          bpm_override: 100,
+          count_in_beats: 0,
+          sort_order: 0,
+        },
+        {
+          ...makeCheckpoint('c2', 't1', 30_000),
+          name: 'Chorus',
+          bpm_override: null,
+          count_in_beats: 0,
+          sort_order: 1,
+        },
+      ],
+    );
+
+    await vi.waitFor(() => {
+      expect(
+        target
+          .querySelector('[aria-label="Tempo percentage"]')
+          ?.textContent?.trim(),
+      ).toBe('75% · 75 BPM');
+    });
+
+    clickCheckpointRow('Chorus');
+
+    await vi.waitFor(() => {
+      expect(
+        target
+          .querySelector('[aria-label="Tempo percentage"]')
+          ?.textContent?.trim(),
+      ).toBe('75% · 84 BPM');
+    });
+  });
+
+  it('falls back to the track default BPM during negative pre-roll before a 0:00 checkpoint', async () => {
+    mountLibraryWithCheckpoints(
+      {
+        ...makeTrack('t1', 's1', 'Take 1'),
+        default_bpm: 112,
+        tempo_ratio: 0.5,
+      },
+      [
+        {
+          ...makeCheckpoint('c1', 't1', 0),
+          name: 'Intro',
+          bpm_override: 100,
+          count_in_beats: 4,
+          sort_order: 0,
+        },
+        {
+          ...makeCheckpoint('c2', 't1', 30_000),
+          name: 'Chorus',
+          bpm_override: 140,
+          count_in_beats: 0,
+          sort_order: 1,
+        },
+      ],
+    );
+
+    await vi.waitFor(() => {
+      expect(
+        target
+          .querySelector('[aria-label="Tempo percentage"]')
+          ?.textContent?.trim(),
+      ).toBe('50% · 50 BPM');
+    });
+
+    clickCheckpointRow('Chorus');
+    await vi.waitFor(() => {
+      expect(
+        target
+          .querySelector('[aria-label="Tempo percentage"]')
+          ?.textContent?.trim(),
+      ).toBe('50% · 70 BPM');
+    });
+
+    // Jumping back to Intro with count_in_beats: 4 lands at -2400 ms (before 0:00).
+    clickCheckpointRow('Intro');
+    await vi.waitFor(() => {
+      expect(
+        target
+          .querySelector('[aria-label="Tempo percentage"]')
+          ?.textContent?.trim(),
+      ).toBe('50% · 56 BPM');
+    });
+  });
+
+  it('shows tempo percentage only when neither checkpoint override nor track default BPM is set', async () => {
+    mountLibraryWithCheckpoints(
+      {
+        ...makeTrack('t1', 's1', 'Take 1'),
+        default_bpm: null,
+        tempo_ratio: 0.75,
+      },
+      [
+        {
+          ...makeCheckpoint('c1', 't1', 0),
+          name: 'Intro',
+          bpm_override: null,
+          count_in_beats: 0,
+          sort_order: 0,
+        },
+      ],
+    );
+
+    await vi.waitFor(() => {
+      expect(
+        target
+          .querySelector('[aria-label="Tempo percentage"]')
+          ?.textContent?.trim(),
+      ).toBe('75%');
+    });
+  });
+
+  it('never mutates checkpoint or track BPM settings when stepping, editing, or resetting tempo', async () => {
+    mountLibraryWithCheckpoints(
+      {
+        ...makeTrack('t1', 's1', 'Take 1'),
+        default_bpm: 112,
+        tempo_ratio: 1,
+      },
+      [
+        {
+          ...makeCheckpoint('c1', 't1', 0),
+          name: 'Intro',
+          bpm_override: 100,
+          count_in_beats: 0,
+          sort_order: 0,
+        },
+      ],
+    );
+
+    await vi.waitFor(() => {
+      expect(
+        target.querySelector<HTMLButtonElement>('#tempo-down')?.disabled,
+      ).toBe(false);
+    });
+    apiMocks.setPlaybackDsp.mockClear();
+
+    target.querySelector<HTMLButtonElement>('#tempo-down')!.click();
+    await vi.waitFor(() => {
+      expect(apiMocks.setPlaybackDsp).toHaveBeenLastCalledWith({
+        tempo_ratio: 0.95,
+        pitch_semitones: 0,
+        fine_tune_cents: 0,
+      });
+    });
+
+    const scrubber = target.querySelector<HTMLButtonElement>(
+      '[aria-label="Tempo percentage"]',
+    )!;
+    scrubber.click();
+    flushSync();
+
+    const tempoInput = target.querySelector<HTMLInputElement>(
+      'input[aria-label="Tempo percentage"]',
+    )!;
+    tempoInput.value = '75';
+    tempoInput.dispatchEvent(new Event('input', { bubbles: true }));
+    tempoInput.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(apiMocks.setPlaybackDsp).toHaveBeenLastCalledWith({
+        tempo_ratio: 0.75,
+        pitch_semitones: 0,
+        fine_tune_cents: 0,
+      });
+      expect(
+        target
+          .querySelector('[aria-label="Tempo percentage"]')
+          ?.textContent?.trim(),
+      ).toBe('75% · 75 BPM');
+    });
+
+    target.querySelector<HTMLButtonElement>('#tempo-reset')!.click();
+    await vi.waitFor(() => {
+      expect(apiMocks.setPlaybackDsp).toHaveBeenLastCalledWith({
+        tempo_ratio: 1,
+        pitch_semitones: 0,
+        fine_tune_cents: 0,
+      });
+      expect(
+        target
+          .querySelector('[aria-label="Tempo percentage"]')
+          ?.textContent?.trim(),
+      ).toBe('100% · 100 BPM');
+    });
+
+    expect(apiMocks.updateCheckpoint).not.toHaveBeenCalled();
+    expect(apiMocks.setTrackDefaultBpm).not.toHaveBeenCalled();
+  });
+
+  it('updates transport bar BPM when playhead navigation crosses into another checkpoint without changing row selection', async () => {
+    mountLibraryWithCheckpoints(
+      {
+        ...makeTrack('t1', 's1', 'Take 1'),
+        default_bpm: 112,
+        tempo_ratio: 0.5,
+      },
+      [
+        {
+          ...makeCheckpoint('c1', 't1', 0),
+          name: 'Intro',
+          bpm_override: 100,
+          count_in_beats: 0,
+          sort_order: 0,
+        },
+        {
+          ...makeCheckpoint('c2', 't1', 20_000),
+          name: 'Bridge',
+          bpm_override: 140,
+          count_in_beats: 0,
+          sort_order: 1,
+        },
+      ],
+    );
+
+    await vi.waitFor(() => {
+      expect(
+        target
+          .querySelector('[aria-label="Tempo percentage"]')
+          ?.textContent?.trim(),
+      ).toBe('50% · 50 BPM');
+    });
+
+    const rows = [
+      ...target.querySelectorAll<HTMLButtonElement>('.checkpoint-row-btn'),
+    ];
+    expect(rows[0]?.getAttribute('aria-current')).toBe('true');
+    expect(rows[1]?.getAttribute('aria-expanded')).toBe('false');
+
+    // Default harness nextCheckpoint advances playhead to 25_000 ms (past Bridge at 20_000 ms).
+    target
+      .querySelector<HTMLButtonElement>('[aria-label="Next checkpoint"]')!
+      .click();
+    flushSync();
+
+    await vi.waitFor(() => {
+      expect(
+        target
+          .querySelector('[aria-label="Tempo percentage"]')
+          ?.textContent?.trim(),
+      ).toBe('50% · 70 BPM');
+    });
+
+    expect(rows[0]?.getAttribute('aria-current')).toBe('true');
+    expect(rows[1]?.getAttribute('aria-expanded')).toBe('false');
   });
 });

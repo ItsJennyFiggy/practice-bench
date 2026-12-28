@@ -34,6 +34,7 @@
     isDefaultLoopSettings,
     isDefaultSpeedRampConfig,
     MIN_LOOP_SPAN_MS,
+    resolveActiveCheckpointBaseBpm,
     resolveLoopBpm,
     resolveTrackLoopBounds,
     resolveTrackLoopSettings,
@@ -191,6 +192,15 @@
   let waveform = $derived(playback.waveform);
   let isPlaying = $derived(playback.isPlaying);
   let positionMs = $derived(playback.positionMs);
+  let transportBaseBpm = $derived(
+    activeTrack
+      ? resolveActiveCheckpointBaseBpm(
+          positionMs,
+          activeTrack.default_bpm,
+          checkpoints.filter((cp) => cp.track_id === activeTrack.id),
+        )
+      : null,
+  );
   let durationMs = $derived(playback.durationMs);
   let loopBounds = $derived<LoopBounds | null>(
     preview ? preview.loopBounds : transport.loopBounds,
@@ -1515,7 +1525,7 @@
       settingsLoading.defaultCueVolume}
     activeTrackId={activeTrack?.id ?? null}
     {hasTrackVolumeOverride}
-    defaultBpm={activeTrack?.default_bpm ?? null}
+    baseBpm={transportBaseBpm}
     tempoRatio={activeDsp.tempo_ratio}
     pitchSemitones={activeDsp.pitch_semitones}
     fineTuneCents={activeDsp.fine_tune_cents}

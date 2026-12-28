@@ -49,7 +49,7 @@
     loadingDefaults?: boolean;
     activeTrackId?: string | null;
     hasTrackVolumeOverride?: boolean;
-    defaultBpm?: number | null;
+    baseBpm?: number | null;
     tempoRatio?: number;
     pitchSemitones?: number;
     fineTuneCents?: number;
@@ -111,7 +111,7 @@
     loadingDefaults = false,
     activeTrackId = null,
     hasTrackVolumeOverride = false,
-    defaultBpm = null,
+    baseBpm = null,
     tempoRatio = DEFAULT_TEMPO_RATIO,
     pitchSemitones = DEFAULT_PITCH_SEMITONES,
     fineTuneCents = DEFAULT_FINE_TUNE_CENTS,
@@ -666,7 +666,7 @@
             formatValue={(pct) =>
               formatTempoLabel(
                 hasTrack ? pct / 100 : DEFAULT_TEMPO_RATIO,
-                hasTrack ? defaultBpm : null,
+                hasTrack ? baseBpm : null,
               )}
             formatEditValue={(pct) => String(pct)}
             parseValue={parseTempoPercent}
