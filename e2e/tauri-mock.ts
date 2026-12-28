@@ -275,6 +275,25 @@ export async function installTauriMock(
     const MAX_PITCH_SEMITONES = 12;
     const MIN_FINE_TUNE_CENTS = -50;
     const MAX_FINE_TUNE_CENTS = 50;
+    const MIN_LOOP_SPAN_MS = 500;
+    const MIN_LOOP_GAP_MS = 500;
+    const MAX_LOOP_GAP_MS = 5_000;
+    const MIN_LOOP_COUNT_IN_BEATS = 1;
+    const MAX_LOOP_COUNT_IN_BEATS = 16;
+    const MIN_RAMP_STEP_RATIO = 0.01;
+    const MAX_RAMP_STEP_RATIO = 0.5;
+    const MIN_REPEATS_PER_STEP = 1;
+    const MAX_REPEATS_PER_STEP = 20;
+    const VALID_LOOP_REPEAT_MODES = new Set<string>([
+      'seamless',
+      'gap',
+      'count_in',
+    ]);
+    const VALID_RAMP_COMPLETION_MODES = new Set<string>([
+      'hold_tempo',
+      'stop_playback',
+      'restart_cycle',
+    ]);
 
     const invalidInput = (message: string): never => {
       throw { code: 'invalid_input', message };
@@ -407,6 +426,144 @@ export async function installTauriMock(
         );
       }
       return raw;
+    };
+
+    const validateOptionalLoopBounds = (
+      rawStart: unknown,
+      rawEnd: unknown,
+    ): [number | null, number | null] => {
+      const hasStart = rawStart !== null && rawStart !== undefined;
+      const hasEnd = rawEnd !== null && rawEnd !== undefined;
+      if (!hasStart && !hasEnd) {
+        return [null, null];
+      }
+      if (!hasStart || !hasEnd) {
+        return invalidInput(
+          'loop start and end must both be provided or both omitted',
+        );
+      }
+      const startMs = validateTimestampMs(rawStart);
+      const endMs = validateTimestampMs(rawEnd);
+      if (endMs <= startMs || endMs - startMs < MIN_LOOP_SPAN_MS) {
+        return invalidInput('loop span must be at least 500 ms');
+      }
+      return [startMs, endMs];
+    };
+
+    const validateOptionalLoopSettings = (
+      raw: unknown,
+    ): LoopSettings | null => {
+      if (raw === null || raw === undefined) {
+        return null;
+      }
+      if (typeof raw !== 'object' || Array.isArray(raw)) {
+        return invalidInput('invalid loop settings');
+      }
+      const s = raw as Record<string, unknown>;
+      if (
+        typeof s.repeat_mode !== 'string' ||
+        !VALID_LOOP_REPEAT_MODES.has(s.repeat_mode)
+      ) {
+        return invalidInput('invalid loop repeat mode');
+      }
+      if (
+        typeof s.gap_ms !== 'number' ||
+        !Number.isInteger(s.gap_ms) ||
+        s.gap_ms < MIN_LOOP_GAP_MS ||
+        s.gap_ms > MAX_LOOP_GAP_MS
+      ) {
+        return invalidInput('loop gap must be between 500 and 5000 ms');
+      }
+      if (
+        typeof s.count_in_beats !== 'number' ||
+        !Number.isInteger(s.count_in_beats) ||
+        s.count_in_beats < MIN_LOOP_COUNT_IN_BEATS ||
+        s.count_in_beats > MAX_LOOP_COUNT_IN_BEATS
+      ) {
+        return invalidInput('loop count-in beats must be between 1 and 16');
+      }
+      return {
+        repeat_mode: s.repeat_mode as LoopRepeatMode,
+        gap_ms: s.gap_ms,
+        count_in_beats: s.count_in_beats,
+      };
+    };
+
+    const validateOptionalSpeedRampConfig = (
+      raw: unknown,
+    ): SpeedRampConfig | null => {
+      if (raw === null || raw === undefined) {
+        return null;
+      }
+      if (typeof raw !== 'object' || Array.isArray(raw)) {
+        return invalidInput('invalid speed ramp config');
+      }
+      const c = raw as Record<string, unknown>;
+      if (
+        typeof c.start_ratio !== 'number' ||
+        !Number.isFinite(c.start_ratio) ||
+        c.start_ratio < MIN_TEMPO_RATIO ||
+        c.start_ratio > MAX_TEMPO_RATIO
+      ) {
+        return invalidInput(
+          'speed ramp start ratio must be finite and between 0.3 and 1.5',
+        );
+      }
+      if (
+        typeof c.target_ratio !== 'number' ||
+        !Number.isFinite(c.target_ratio) ||
+        c.target_ratio < MIN_TEMPO_RATIO ||
+        c.target_ratio > MAX_TEMPO_RATIO
+      ) {
+        return invalidInput(
+          'speed ramp target ratio must be finite and between 0.3 and 1.5',
+        );
+      }
+      if (c.start_ratio >= c.target_ratio) {
+        return invalidInput(
+          'speed ramp start ratio must be less than target ratio',
+        );
+      }
+      if (
+        typeof c.step_ratio !== 'number' ||
+        !Number.isFinite(c.step_ratio) ||
+        c.step_ratio < MIN_RAMP_STEP_RATIO ||
+        c.step_ratio > MAX_RAMP_STEP_RATIO
+      ) {
+        return invalidInput(
+          'speed ramp step ratio must be finite and between 0.01 and 0.5',
+        );
+      }
+      if (
+        typeof c.repeats_per_step !== 'number' ||
+        !Number.isInteger(c.repeats_per_step) ||
+        c.repeats_per_step < MIN_REPEATS_PER_STEP ||
+        c.repeats_per_step > MAX_REPEATS_PER_STEP
+      ) {
+        return invalidInput(
+          'speed ramp repeats per step must be between 1 and 20',
+        );
+      }
+      if (
+        typeof c.bump_mode !== 'string' ||
+        !VALID_LOOP_REPEAT_MODES.has(c.bump_mode)
+      ) {
+        return invalidInput('invalid speed ramp bump mode');
+      }
+      if (
+        typeof c.completion_mode !== 'string' ||
+        !VALID_RAMP_COMPLETION_MODES.has(c.completion_mode)
+      ) {
+        return invalidInput('invalid speed ramp completion mode');
+      }
+      return {
+        start_ratio: c.start_ratio,
+        target_ratio: c.target_ratio,
+        step_ratio: c.step_ratio,
+        repeats_per_step: c.repeats_per_step,
+        bump_mode: c.bump_mode as LoopRepeatMode,
+        completion_mode: c.completion_mode as RampCompletionMode,
+      };
     };
 
     const isMidiByte = (value: unknown): value is number =>
@@ -587,6 +744,17 @@ export async function installTauriMock(
             tempo_ratio: null,
             pitch_semitones: null,
             fine_tune_cents: null,
+            loop_start_ms: null,
+            loop_end_ms: null,
+            loop_repeat_mode: null,
+            loop_gap_ms: null,
+            loop_count_in_beats: null,
+            ramp_start_ratio: null,
+            ramp_target_ratio: null,
+            ramp_step_ratio: null,
+            ramp_repeats_per_step: null,
+            ramp_bump_mode: null,
+            ramp_completion_mode: null,
             sort_order: 0,
             created_at: now,
             updated_at: now,
@@ -619,6 +787,17 @@ export async function installTauriMock(
             tempo_ratio: null,
             pitch_semitones: null,
             fine_tune_cents: null,
+            loop_start_ms: null,
+            loop_end_ms: null,
+            loop_repeat_mode: null,
+            loop_gap_ms: null,
+            loop_count_in_beats: null,
+            ramp_start_ratio: null,
+            ramp_target_ratio: null,
+            ramp_step_ratio: null,
+            ramp_repeats_per_step: null,
+            ramp_bump_mode: null,
+            ramp_completion_mode: null,
             sort_order: existing.length,
             created_at: now,
             updated_at: now,
@@ -670,6 +849,33 @@ export async function installTauriMock(
           track.tempo_ratio = tempoRatioVal;
           track.pitch_semitones = pitchSemitonesVal;
           track.fine_tune_cents = fineTuneCentsVal;
+          track.updated_at = Date.now();
+          return { ...track };
+        }
+        case 'update_track_loop': {
+          const [startMs, endMs] = validateOptionalLoopBounds(
+            args.startMs,
+            args.endMs,
+          );
+          const settingsVal = validateOptionalLoopSettings(args.settings);
+          const track = requireTrack(String(args.trackId));
+          track.loop_start_ms = startMs;
+          track.loop_end_ms = endMs;
+          track.loop_repeat_mode = settingsVal?.repeat_mode ?? null;
+          track.loop_gap_ms = settingsVal?.gap_ms ?? null;
+          track.loop_count_in_beats = settingsVal?.count_in_beats ?? null;
+          track.updated_at = Date.now();
+          return { ...track };
+        }
+        case 'update_track_speed_ramp': {
+          const configVal = validateOptionalSpeedRampConfig(args.config);
+          const track = requireTrack(String(args.trackId));
+          track.ramp_start_ratio = configVal?.start_ratio ?? null;
+          track.ramp_target_ratio = configVal?.target_ratio ?? null;
+          track.ramp_step_ratio = configVal?.step_ratio ?? null;
+          track.ramp_repeats_per_step = configVal?.repeats_per_step ?? null;
+          track.ramp_bump_mode = configVal?.bump_mode ?? null;
+          track.ramp_completion_mode = configVal?.completion_mode ?? null;
           track.updated_at = Date.now();
           return { ...track };
         }

@@ -10,8 +10,10 @@ use super::checkpoints::prepare_checkpoint_input;
 use super::models::LibraryError;
 use super::store::{
     LibraryStore, next_song_timestamp, normalize_non_empty, normalize_volume_override,
-    validate_bpm, validate_track_dsp, validate_volume_override,
+    validate_bpm, validate_loop_bounds, validate_loop_settings, validate_speed_ramp_config,
+    validate_track_dsp, validate_volume_override,
 };
+use crate::audio::{LoopRepeatMode, LoopSettings, RampCompletionMode, SpeedRampConfig};
 
 /// Version of the portable library JSON format; bump on breaking layout changes.
 pub const LIBRARY_EXPORT_FORMAT_VERSION: u32 = 1;
@@ -55,6 +57,28 @@ struct ExportedTrack {
     pitch_semitones: Option<i32>,
     #[serde(default)]
     fine_tune_cents: Option<i32>,
+    #[serde(default)]
+    loop_start_ms: Option<u64>,
+    #[serde(default)]
+    loop_end_ms: Option<u64>,
+    #[serde(default)]
+    loop_repeat_mode: Option<LoopRepeatMode>,
+    #[serde(default)]
+    loop_gap_ms: Option<u64>,
+    #[serde(default)]
+    loop_count_in_beats: Option<u32>,
+    #[serde(default)]
+    ramp_start_ratio: Option<f64>,
+    #[serde(default)]
+    ramp_target_ratio: Option<f64>,
+    #[serde(default)]
+    ramp_step_ratio: Option<f64>,
+    #[serde(default)]
+    ramp_repeats_per_step: Option<u32>,
+    #[serde(default)]
+    ramp_bump_mode: Option<LoopRepeatMode>,
+    #[serde(default)]
+    ramp_completion_mode: Option<RampCompletionMode>,
     checkpoints: Vec<ExportedCheckpoint>,
 }
 
@@ -83,6 +107,9 @@ struct ValidatedTrack {
     tempo_ratio: Option<f64>,
     pitch_semitones: Option<i32>,
     fine_tune_cents: Option<i32>,
+    loop_bounds: Option<(i64, i64)>,
+    loop_settings: Option<LoopSettings>,
+    speed_ramp: Option<SpeedRampConfig>,
     checkpoints: Vec<ValidatedCheckpoint>,
 }
 
@@ -223,6 +250,17 @@ impl LibraryStore {
                     tempo_ratio: track.tempo_ratio,
                     pitch_semitones: track.pitch_semitones,
                     fine_tune_cents: track.fine_tune_cents,
+                    loop_start_ms: track.loop_start_ms,
+                    loop_end_ms: track.loop_end_ms,
+                    loop_repeat_mode: track.loop_repeat_mode,
+                    loop_gap_ms: track.loop_gap_ms,
+                    loop_count_in_beats: track.loop_count_in_beats,
+                    ramp_start_ratio: track.ramp_start_ratio,
+                    ramp_target_ratio: track.ramp_target_ratio,
+                    ramp_step_ratio: track.ramp_step_ratio,
+                    ramp_repeats_per_step: track.ramp_repeats_per_step,
+                    ramp_bump_mode: track.ramp_bump_mode,
+                    ramp_completion_mode: track.ramp_completion_mode,
                     checkpoints,
                 });
             }
@@ -307,6 +345,63 @@ fn validate_exported_track(track: &ExportedTrack) -> Result<ValidatedTrack, Libr
         track.fine_tune_cents,
     )
     .map_err(map_export_validation)?;
+    let loop_bounds = validate_loop_bounds(track.loop_start_ms, track.loop_end_ms)
+        .map_err(map_export_validation)?;
+    let loop_settings = match (
+        track.loop_repeat_mode,
+        track.loop_gap_ms,
+        track.loop_count_in_beats,
+    ) {
+        (None, None, None) => None,
+        (Some(repeat_mode), Some(gap_ms), Some(count_in_beats)) => {
+            let settings = LoopSettings {
+                repeat_mode,
+                gap_ms,
+                count_in_beats,
+            };
+            validate_loop_settings(Some(settings)).map_err(map_export_validation)?;
+            Some(settings)
+        }
+        _ => {
+            return Err(LibraryError::InvalidExport(
+                "loop settings fields must all be provided or all omitted".to_string(),
+            ));
+        }
+    };
+    let speed_ramp = match (
+        track.ramp_start_ratio,
+        track.ramp_target_ratio,
+        track.ramp_step_ratio,
+        track.ramp_repeats_per_step,
+        track.ramp_bump_mode,
+        track.ramp_completion_mode,
+    ) {
+        (None, None, None, None, None, None) => None,
+        (
+            Some(start_ratio),
+            Some(target_ratio),
+            Some(step_ratio),
+            Some(repeats_per_step),
+            Some(bump_mode),
+            Some(completion_mode),
+        ) => {
+            let config = SpeedRampConfig {
+                start_ratio,
+                target_ratio,
+                step_ratio,
+                repeats_per_step,
+                bump_mode,
+                completion_mode,
+            };
+            validate_speed_ramp_config(Some(config)).map_err(map_export_validation)?;
+            Some(config)
+        }
+        _ => {
+            return Err(LibraryError::InvalidExport(
+                "speed ramp fields must all be provided or all omitted".to_string(),
+            ));
+        }
+    };
     let volume_override = normalize_volume_override(track.volume_override);
     let file_size_i64 = i64::try_from(track.file_size).map_err(|_| {
         LibraryError::InvalidExport("file size exceeds SQLite integer range".to_string())
@@ -340,6 +435,9 @@ fn validate_exported_track(track: &ExportedTrack) -> Result<ValidatedTrack, Libr
         tempo_ratio: track.tempo_ratio,
         pitch_semitones: track.pitch_semitones,
         fine_tune_cents: track.fine_tune_cents,
+        loop_bounds,
+        loop_settings,
+        speed_ramp,
         checkpoints,
     })
 }
@@ -391,9 +489,17 @@ fn insert_validated_track(
     timestamp: i64,
 ) -> Result<String, LibraryError> {
     let track_id = Uuid::new_v4().to_string();
+    let loop_gap_ms_i64 = track
+        .loop_settings
+        .map(|s| {
+            i64::try_from(s.gap_ms).map_err(|_| {
+                LibraryError::InvalidExport("loop gap exceeds SQLite range".to_string())
+            })
+        })
+        .transpose()?;
     tx.execute(
-        "INSERT INTO tracks (id, song_id, label, file_path, file_size, fingerprint, default_bpm, volume_override, tempo_ratio, pitch_semitones, fine_tune_cents, sort_order, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        "INSERT INTO tracks (id, song_id, label, file_path, file_size, fingerprint, default_bpm, volume_override, tempo_ratio, pitch_semitones, fine_tune_cents, loop_start_ms, loop_end_ms, loop_repeat_mode, loop_gap_ms, loop_count_in_beats, ramp_start_ratio, ramp_target_ratio, ramp_step_ratio, ramp_repeats_per_step, ramp_bump_mode, ramp_completion_mode, sort_order, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
         params![
             track_id,
             song_id,
@@ -406,6 +512,17 @@ fn insert_validated_track(
             track.tempo_ratio,
             track.pitch_semitones,
             track.fine_tune_cents,
+            track.loop_bounds.map(|(s, _)| s),
+            track.loop_bounds.map(|(_, e)| e),
+            track.loop_settings.map(|s| s.repeat_mode.as_str()),
+            loop_gap_ms_i64,
+            track.loop_settings.map(|s| i64::from(s.count_in_beats)),
+            track.speed_ramp.map(|c| c.start_ratio),
+            track.speed_ramp.map(|c| c.target_ratio),
+            track.speed_ramp.map(|c| c.step_ratio),
+            track.speed_ramp.map(|c| i64::from(c.repeats_per_step)),
+            track.speed_ramp.map(|c| c.bump_mode.as_str()),
+            track.speed_ramp.map(|c| c.completion_mode.as_str()),
             sort_index(sort_order)?,
             timestamp,
             timestamp,

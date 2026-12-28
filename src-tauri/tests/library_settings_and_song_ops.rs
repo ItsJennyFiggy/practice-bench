@@ -2,6 +2,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
+use practice_bench_lib::audio::{
+    LoopRepeatMode, LoopSettings, RampCompletionMode, SpeedRampConfig,
+};
 use practice_bench_lib::library::{LibraryError, LibraryStore};
 use rusqlite::params;
 use tempfile::TempDir;
@@ -394,6 +397,342 @@ fn update_track_dsp_returns_not_found_for_unknown_track_and_preserves_song_order
         .map(|s| s.id)
         .collect();
     assert_eq!(after_order, before_order);
+}
+
+#[test]
+fn update_track_loop_accepts_boundaries_clears_and_preserves_song_order() {
+    let mut env = TestEnv::new();
+    let older_audio = env.audio("older.wav", b"older");
+    let newer_audio = env.audio("newer.wav", b"newer");
+    let (older_song, track) = env
+        .store
+        .import_track_as_song(&older_audio, Some("Older"), None, None)
+        .expect("import older");
+    let (newer_song, _) = env
+        .store
+        .import_track_as_song(&newer_audio, Some("Newer"), None, None)
+        .expect("import newer");
+
+    let cases = [
+        (
+            Some(0),
+            Some(500),
+            Some(LoopSettings {
+                repeat_mode: LoopRepeatMode::Seamless,
+                gap_ms: 500,
+                count_in_beats: 1,
+            }),
+        ),
+        (
+            Some(10_000),
+            Some(42_000),
+            Some(LoopSettings {
+                repeat_mode: LoopRepeatMode::CountIn,
+                gap_ms: 5_000,
+                count_in_beats: 16,
+            }),
+        ),
+        (
+            None,
+            None,
+            Some(LoopSettings {
+                repeat_mode: LoopRepeatMode::Gap,
+                gap_ms: 1_500,
+                count_in_beats: 4,
+            }),
+        ),
+        (None, None, None),
+    ];
+
+    let mut last_updated_at = track.updated_at;
+    for (start_ms, end_ms, settings) in cases {
+        let updated = env
+            .store
+            .update_track_loop(&track.id, start_ms, end_ms, settings)
+            .expect("valid loop update should succeed");
+        assert_eq!(updated.loop_start_ms, start_ms);
+        assert_eq!(updated.loop_end_ms, end_ms);
+        assert_eq!(updated.loop_repeat_mode, settings.map(|s| s.repeat_mode));
+        assert_eq!(updated.loop_gap_ms, settings.map(|s| s.gap_ms));
+        assert_eq!(
+            updated.loop_count_in_beats,
+            settings.map(|s| s.count_in_beats)
+        );
+        assert!(updated.updated_at > last_updated_at);
+        last_updated_at = updated.updated_at;
+    }
+
+    assert_eq!(
+        env.store.get_song(&older_song.id).unwrap().updated_at,
+        older_song.updated_at
+    );
+    let order: Vec<String> = env
+        .store
+        .list_songs()
+        .unwrap()
+        .into_iter()
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(order, vec![newer_song.id, older_song.id]);
+}
+
+#[test]
+fn update_track_loop_rejects_invalid_bounds_settings_and_unknown_track() {
+    let mut env = TestEnv::new();
+    let audio = env.audio("song.wav", b"audio");
+    let (_, track) = env
+        .store
+        .import_track_as_song(&audio, Some("Alicia"), None, None)
+        .expect("import");
+    let seeded_settings = LoopSettings {
+        repeat_mode: LoopRepeatMode::Gap,
+        gap_ms: 2_000,
+        count_in_beats: 4,
+    };
+    env.store
+        .update_track_loop(&track.id, Some(2_000), Some(8_000), Some(seeded_settings))
+        .expect("seed loop");
+
+    let invalid_cases = [
+        (Some(1_000), None, None),
+        (None, Some(2_000), None),
+        (Some(1_000), Some(1_499), None),
+        (Some(2_000), Some(2_000), None),
+        (Some(2_000), Some(1_000), None),
+        (Some(0), Some(u64::MAX), None),
+        (
+            None,
+            None,
+            Some(LoopSettings {
+                repeat_mode: LoopRepeatMode::Gap,
+                gap_ms: 499,
+                count_in_beats: 4,
+            }),
+        ),
+        (
+            None,
+            None,
+            Some(LoopSettings {
+                repeat_mode: LoopRepeatMode::Gap,
+                gap_ms: 5_001,
+                count_in_beats: 4,
+            }),
+        ),
+        (
+            None,
+            None,
+            Some(LoopSettings {
+                repeat_mode: LoopRepeatMode::CountIn,
+                gap_ms: 1_500,
+                count_in_beats: 0,
+            }),
+        ),
+        (
+            None,
+            None,
+            Some(LoopSettings {
+                repeat_mode: LoopRepeatMode::CountIn,
+                gap_ms: 1_500,
+                count_in_beats: 17,
+            }),
+        ),
+    ];
+    for (start_ms, end_ms, settings) in invalid_cases {
+        let err = env
+            .store
+            .update_track_loop(&track.id, start_ms, end_ms, settings)
+            .expect_err("invalid loop update must fail");
+        assert!(matches!(err, LibraryError::InvalidInput(_)));
+    }
+
+    let missing = env
+        .store
+        .update_track_loop("missing-track", None, None, None)
+        .expect_err("unknown track must return NotFound");
+    assert!(matches!(
+        missing,
+        LibraryError::NotFound {
+            entity: "track",
+            ..
+        }
+    ));
+
+    let persisted = env.store.get_track(&track.id).unwrap();
+    assert_eq!(persisted.loop_start_ms, Some(2_000));
+    assert_eq!(persisted.loop_end_ms, Some(8_000));
+    assert_eq!(persisted.loop_repeat_mode, Some(LoopRepeatMode::Gap));
+    assert_eq!(persisted.loop_gap_ms, Some(2_000));
+    assert_eq!(persisted.loop_count_in_beats, Some(4));
+}
+
+#[test]
+fn update_track_speed_ramp_accepts_boundaries_clears_and_preserves_song_order() {
+    let mut env = TestEnv::new();
+    let older_audio = env.audio("older.wav", b"older");
+    let newer_audio = env.audio("newer.wav", b"newer");
+    let (older_song, track) = env
+        .store
+        .import_track_as_song(&older_audio, Some("Older"), None, None)
+        .expect("import older");
+    let (newer_song, _) = env
+        .store
+        .import_track_as_song(&newer_audio, Some("Newer"), None, None)
+        .expect("import newer");
+
+    let cases = [
+        Some(SpeedRampConfig {
+            start_ratio: 0.3,
+            target_ratio: 1.5,
+            step_ratio: 0.01,
+            repeats_per_step: 1,
+            bump_mode: LoopRepeatMode::Seamless,
+            completion_mode: RampCompletionMode::HoldTempo,
+        }),
+        Some(SpeedRampConfig {
+            start_ratio: 0.7,
+            target_ratio: 1.0,
+            step_ratio: 0.5,
+            repeats_per_step: 20,
+            bump_mode: LoopRepeatMode::CountIn,
+            completion_mode: RampCompletionMode::RestartCycle,
+        }),
+        None,
+    ];
+
+    let mut last_updated_at = track.updated_at;
+    for config in cases {
+        let updated = env
+            .store
+            .update_track_speed_ramp(&track.id, config)
+            .expect("valid speed ramp update should succeed");
+        assert_eq!(updated.ramp_start_ratio, config.map(|c| c.start_ratio));
+        assert_eq!(updated.ramp_target_ratio, config.map(|c| c.target_ratio));
+        assert_eq!(updated.ramp_step_ratio, config.map(|c| c.step_ratio));
+        assert_eq!(
+            updated.ramp_repeats_per_step,
+            config.map(|c| c.repeats_per_step)
+        );
+        assert_eq!(updated.ramp_bump_mode, config.map(|c| c.bump_mode));
+        assert_eq!(
+            updated.ramp_completion_mode,
+            config.map(|c| c.completion_mode)
+        );
+        assert!(updated.updated_at > last_updated_at);
+        last_updated_at = updated.updated_at;
+    }
+
+    assert_eq!(
+        env.store.get_song(&older_song.id).unwrap().updated_at,
+        older_song.updated_at
+    );
+    let order: Vec<String> = env
+        .store
+        .list_songs()
+        .unwrap()
+        .into_iter()
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(order, vec![newer_song.id, older_song.id]);
+}
+
+#[test]
+fn update_track_speed_ramp_rejects_invalid_configs_and_unknown_track() {
+    let mut env = TestEnv::new();
+    let audio = env.audio("song.wav", b"audio");
+    let (_, track) = env
+        .store
+        .import_track_as_song(&audio, Some("Alicia"), None, None)
+        .expect("import");
+    let valid = SpeedRampConfig {
+        start_ratio: 0.7,
+        target_ratio: 1.0,
+        step_ratio: 0.05,
+        repeats_per_step: 2,
+        bump_mode: LoopRepeatMode::CountIn,
+        completion_mode: RampCompletionMode::StopPlayback,
+    };
+    env.store
+        .update_track_speed_ramp(&track.id, Some(valid))
+        .expect("seed ramp");
+
+    let invalid_cases = [
+        SpeedRampConfig {
+            start_ratio: 0.29,
+            ..valid
+        },
+        SpeedRampConfig {
+            target_ratio: 1.51,
+            ..valid
+        },
+        SpeedRampConfig {
+            start_ratio: 1.0,
+            target_ratio: 1.0,
+            ..valid
+        },
+        SpeedRampConfig {
+            start_ratio: 1.1,
+            target_ratio: 1.0,
+            ..valid
+        },
+        SpeedRampConfig {
+            start_ratio: f64::NAN,
+            ..valid
+        },
+        SpeedRampConfig {
+            target_ratio: f64::INFINITY,
+            ..valid
+        },
+        SpeedRampConfig {
+            step_ratio: f64::NEG_INFINITY,
+            ..valid
+        },
+        SpeedRampConfig {
+            step_ratio: 0.009,
+            ..valid
+        },
+        SpeedRampConfig {
+            step_ratio: 0.51,
+            ..valid
+        },
+        SpeedRampConfig {
+            repeats_per_step: 0,
+            ..valid
+        },
+        SpeedRampConfig {
+            repeats_per_step: 21,
+            ..valid
+        },
+    ];
+    for config in invalid_cases {
+        let err = env
+            .store
+            .update_track_speed_ramp(&track.id, Some(config))
+            .expect_err("invalid ramp config must fail");
+        assert!(matches!(err, LibraryError::InvalidInput(_)));
+    }
+
+    let missing = env
+        .store
+        .update_track_speed_ramp("missing-track", None)
+        .expect_err("unknown track must return NotFound");
+    assert!(matches!(
+        missing,
+        LibraryError::NotFound {
+            entity: "track",
+            ..
+        }
+    ));
+
+    let persisted = env.store.get_track(&track.id).unwrap();
+    assert_eq!(persisted.ramp_start_ratio, Some(0.7));
+    assert_eq!(persisted.ramp_target_ratio, Some(1.0));
+    assert_eq!(persisted.ramp_step_ratio, Some(0.05));
+    assert_eq!(persisted.ramp_repeats_per_step, Some(2));
+    assert_eq!(persisted.ramp_bump_mode, Some(LoopRepeatMode::CountIn));
+    assert_eq!(
+        persisted.ramp_completion_mode,
+        Some(RampCompletionMode::StopPlayback)
+    );
 }
 
 #[test]

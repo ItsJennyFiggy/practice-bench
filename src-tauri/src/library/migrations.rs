@@ -82,6 +82,22 @@ pub fn apply(conn: &mut Connection) -> Result<(), LibraryError> {
              PRAGMA user_version = 3;",
         )?;
     }
+    if version < 4 {
+        tx.execute_batch(
+            "ALTER TABLE tracks ADD COLUMN loop_start_ms INTEGER;
+             ALTER TABLE tracks ADD COLUMN loop_end_ms INTEGER;
+             ALTER TABLE tracks ADD COLUMN loop_repeat_mode TEXT;
+             ALTER TABLE tracks ADD COLUMN loop_gap_ms INTEGER;
+             ALTER TABLE tracks ADD COLUMN loop_count_in_beats INTEGER;
+             ALTER TABLE tracks ADD COLUMN ramp_start_ratio REAL;
+             ALTER TABLE tracks ADD COLUMN ramp_target_ratio REAL;
+             ALTER TABLE tracks ADD COLUMN ramp_step_ratio REAL;
+             ALTER TABLE tracks ADD COLUMN ramp_repeats_per_step INTEGER;
+             ALTER TABLE tracks ADD COLUMN ramp_bump_mode TEXT;
+             ALTER TABLE tracks ADD COLUMN ramp_completion_mode TEXT;
+             PRAGMA user_version = 4;",
+        )?;
+    }
     tx.commit()?;
     Ok(())
 }

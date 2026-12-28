@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::audio::{LoopRepeatMode, RampCompletionMode};
+
 /// Errors returned by library persistence and file inspection operations.
 #[derive(Debug, Error)]
 pub enum LibraryError {
@@ -46,6 +48,17 @@ pub struct Track {
     pub tempo_ratio: Option<f64>,
     pub pitch_semitones: Option<i32>,
     pub fine_tune_cents: Option<i32>,
+    pub loop_start_ms: Option<u64>,
+    pub loop_end_ms: Option<u64>,
+    pub loop_repeat_mode: Option<LoopRepeatMode>,
+    pub loop_gap_ms: Option<u64>,
+    pub loop_count_in_beats: Option<u32>,
+    pub ramp_start_ratio: Option<f64>,
+    pub ramp_target_ratio: Option<f64>,
+    pub ramp_step_ratio: Option<f64>,
+    pub ramp_repeats_per_step: Option<u32>,
+    pub ramp_bump_mode: Option<LoopRepeatMode>,
+    pub ramp_completion_mode: Option<RampCompletionMode>,
     pub sort_order: i64,
     pub created_at: i64,
     pub updated_at: i64,

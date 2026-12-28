@@ -6,7 +6,9 @@ use rusqlite::{TransactionBehavior, params};
 
 use super::fingerprint::fingerprint_file;
 use super::models::{LibraryError, SiblingRelinkCandidate, Track};
-use super::store::{LibraryStore, next_song_timestamp, query_song, query_track, row_to_track};
+use super::store::{
+    LibraryStore, TRACK_SELECT_COLUMNS, next_song_timestamp, query_song, query_track, row_to_track,
+};
 
 impl LibraryStore {
     /// Returns whether a track's recorded file path currently exists as a regular file on disk.
@@ -17,10 +19,10 @@ impl LibraryStore {
 
     /// Lists all tracks whose file paths are missing from disk without mutating library metadata.
     pub fn list_offline_tracks(&self) -> Result<Vec<Track>, LibraryError> {
-        let mut stmt = self.connection().prepare(
-            "SELECT id, song_id, label, file_path, file_size, fingerprint, default_bpm, volume_override, tempo_ratio, pitch_semitones, fine_tune_cents, sort_order, created_at, updated_at
-             FROM tracks ORDER BY song_id ASC, sort_order ASC, created_at ASC",
-        )?;
+        let sql = format!(
+            "SELECT {TRACK_SELECT_COLUMNS} FROM tracks ORDER BY song_id ASC, sort_order ASC, created_at ASC"
+        );
+        let mut stmt = self.connection().prepare(&sql)?;
         let tracks = stmt
             .query_map([], row_to_track)?
             .collect::<Result<Vec<_>, _>>()?;

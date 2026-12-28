@@ -1,6 +1,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use practice_bench_lib::audio::{
+    LoopRepeatMode, LoopSettings, RampCompletionMode, SpeedRampConfig,
+};
 use practice_bench_lib::library::{LibraryError, LibraryImportSummary, LibraryStore};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -744,6 +747,246 @@ fn import_rejects_out_of_range_and_non_finite_track_dsp_without_changes() {
             .store
             .import_library_from_file(&path)
             .expect_err("non-finite tempo_ratio must fail import");
+        assert!(matches!(err, LibraryError::InvalidExport(_)));
+    }
+
+    assert_eq!(env.store.list_songs().expect("songs"), [existing_song]);
+}
+
+#[test]
+fn export_then_import_round_trips_track_loop_and_speed_ramp_config_and_nulls() {
+    let mut source = TestEnv::new();
+    let configured_audio = source.audio("configured.wav", b"configured loop ramp");
+    let empty_audio = source.audio("empty.wav", b"empty loop ramp");
+    let (song, configured_track) = source
+        .store
+        .import_track_as_song(&configured_audio, Some("Prelude"), Some("Configured"), None)
+        .expect("import configured");
+    let _empty_track = source
+        .store
+        .add_version(&song.id, &empty_audio, Some("Empty"), None)
+        .expect("add empty");
+
+    source
+        .store
+        .update_track_loop(
+            &configured_track.id,
+            Some(4_000),
+            Some(28_000),
+            Some(LoopSettings {
+                repeat_mode: LoopRepeatMode::CountIn,
+                gap_ms: 2_500,
+                count_in_beats: 8,
+            }),
+        )
+        .expect("save loop");
+    source
+        .store
+        .update_track_speed_ramp(
+            &configured_track.id,
+            Some(SpeedRampConfig {
+                start_ratio: 0.6,
+                target_ratio: 1.0,
+                step_ratio: 0.1,
+                repeats_per_step: 4,
+                bump_mode: LoopRepeatMode::Gap,
+                completion_mode: RampCompletionMode::StopPlayback,
+            }),
+        )
+        .expect("save ramp");
+
+    let export_path = source.dir.path().join("library-loop-ramp.json");
+    source
+        .store
+        .export_library_to_file(&export_path)
+        .expect("export");
+
+    let mut target = LibraryStore::open_in_memory().expect("target");
+    target
+        .import_library_from_file(&export_path)
+        .expect("import");
+
+    let imported_song = &target.list_songs().expect("songs")[0];
+    let imported_tracks = target.list_tracks(&imported_song.id).expect("tracks");
+    assert_eq!(imported_tracks.len(), 2);
+
+    let first = &imported_tracks[0];
+    assert_eq!(first.loop_start_ms, Some(4_000));
+    assert_eq!(first.loop_end_ms, Some(28_000));
+    assert_eq!(first.loop_repeat_mode, Some(LoopRepeatMode::CountIn));
+    assert_eq!(first.loop_gap_ms, Some(2_500));
+    assert_eq!(first.loop_count_in_beats, Some(8));
+    assert_eq!(first.ramp_start_ratio, Some(0.6));
+    assert_eq!(first.ramp_target_ratio, Some(1.0));
+    assert_eq!(first.ramp_step_ratio, Some(0.1));
+    assert_eq!(first.ramp_repeats_per_step, Some(4));
+    assert_eq!(first.ramp_bump_mode, Some(LoopRepeatMode::Gap));
+    assert_eq!(
+        first.ramp_completion_mode,
+        Some(RampCompletionMode::StopPlayback)
+    );
+
+    let second = &imported_tracks[1];
+    assert_eq!(second.loop_start_ms, None);
+    assert_eq!(second.loop_end_ms, None);
+    assert_eq!(second.loop_repeat_mode, None);
+    assert_eq!(second.loop_gap_ms, None);
+    assert_eq!(second.loop_count_in_beats, None);
+    assert_eq!(second.ramp_start_ratio, None);
+    assert_eq!(second.ramp_target_ratio, None);
+    assert_eq!(second.ramp_step_ratio, None);
+    assert_eq!(second.ramp_repeats_per_step, None);
+    assert_eq!(second.ramp_bump_mode, None);
+    assert_eq!(second.ramp_completion_mode, None);
+}
+
+#[test]
+fn import_defaults_missing_loop_and_ramp_fields_in_legacy_export_to_none() {
+    let mut env = TestEnv::new();
+    let legacy_export = single_song_export("Legacy V3", "/music/legacy-v3.flac", "legacy-v3-fp");
+    let path = env.export_file("legacy-v3.json", &legacy_export);
+
+    let summary = env
+        .store
+        .import_library_from_file(&path)
+        .expect("legacy export without loop/ramp fields should import cleanly");
+    assert_eq!(summary.songs_imported, 1);
+
+    let song = &env.store.list_songs().expect("songs")[0];
+    let track = &env.store.list_tracks(&song.id).expect("tracks")[0];
+    assert_eq!(track.loop_start_ms, None);
+    assert_eq!(track.loop_end_ms, None);
+    assert_eq!(track.loop_repeat_mode, None);
+    assert_eq!(track.loop_gap_ms, None);
+    assert_eq!(track.loop_count_in_beats, None);
+    assert_eq!(track.ramp_start_ratio, None);
+    assert_eq!(track.ramp_target_ratio, None);
+    assert_eq!(track.ramp_step_ratio, None);
+    assert_eq!(track.ramp_repeats_per_step, None);
+    assert_eq!(track.ramp_bump_mode, None);
+    assert_eq!(track.ramp_completion_mode, None);
+}
+
+#[test]
+fn import_rejects_invalid_loop_and_ramp_fields_without_changes() {
+    let mut env = TestEnv::new();
+    let existing_audio = env.audio("existing.wav", b"existing audio");
+    let (existing_song, _) = env
+        .store
+        .import_track_as_song(&existing_audio, Some("Existing"), None, None)
+        .expect("seed existing song");
+
+    let invalid_patches: Vec<(&str, Value)> = vec![
+        ("partial-loop-start.json", json!({ "loop_start_ms": 1000 })),
+        ("partial-loop-end.json", json!({ "loop_end_ms": 2000 })),
+        (
+            "short-loop-span.json",
+            json!({ "loop_start_ms": 1000, "loop_end_ms": 1499 }),
+        ),
+        (
+            "inverted-loop-bounds.json",
+            json!({ "loop_start_ms": 2000, "loop_end_ms": 1000 }),
+        ),
+        (
+            "partial-loop-settings.json",
+            json!({ "loop_repeat_mode": "gap", "loop_gap_ms": 1500 }),
+        ),
+        (
+            "bad-loop-mode.json",
+            json!({ "loop_repeat_mode": "invalid", "loop_gap_ms": 1500, "loop_count_in_beats": 4 }),
+        ),
+        (
+            "low-loop-gap.json",
+            json!({ "loop_repeat_mode": "gap", "loop_gap_ms": 499, "loop_count_in_beats": 4 }),
+        ),
+        (
+            "high-loop-beats.json",
+            json!({ "loop_repeat_mode": "count_in", "loop_gap_ms": 1500, "loop_count_in_beats": 17 }),
+        ),
+        ("partial-ramp.json", json!({ "ramp_start_ratio": 0.7 })),
+        (
+            "ramp-start-ge-target.json",
+            json!({
+                "ramp_start_ratio": 1.0,
+                "ramp_target_ratio": 1.0,
+                "ramp_step_ratio": 0.05,
+                "ramp_repeats_per_step": 2,
+                "ramp_bump_mode": "count_in",
+                "ramp_completion_mode": "hold_tempo"
+            }),
+        ),
+        (
+            "ramp-low-step.json",
+            json!({
+                "ramp_start_ratio": 0.7,
+                "ramp_target_ratio": 1.0,
+                "ramp_step_ratio": 0.005,
+                "ramp_repeats_per_step": 2,
+                "ramp_bump_mode": "count_in",
+                "ramp_completion_mode": "hold_tempo"
+            }),
+        ),
+        (
+            "ramp-high-repeats.json",
+            json!({
+                "ramp_start_ratio": 0.7,
+                "ramp_target_ratio": 1.0,
+                "ramp_step_ratio": 0.05,
+                "ramp_repeats_per_step": 21,
+                "ramp_bump_mode": "count_in",
+                "ramp_completion_mode": "hold_tempo"
+            }),
+        ),
+        (
+            "ramp-bad-bump-mode.json",
+            json!({
+                "ramp_start_ratio": 0.7,
+                "ramp_target_ratio": 1.0,
+                "ramp_step_ratio": 0.05,
+                "ramp_repeats_per_step": 2,
+                "ramp_bump_mode": "bogus",
+                "ramp_completion_mode": "hold_tempo"
+            }),
+        ),
+        (
+            "ramp-bad-completion-mode.json",
+            json!({
+                "ramp_start_ratio": 0.7,
+                "ramp_target_ratio": 1.0,
+                "ramp_step_ratio": 0.05,
+                "ramp_repeats_per_step": 2,
+                "ramp_bump_mode": "count_in",
+                "ramp_completion_mode": "bogus"
+            }),
+        ),
+    ];
+
+    for (name, patch) in invalid_patches {
+        let mut export = single_song_export("Invalid Loop/Ramp", "/music/bad.flac", "bad-lr");
+        let obj = export["songs"][0]["tracks"][0]
+            .as_object_mut()
+            .expect("track object");
+        for (k, v) in patch.as_object().expect("patch object") {
+            obj.insert(k.clone(), v.clone());
+        }
+        let path = env.export_file(name, &export);
+        let err = env
+            .store
+            .import_library_from_file(&path)
+            .expect_err(&format!("{name} must fail import"));
+        assert!(matches!(err, LibraryError::InvalidExport(_)), "{name}");
+    }
+
+    for (name, raw_literal) in [("ramp-nan.json", "NaN"), ("ramp-inf.json", "Infinity")] {
+        let raw = format!(
+            r#"{{"format_version":1,"songs":[{{"title":"Bad","active_track_index":0,"tracks":[{{"label":"Orig","file_path":"/music/bad.flac","file_size":10,"fingerprint":"bad-lr-nf","default_bpm":null,"ramp_start_ratio":{raw_literal},"ramp_target_ratio":1.0,"ramp_step_ratio":0.05,"ramp_repeats_per_step":2,"ramp_bump_mode":"count_in","ramp_completion_mode":"hold_tempo","checkpoints":[]}}]}}]}}"#
+        );
+        let path = env.dir.path().join(name);
+        fs::write(&path, raw).expect("write non-finite ramp fixture");
+        let err = env
+            .store
+            .import_library_from_file(&path)
+            .expect_err("non-finite ramp_start_ratio must fail import");
         assert!(matches!(err, LibraryError::InvalidExport(_)));
     }
 

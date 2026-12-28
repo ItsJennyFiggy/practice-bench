@@ -60,6 +60,17 @@ function seedSongWithTrack(): { song: Song; track: Track } {
     tempo_ratio: null,
     pitch_semitones: null,
     fine_tune_cents: null,
+    loop_start_ms: null,
+    loop_end_ms: null,
+    loop_repeat_mode: null,
+    loop_gap_ms: null,
+    loop_count_in_beats: null,
+    ramp_start_ratio: null,
+    ramp_target_ratio: null,
+    ramp_step_ratio: null,
+    ramp_repeats_per_step: null,
+    ramp_bump_mode: null,
+    ramp_completion_mode: null,
     sort_order: 0,
     created_at: now,
     updated_at: now,
@@ -165,6 +176,207 @@ test('update_track_dsp accepts boundary values and rejects out-of-range, non-int
   expect(current.tempo_ratio).toBe(0.8);
   expect(current.pitch_semitones).toBe(-2);
   expect(current.fine_tune_cents).toBe(15);
+});
+
+test('update_track_loop accepts boundary values, clears fields, and rejects invalid bounds or settings', async ({
+  page,
+}) => {
+  const { track } = await installSeededMock(page);
+
+  for (const accepted of [
+    {
+      startMs: 0,
+      endMs: 500,
+      settings: { repeat_mode: 'seamless', gap_ms: 500, count_in_beats: 1 },
+    },
+    {
+      startMs: 10_000,
+      endMs: 42_000,
+      settings: { repeat_mode: 'count_in', gap_ms: 5000, count_in_beats: 16 },
+    },
+    {
+      startMs: null,
+      endMs: null,
+      settings: { repeat_mode: 'gap', gap_ms: 1500, count_in_beats: 4 },
+    },
+    { startMs: null, endMs: null, settings: null },
+  ]) {
+    const result = await invokeMock(page, 'update_track_loop', {
+      trackId: track.id,
+      ...accepted,
+    });
+    expect(
+      result.ok,
+      `expected ${JSON.stringify(accepted)} to be accepted`,
+    ).toBe(true);
+    const updated = result.value as Track;
+    expect(updated.loop_start_ms).toBe(accepted.startMs);
+    expect(updated.loop_end_ms).toBe(accepted.endMs);
+    expect(updated.loop_repeat_mode).toBe(
+      accepted.settings?.repeat_mode ?? null,
+    );
+    expect(updated.loop_gap_ms).toBe(accepted.settings?.gap_ms ?? null);
+    expect(updated.loop_count_in_beats).toBe(
+      accepted.settings?.count_in_beats ?? null,
+    );
+  }
+
+  const seeded = await invokeMock(page, 'update_track_loop', {
+    trackId: track.id,
+    startMs: 1_000,
+    endMs: 6_000,
+    settings: { repeat_mode: 'gap', gap_ms: 2000, count_in_beats: 4 },
+  });
+  expect(seeded.ok).toBe(true);
+
+  for (const rejected of [
+    { startMs: 1_000, endMs: null, settings: null },
+    { startMs: null, endMs: 2_000, settings: null },
+    { startMs: 1_000, endMs: 1_499, settings: null },
+    { startMs: 2_000, endMs: 2_000, settings: null },
+    { startMs: 2_000, endMs: 1_000, settings: null },
+    { startMs: -1, endMs: 1_000, settings: null },
+    {
+      startMs: null,
+      endMs: null,
+      settings: { repeat_mode: 'bogus', gap_ms: 1500, count_in_beats: 4 },
+    },
+    {
+      startMs: null,
+      endMs: null,
+      settings: { repeat_mode: 'gap', gap_ms: 499, count_in_beats: 4 },
+    },
+    {
+      startMs: null,
+      endMs: null,
+      settings: { repeat_mode: 'gap', gap_ms: 5001, count_in_beats: 4 },
+    },
+    {
+      startMs: null,
+      endMs: null,
+      settings: { repeat_mode: 'count_in', gap_ms: 1500, count_in_beats: 0 },
+    },
+    {
+      startMs: null,
+      endMs: null,
+      settings: { repeat_mode: 'count_in', gap_ms: 1500, count_in_beats: 17 },
+    },
+  ]) {
+    const result = await invokeMock(page, 'update_track_loop', {
+      trackId: track.id,
+      ...rejected,
+    });
+    expect(
+      result.ok,
+      `expected ${JSON.stringify(rejected)} to be rejected`,
+    ).toBe(false);
+    expect(result.error?.code).toBe('invalid_input');
+  }
+
+  const persisted = await invokeMock(page, 'get_track', { trackId: track.id });
+  expect(persisted.ok).toBe(true);
+  const current = persisted.value as Track;
+  expect(current.loop_start_ms).toBe(1_000);
+  expect(current.loop_end_ms).toBe(6_000);
+  expect(current.loop_repeat_mode).toBe('gap');
+  expect(current.loop_gap_ms).toBe(2000);
+  expect(current.loop_count_in_beats).toBe(4);
+});
+
+test('update_track_speed_ramp accepts boundary configs, clears fields, and rejects invalid input', async ({
+  page,
+}) => {
+  const { track } = await installSeededMock(page);
+
+  for (const config of [
+    {
+      start_ratio: 0.3,
+      target_ratio: 1.5,
+      step_ratio: 0.01,
+      repeats_per_step: 1,
+      bump_mode: 'seamless',
+      completion_mode: 'hold_tempo',
+    },
+    {
+      start_ratio: 0.7,
+      target_ratio: 1.0,
+      step_ratio: 0.5,
+      repeats_per_step: 20,
+      bump_mode: 'count_in',
+      completion_mode: 'restart_cycle',
+    },
+    null,
+  ]) {
+    const result = await invokeMock(page, 'update_track_speed_ramp', {
+      trackId: track.id,
+      config,
+    });
+    expect(result.ok, `expected ${JSON.stringify(config)} to be accepted`).toBe(
+      true,
+    );
+    const updated = result.value as Track;
+    expect(updated.ramp_start_ratio).toBe(config?.start_ratio ?? null);
+    expect(updated.ramp_target_ratio).toBe(config?.target_ratio ?? null);
+    expect(updated.ramp_step_ratio).toBe(config?.step_ratio ?? null);
+    expect(updated.ramp_repeats_per_step).toBe(
+      config?.repeats_per_step ?? null,
+    );
+    expect(updated.ramp_bump_mode).toBe(config?.bump_mode ?? null);
+    expect(updated.ramp_completion_mode).toBe(config?.completion_mode ?? null);
+  }
+
+  const validSeed = {
+    start_ratio: 0.7,
+    target_ratio: 1.0,
+    step_ratio: 0.05,
+    repeats_per_step: 2,
+    bump_mode: 'count_in',
+    completion_mode: 'stop_playback',
+  };
+  expect(
+    (
+      await invokeMock(page, 'update_track_speed_ramp', {
+        trackId: track.id,
+        config: validSeed,
+      })
+    ).ok,
+  ).toBe(true);
+
+  for (const rejected of [
+    { ...validSeed, start_ratio: 0.29 },
+    { ...validSeed, target_ratio: 1.51 },
+    { ...validSeed, start_ratio: 1.0, target_ratio: 1.0 },
+    { ...validSeed, start_ratio: 1.1, target_ratio: 1.0 },
+    { ...validSeed, start_ratio: Number.NaN },
+    { ...validSeed, target_ratio: Number.POSITIVE_INFINITY },
+    { ...validSeed, step_ratio: 0.009 },
+    { ...validSeed, step_ratio: 0.51 },
+    { ...validSeed, repeats_per_step: 0 },
+    { ...validSeed, repeats_per_step: 21 },
+    { ...validSeed, repeats_per_step: 2.5 },
+    { ...validSeed, bump_mode: 'bogus' },
+    { ...validSeed, completion_mode: 'bogus' },
+  ]) {
+    const result = await invokeMock(page, 'update_track_speed_ramp', {
+      trackId: track.id,
+      config: rejected,
+    });
+    expect(
+      result.ok,
+      `expected ${JSON.stringify(rejected)} to be rejected`,
+    ).toBe(false);
+    expect(result.error?.code).toBe('invalid_input');
+  }
+
+  const persisted = await invokeMock(page, 'get_track', { trackId: track.id });
+  expect(persisted.ok).toBe(true);
+  const current = persisted.value as Track;
+  expect(current.ramp_start_ratio).toBe(0.7);
+  expect(current.ramp_target_ratio).toBe(1.0);
+  expect(current.ramp_step_ratio).toBe(0.05);
+  expect(current.ramp_repeats_per_step).toBe(2);
+  expect(current.ramp_bump_mode).toBe('count_in');
+  expect(current.ramp_completion_mode).toBe('stop_playback');
 });
 
 test('set_track_default_bpm accepts positive finite values and rejects zero, negative, and non-finite input', async ({
