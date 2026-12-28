@@ -59,6 +59,7 @@ pub struct PlaybackRenderer {
     source_frame_pos: f64,
     stretcher_input_frame: i64,
     stretcher_primed: bool,
+    stretcher_prime_count: u64,
     stretcher: AudioStretcher,
     mixer: MixerSettings,
     click_sound: ClickSound,
@@ -91,6 +92,7 @@ impl PlaybackRenderer {
             source_frame_pos: 0.0,
             stretcher_input_frame: 0,
             stretcher_primed: false,
+            stretcher_prime_count: 0,
             stretcher,
             mixer: MixerSettings::default(),
             click_sound,
@@ -343,6 +345,10 @@ impl PlaybackRenderer {
 
     pub fn is_playing(&self) -> bool {
         self.is_playing
+    }
+
+    pub fn stretcher_prime_count(&self) -> u64 {
+        self.stretcher_prime_count
     }
 
     /// Seeks playback cursor in milliseconds (negative values represent pre-`0:00` count-in).
@@ -802,6 +808,7 @@ impl PlaybackRenderer {
             self.stretcher_input_frame = 0;
         }
         self.stretcher_primed = true;
+        self.stretcher_prime_count = self.stretcher_prime_count.wrapping_add(1);
     }
 
     fn step_declick_gain(&mut self, ramp_step: f32) -> f32 {

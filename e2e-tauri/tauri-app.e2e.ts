@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import type { TransportSnapshot } from '../src/lib/api';
 
 declare global {
   interface Window {
@@ -88,14 +89,6 @@ async function editExpandedCheckpointTimestamp(
       new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
     );
   }, timecode);
-}
-
-interface TransportSnapshot {
-  is_playing: boolean;
-  position_ms: number;
-  tempo_ratio: number;
-  loop_state: { enabled: boolean };
-  speed_ramp: { enabled: boolean };
 }
 
 function getTransportSnapshot(): Promise<TransportSnapshot> {

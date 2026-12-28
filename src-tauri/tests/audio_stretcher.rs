@@ -1023,3 +1023,50 @@ fn stereo_48khz_512_frame_render_stays_within_real_time_audio_buffer_budget() {
     assert!(buf.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
     assert!(rms(&buf) > 0.2);
 }
+
+#[test]
+fn set_playing_and_finish_device_switch_preprime_stretcher_off_rt_thread() {
+    let sr = 48_000_u32;
+    let ch = 2_u16;
+    let mut renderer = PlaybackRenderer::new(sr, ch).expect("renderer");
+    renderer.load_track(sine_track(sr, ch, (sr * 2) as usize, 440.0, 0.6));
+    renderer
+        .set_playback_dsp(PlaybackDspParams {
+            tempo_ratio: 0.70,
+            pitch_semitones: 0,
+            fine_tune_cents: 0,
+        })
+        .expect("set 0.70x");
+    assert_eq!(renderer.stretcher_prime_count(), 0);
+
+    // Paused -> playing pre-primes off the RT thread so the first audio callback does not prime.
+    renderer.set_playing(true);
+    assert_eq!(renderer.stretcher_prime_count(), 1);
+
+    let mut buf = vec![0.0_f32; 512 * usize::from(ch)];
+    renderer.render_interleaved(&mut buf);
+    assert_eq!(renderer.stretcher_prime_count(), 1);
+    assert!(rms(&buf[240 * usize::from(ch)..]) > 0.2);
+
+    // Device switch resets DSP on format reconfiguration; finish_device_switch pre-primes off RT.
+    let epoch = renderer
+        .begin_device_switch_fade_out()
+        .expect("playing renderer should produce device-switch epoch");
+    renderer
+        .set_output_format(44_100, ch)
+        .expect("reconfigure output format");
+    assert_eq!(renderer.stretcher_prime_count(), 1);
+
+    // A stale epoch must neither resume playback nor prime the stretcher.
+    renderer.finish_device_switch(epoch.wrapping_add(1));
+    assert!(!renderer.is_playing());
+    assert_eq!(renderer.stretcher_prime_count(), 1);
+
+    // Matching epoch pre-primes off RT before the next audio callback runs.
+    renderer.finish_device_switch(epoch);
+    assert!(renderer.is_playing());
+    assert_eq!(renderer.stretcher_prime_count(), 2);
+
+    renderer.render_interleaved(&mut buf);
+    assert_eq!(renderer.stretcher_prime_count(), 2);
+}
