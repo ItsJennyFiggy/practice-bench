@@ -6,6 +6,7 @@ import type {
   LoopSettings,
   SiblingRelinkCandidate,
   Song,
+  SpeedRampConfig,
   Track,
 } from './api';
 import type { CheckpointPatch } from './components/CheckpointsPanel.svelte';
@@ -554,6 +555,33 @@ export class WorkspaceController {
       return this.#preview.activeTrack;
     }
     const updated = await this.#library.updateTrackLoop(params);
+    if (!this.#disposed) {
+      const songTracks = this.liveTracksBySongId[updated.song_id];
+      if (songTracks?.some((track) => track.id === updated.id)) {
+        this.liveTracksBySongId = {
+          ...this.liveTracksBySongId,
+          [updated.song_id]: songTracks.map((track) =>
+            track.id === updated.id ? updated : track,
+          ),
+        };
+      }
+    }
+    return updated;
+  }
+
+  /**
+   * Persists a track's Speed Ramp configuration (`null` clears all six
+   * `ramp_*` columns to contract defaults).
+   */
+  async handleUpdateTrackSpeedRamp(
+    trackId: string,
+    config: SpeedRampConfig | null,
+  ): Promise<Track | null> {
+    if (this.#preview) {
+      this.#preview.setTrackSpeedRamp(trackId, config);
+      return this.#preview.activeTrack;
+    }
+    const updated = await this.#library.updateTrackSpeedRamp(trackId, config);
     if (!this.#disposed) {
       const songTracks = this.liveTracksBySongId[updated.song_id];
       if (songTracks?.some((track) => track.id === updated.id)) {

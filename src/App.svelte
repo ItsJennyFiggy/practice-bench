@@ -8,6 +8,8 @@
     LoopSettings,
     MixerSettings,
     PlaybackDspParams,
+    SpeedRampConfig,
+    SpeedRampSnapshot,
     Track,
   } from './lib/api';
   import CheckpointsPanel from './lib/components/CheckpointsPanel.svelte';
@@ -16,6 +18,7 @@
   import MidiMapDrawer from './lib/components/MidiMapDrawer.svelte';
   import SongsRail from './lib/components/SongsRail.svelte';
   import SettingsModal from './lib/components/SettingsModal.svelte';
+  import SpeedRampPanel from './lib/components/SpeedRampPanel.svelte';
   import StageHeader from './lib/components/StageHeader.svelte';
   import TransportDock from './lib/components/TransportDock.svelte';
   import WaveformTimeline from './lib/components/WaveformTimeline.svelte';
@@ -24,12 +27,17 @@
   import {
     clampLoopBounds,
     clampLoopSettings,
+    clampSpeedRampConfig,
     DEFAULT_LOOP_SETTINGS,
+    DEFAULT_SPEED_RAMP_CONFIG,
+    formatLoopStatusReadout,
     isDefaultLoopSettings,
+    isDefaultSpeedRampConfig,
     MIN_LOOP_SPAN_MS,
     resolveLoopBpm,
     resolveTrackLoopBounds,
     resolveTrackLoopSettings,
+    resolveTrackSpeedRampConfig,
   } from './lib/loop-contract';
   import { createMidiSessionController } from './lib/midi-session-controller.svelte';
   import { installNativeFileDrop } from './lib/native-file-drop';
@@ -171,6 +179,7 @@
     trackVolumeSyncSeq += 1;
     dspSyncSeq += 1;
     loopSyncSeq += 1;
+    rampSyncSeq += 1;
     workspace.dispose();
     playback.dispose();
     midiSession.dispose();
@@ -191,6 +200,9 @@
   );
   let loopSettings = $derived<LoopSettings>(
     preview ? preview.loopSettings : transport.loopSettings,
+  );
+  let speedRamp = $derived<SpeedRampSnapshot>(
+    preview ? preview.speedRamp : transport.speedRamp,
   );
   // Read-only Loop BPM for the settings popover, mirroring the Rust
   // resolve_loop_bpm chain: checkpoint override at/before A, then track
@@ -905,6 +917,201 @@
     void handleSetLoopBounds(clamped.start_ms, clamped.end_ms).catch(() => {});
   }
 
+  // --- Speed Ramp state, persistence, and hydration ---
+
+  interface PendingTrackSpeedRamp {
+    desired: SpeedRampConfig | null;
+    inFlight: boolean;
+    hasQueued: boolean;
+    queuedValue: SpeedRampConfig | null;
+    promise: Promise<Track | null>;
+  }
+
+  let lastSyncedRampTrackId: string | null = null;
+  let rampSyncSeq = 0;
+  const pendingTrackRampWrites = new Map<string, PendingTrackSpeedRamp>();
+  let pendingTrackRamp = $state<Record<string, SpeedRampConfig>>({});
+
+  let displayedSpeedRamp = $derived.by((): SpeedRampSnapshot => {
+    if (preview || !activeTrack) {
+      return speedRamp;
+    }
+    if (!Object.hasOwn(pendingTrackRamp, activeTrack.id)) {
+      return speedRamp;
+    }
+    return {
+      ...speedRamp,
+      config: pendingTrackRamp[activeTrack.id],
+    };
+  });
+
+  function setPendingTrackRamp(trackId: string, config: SpeedRampConfig): void {
+    pendingTrackRamp = {
+      ...pendingTrackRamp,
+      [trackId]: config,
+    };
+  }
+
+  function clearPendingTrackRamp(trackId: string): void {
+    if (!Object.hasOwn(pendingTrackRamp, trackId)) {
+      return;
+    }
+    const { [trackId]: _removed, ...rest } = pendingTrackRamp;
+    pendingTrackRamp = rest;
+  }
+
+  function effectiveTrackSpeedRampConfig(track: Track | null): SpeedRampConfig {
+    if (!track) {
+      return { ...DEFAULT_SPEED_RAMP_CONFIG };
+    }
+    const pending = pendingTrackRampWrites.get(track.id);
+    if (pending) {
+      return pending.desired ?? { ...DEFAULT_SPEED_RAMP_CONFIG };
+    }
+    return resolveTrackSpeedRampConfig(track);
+  }
+
+  /**
+   * Persists a track's Speed Ramp configuration while coalescing rapid edits
+   * (mirroring the volume-override, DSP, and loop write coalescers).
+   */
+  function persistTrackSpeedRamp(
+    trackId: string,
+    config: SpeedRampConfig | null,
+  ): Promise<Track | null> {
+    const resolvedConfig = config ?? { ...DEFAULT_SPEED_RAMP_CONFIG };
+    const existing = pendingTrackRampWrites.get(trackId);
+    if (existing?.inFlight) {
+      existing.desired = config;
+      existing.hasQueued = true;
+      existing.queuedValue = config;
+      setPendingTrackRamp(trackId, resolvedConfig);
+      return existing.promise;
+    }
+    const entry: PendingTrackSpeedRamp = {
+      desired: config,
+      inFlight: true,
+      hasQueued: false,
+      queuedValue: null,
+      promise: Promise.resolve(null),
+    };
+    pendingTrackRampWrites.set(trackId, entry);
+    setPendingTrackRamp(trackId, resolvedConfig);
+    entry.promise = (async () => {
+      let nextToSend = config;
+      let lastResult: Track | null = null;
+      try {
+        while (true) {
+          try {
+            lastResult = await workspace.handleUpdateTrackSpeedRamp(
+              trackId,
+              nextToSend,
+            );
+          } catch (error) {
+            if (!entry.hasQueued) {
+              throw error;
+            }
+          }
+          if (!entry.hasQueued) {
+            return lastResult;
+          }
+          nextToSend = entry.queuedValue;
+          entry.hasQueued = false;
+        }
+      } finally {
+        entry.inFlight = false;
+        if (pendingTrackRampWrites.get(trackId) === entry) {
+          pendingTrackRampWrites.delete(trackId);
+          clearPendingTrackRamp(trackId);
+        }
+      }
+    })();
+    return entry.promise;
+  }
+
+  /**
+   * Hydrates the loaded track's persisted Speed Ramp config into the audio
+   * session once its audio finishes loading. Always hydrates disarmed because
+   * enabled state is session-only, never persisted.
+   */
+  $effect(() => {
+    if (preview) {
+      return;
+    }
+    const track = activeTrack;
+    const loadedTrackId =
+      track !== null && transport.trackId === track.id ? track.id : null;
+    if (loadedTrackId === lastSyncedRampTrackId) {
+      return;
+    }
+    lastSyncedRampTrackId = loadedTrackId;
+    if (loadedTrackId === null) {
+      return;
+    }
+    const seq = ++rampSyncSeq;
+    untrack(() => {
+      void transport
+        .applySpeedRampState(
+          () => {
+            const current = activeTrack;
+            const target =
+              current && current.id === loadedTrackId ? current : track;
+            return effectiveTrackSpeedRampConfig(target);
+          },
+          () => seq === rampSyncSeq,
+        )
+        .catch(() => {});
+    });
+  });
+
+  async function handleToggleSpeedRamp(): Promise<void> {
+    if (preview) {
+      if (!isTrackReady && !preview.speedRamp.enabled) {
+        return;
+      }
+      preview.setSpeedRampEnabled(!preview.speedRamp.enabled);
+      return;
+    }
+    if (!isTrackReady && !transport.speedRamp.enabled) {
+      return;
+    }
+    rampSyncSeq += 1;
+    if (transport.speedRamp.enabled) {
+      await transport.setSpeedRamp({ enabled: false });
+      return;
+    }
+    await transport.setSpeedRamp({
+      enabled: true,
+      config: effectiveTrackSpeedRampConfig(activeTrack),
+    });
+  }
+
+  async function handleUpdateSpeedRampConfig(
+    config: SpeedRampConfig,
+  ): Promise<void> {
+    const clamped = clampSpeedRampConfig(config);
+    const persisted = isDefaultSpeedRampConfig(clamped) ? null : clamped;
+    const targetTrackId = activeTrack?.id ?? null;
+    if (preview) {
+      preview.updateSpeedRampConfig(clamped);
+      if (targetTrackId !== null) {
+        await workspace.handleUpdateTrackSpeedRamp(targetTrackId, persisted);
+      }
+      return;
+    }
+    rampSyncSeq += 1;
+    const ops: Promise<unknown>[] = [
+      transport.setSpeedRamp({
+        enabled: transport.speedRamp.enabled,
+        config: clamped,
+      }),
+    ];
+    if (targetTrackId !== null) {
+      ops.push(persistTrackSpeedRamp(targetTrackId, persisted));
+    }
+    await Promise.all(ops);
+  }
+
   // Whenever the active track changes, synchronize live track gain to
   // `track.volume_override ?? settings.defaultTrackVolume` so the previous
   // track's live gain never leaks onto the newly loaded track. Reading
@@ -1282,6 +1489,9 @@
     {loopEnabled}
     {loopSettings}
     {loopBpm}
+    speedRampEnabled={speedRamp.enabled}
+    speedRampCurrentPass={speedRamp.current_pass}
+    speedRampTotalPasses={speedRamp.total_passes}
     {clickSound}
     {outputDevices}
     {preferredDevice}
@@ -1308,6 +1518,7 @@
     onToggleLoop={() => void handleToggleLoop().catch(() => {})}
     onUpdateLoopSettings={handleUpdateLoopSettings}
     onClearLoopBounds={handleClearLoopBounds}
+    onToggleSpeedRamp={() => void handleToggleSpeedRamp().catch(() => {})}
     onSelectClickSound={handleSelectClickSound}
     onSelectOutputDevice={handleSelectOutputDevice}
     onRefreshOutputDevices={preview
@@ -1578,6 +1789,19 @@
                   void handleSetLoopBounds(startMs, endMs).catch(() => {})
               : undefined}
           />
+          {#if speedRamp.enabled}
+            <SpeedRampPanel
+              snapshot={displayedSpeedRamp}
+              disabled={!isTrackReady}
+              onUpdateConfig={(config) =>
+                void handleUpdateSpeedRampConfig(config).catch(() => {})}
+              onClose={() => {
+                if (speedRamp.enabled) {
+                  void handleToggleSpeedRamp().catch(() => {});
+                }
+              }}
+            />
+          {/if}
         {/if}
       </div>
     {/if}
@@ -1609,7 +1833,11 @@
       {:else}
         <span id="bottom-cursor-readout" class="cursor-readout tabular-nums">
           {#if activeTrack}
-            Cursor {formatTimecode(hoverTimeMs ?? positionMs)}
+            Cursor {formatTimecode(
+              hoverTimeMs ?? positionMs,
+            )}{#if loopBounds !== null}{'  ·  '}{formatLoopStatusReadout(
+                loopBounds,
+              )}{/if}
           {:else}
             Ready
           {/if}
@@ -1852,6 +2080,11 @@
   .inspector-pane {
     min-height: 0;
     height: 100%;
+  }
+
+  .inspector-pane {
+    display: flex;
+    flex-direction: column;
   }
 
   .center-stage {

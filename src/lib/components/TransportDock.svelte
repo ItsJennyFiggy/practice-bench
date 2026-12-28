@@ -57,6 +57,9 @@
     loopEnabled?: boolean;
     loopSettings?: LoopSettings;
     loopBpm?: number;
+    speedRampEnabled?: boolean;
+    speedRampCurrentPass?: number;
+    speedRampTotalPasses?: number;
     clickSound: ClickSound;
     outputDevices: AudioOutputDeviceInfo[];
     preferredDevice: string | null;
@@ -87,6 +90,7 @@
     onToggleLoop?: () => void;
     onUpdateLoopSettings?: (settings: LoopSettings) => Promise<void> | void;
     onClearLoopBounds?: () => Promise<void> | void;
+    onToggleSpeedRamp?: () => void;
     onSelectClickSound: (sound: ClickSound) => Promise<void> | void;
     onSelectOutputDevice: (deviceName: string | null) => Promise<void> | void;
     onRefreshOutputDevices?: () => Promise<void> | void;
@@ -115,6 +119,9 @@
     loopEnabled = false,
     loopSettings = DEFAULT_LOOP_SETTINGS,
     loopBpm = 120,
+    speedRampEnabled = false,
+    speedRampCurrentPass = 0,
+    speedRampTotalPasses = 0,
     clickSound,
     outputDevices,
     preferredDevice,
@@ -138,6 +145,7 @@
     onToggleLoop,
     onUpdateLoopSettings,
     onClearLoopBounds,
+    onToggleSpeedRamp,
     onSelectClickSound,
     onSelectOutputDevice,
     onRefreshOutputDevices,
@@ -162,6 +170,12 @@
 
   let hasLoopBounds = $derived(loopBounds !== null);
   let loopActive = $derived(hasTrack && loopEnabled && hasLoopBounds);
+  let speedRampActive = $derived(hasTrack && speedRampEnabled);
+  let speedRampPassLabel = $derived(
+    speedRampActive && speedRampTotalPasses > 0
+      ? ` · ${speedRampCurrentPass}/${speedRampTotalPasses}`
+      : '',
+  );
 
   let effectiveTempoRatio = $derived(
     hasTrack ? tempoRatio : DEFAULT_TEMPO_RATIO,
@@ -784,6 +798,30 @@
       </div>
 
       <button
+        id="trainer-toggle-btn"
+        type="button"
+        class="ramp-toggle-btn"
+        class:is-active={speedRampActive}
+        class:is-dimmed={!hasTrack}
+        aria-pressed={speedRampActive}
+        aria-label={speedRampActive
+          ? `Speed Ramp${speedRampPassLabel}`
+          : 'Speed Ramp'}
+        title={speedRampActive ? 'Turn off Speed Ramp' : 'Turn on Speed Ramp'}
+        disabled={!hasTrack}
+        onclick={() => onToggleSpeedRamp?.()}
+      >
+        <span class="ramp-toggle-glyph" aria-hidden="true">↗</span>
+        <span class="ramp-toggle-label">
+          Speed Ramp{#if speedRampPassLabel}<span
+              class="ramp-toggle-pass tabular-nums"
+            >
+              {speedRampPassLabel}
+            </span>{/if}
+        </span>
+      </button>
+
+      <button
         bind:this={volumeBtnEl}
         id="volume-btn"
         type="button"
@@ -1352,7 +1390,7 @@
     opacity: 1;
   }
 
-  @media (max-width: 1060px) {
+  @media (max-width: 1180px) {
     .encoder-label {
       position: absolute;
       width: 1px;
@@ -1537,5 +1575,81 @@
 
   .loop-settings-btn.is-active {
     color: var(--color-accent-loop);
+  }
+
+  .ramp-toggle-btn {
+    height: 28px;
+    padding: 0 var(--space-sm);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border-subtle);
+    background: var(--color-surface-panel);
+    color: var(--color-ink-muted);
+    font-family: var(--font-sans);
+    font-size: var(--text-label-sm-size);
+    font-weight: 500;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-xs);
+    white-space: nowrap;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition:
+      background-color var(--motion-state-change),
+      color var(--motion-state-change),
+      border-color var(--motion-state-change);
+  }
+
+  .ramp-toggle-btn:hover:not(:disabled) {
+    background: var(--color-surface-hover);
+    color: var(--color-ink-primary);
+  }
+
+  .ramp-toggle-btn.is-dimmed {
+    opacity: 0.45;
+  }
+
+  .ramp-toggle-btn:disabled {
+    cursor: not-allowed;
+  }
+
+  .ramp-toggle-btn.is-active {
+    background: color-mix(
+      in srgb,
+      var(--color-accent-step-ramp) 16%,
+      transparent
+    );
+    border-color: var(--color-accent-step-ramp);
+    color: var(--color-accent-step-ramp);
+    font-weight: 600;
+  }
+
+  .ramp-toggle-glyph {
+    font-family: var(--font-mono);
+    font-size: var(--text-keycap-size);
+    line-height: 1;
+  }
+
+  .ramp-toggle-pass {
+    font-size: var(--text-keycap-size);
+  }
+
+  @media (max-width: 1060px) {
+    .ramp-toggle-btn {
+      padding: 0 6px;
+    }
+
+    .ramp-toggle-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
   }
 </style>

@@ -1156,4 +1156,59 @@ describe('TransportDock', () => {
     ).toBeNull();
     expect(target.querySelector('.loop-popover')).not.toBeNull();
   });
+
+  it('toggles Speed Ramp from #trainer-toggle-btn and shows the active pass suffix', async () => {
+    const onToggleSpeedRamp = vi.fn();
+    mountDock({
+      speedRampEnabled: false,
+      speedRampCurrentPass: 0,
+      speedRampTotalPasses: 6,
+      onToggleSpeedRamp,
+    });
+
+    const inactive = target.querySelector<HTMLButtonElement>(
+      '#trainer-toggle-btn',
+    )!;
+    expect(inactive.disabled).toBe(false);
+    expect(inactive.getAttribute('aria-pressed')).toBe('false');
+    expect(inactive.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      '↗ Speed Ramp',
+    );
+
+    inactive.click();
+    await tick();
+    expect(onToggleSpeedRamp).toHaveBeenCalledTimes(1);
+
+    unmount(mounted!);
+    mounted = null;
+    mountDock({
+      speedRampEnabled: true,
+      speedRampCurrentPass: 2,
+      speedRampTotalPasses: 6,
+      onToggleSpeedRamp,
+    });
+    const active = target.querySelector<HTMLButtonElement>(
+      '#trainer-toggle-btn',
+    )!;
+    expect(active.getAttribute('aria-pressed')).toBe('true');
+    expect(active.classList.contains('is-active')).toBe(true);
+    expect(active.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      '↗ Speed Ramp · 2/6',
+    );
+  });
+
+  it('disables and mutes #trainer-toggle-btn without an active track', () => {
+    mountDock({
+      hasTrack: false,
+      speedRampEnabled: true,
+      speedRampCurrentPass: 2,
+      speedRampTotalPasses: 6,
+    });
+
+    const btn = target.querySelector<HTMLButtonElement>('#trainer-toggle-btn')!;
+    expect(btn.disabled).toBe(true);
+    expect(btn.classList.contains('is-dimmed')).toBe(true);
+    expect(btn.getAttribute('aria-pressed')).toBe('false');
+    expect(btn.textContent?.replace(/\s+/g, ' ').trim()).toBe('↗ Speed Ramp');
+  });
 });

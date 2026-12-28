@@ -10,12 +10,18 @@ import type {
   MidiTrigger,
   PracticeAction,
   Song,
+  SpeedRampConfig,
+  SpeedRampSnapshot,
   Track,
   WaveformOverview,
 } from './api';
 import type { MidiLearnTarget, MidiMapScope } from './midi-learn';
 import { formatMidiTrigger } from './midi-trigger';
-import { DEFAULT_LOOP_SETTINGS } from './loop-contract';
+import {
+  buildSpeedRampSnapshot,
+  DEFAULT_LOOP_SETTINGS,
+  DEFAULT_SPEED_RAMP_SNAPSHOT,
+} from './loop-contract';
 import { DEFAULT_CHORD_WINDOW_MS } from './settings-contract';
 import {
   PRACTICE_ACTIONS,
@@ -55,6 +61,7 @@ export interface PreviewFixture {
   loopBounds: LoopBounds | null;
   loopEnabled: boolean;
   loopSettings: LoopSettings;
+  speedRamp: SpeedRampSnapshot;
   offlineTrackIds: string[];
   initialVolumeOpen: boolean;
   initialSettingsOpen: boolean;
@@ -226,6 +233,7 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
       loopBounds: null,
       loopEnabled: false,
       loopSettings: { ...DEFAULT_LOOP_SETTINGS },
+      speedRamp: { ...DEFAULT_SPEED_RAMP_SNAPSHOT },
       offlineTrackIds: [],
       initialVolumeOpen: false,
       initialSettingsOpen: false,
@@ -336,7 +344,16 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
         // The workstation preview models an active A–B loop over Theme A so
         // the loop lane, overview span, and dock split-button are visible.
         ...(mode === 'workstation'
-          ? { loop_start_ms: 34_200, loop_end_ms: 52_600 }
+          ? {
+              loop_start_ms: 34_200,
+              loop_end_ms: 52_600,
+              ramp_start_ratio: 0.7,
+              ramp_target_ratio: 0.95,
+              ramp_step_ratio: 0.05,
+              ramp_repeats_per_step: 1,
+              ramp_bump_mode: 'count_in' as const,
+              ramp_completion_mode: 'hold_tempo' as const,
+            }
           : {}),
         sort_order: 1,
         created_at: 100,
@@ -569,6 +586,14 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
           midiPreferredPort: 'Roland FP-60X (USB)',
         }
       : workstationMidi;
+  const workstationRampConfig: SpeedRampConfig = {
+    start_ratio: 0.7,
+    target_ratio: 0.95,
+    step_ratio: 0.05,
+    repeats_per_step: 1,
+    bump_mode: 'count_in',
+    completion_mode: 'hold_tempo',
+  };
   return {
     mode,
     songs,
@@ -585,6 +610,15 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
       mode === 'workstation' ? { start_ms: 34_200, end_ms: 52_600 } : null,
     loopEnabled: mode === 'workstation',
     loopSettings: { ...DEFAULT_LOOP_SETTINGS },
+    speedRamp:
+      mode === 'workstation'
+        ? buildSpeedRampSnapshot(workstationRampConfig, {
+            enabled: true,
+            currentStepIndex: 1,
+            repeatsCompletedInStep: 0,
+            completed: false,
+          })
+        : { ...DEFAULT_SPEED_RAMP_SNAPSHOT },
     offlineTrackIds: mode === 'offline' ? ['t2', 't3'] : [],
     initialVolumeOpen: mode === 'popover',
     initialSettingsOpen: mode === 'settings',

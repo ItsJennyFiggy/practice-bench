@@ -6,10 +6,15 @@ import type {
   LoopStateSnapshot,
   PracticeAction,
   Song,
+  SpeedRampConfig,
   SpeedRampSnapshot,
   Track,
   TransportSnapshot,
 } from '../lib/api';
+import {
+  buildSpeedRampSnapshot,
+  DEFAULT_SPEED_RAMP_CONFIG,
+} from '../lib/loop-contract';
 
 export function makeDefaultLoopState(): LoopStateSnapshot {
   return {
@@ -74,6 +79,7 @@ export function createAppApiMocks() {
     setTrackVolumeOverride: vi.fn(),
     updateTrackDsp: vi.fn(),
     updateTrackLoop: vi.fn(),
+    updateTrackSpeedRamp: vi.fn(),
     deleteTrack: vi.fn(),
     moveTrack: vi.fn(),
     setActiveTrack: vi.fn(),
@@ -98,6 +104,7 @@ export function createAppApiMocks() {
     setLoopBounds: vi.fn(),
     clearLoopBounds: vi.fn(),
     setLoopConfig: vi.fn(),
+    setSpeedRamp: vi.fn(),
     loadTrackAudio: vi.fn(),
     unloadTrackAudio: vi.fn(),
     addCheckpoint: vi.fn(),
@@ -223,6 +230,10 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
     gap_ms: 1500,
     count_in_beats: 4,
   };
+  let activeSpeedRamp: SpeedRampSnapshot = buildSpeedRampSnapshot(
+    { ...DEFAULT_SPEED_RAMP_CONFIG },
+    { enabled: false },
+  );
 
   function sessionSnapshot(
     extra: Partial<TransportSnapshot> = {},
@@ -237,6 +248,7 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
         enabled: activeLoopEnabled,
         settings: activeLoopSettings,
       },
+      speed_ramp: activeSpeedRamp,
       ...extra,
     });
   }
@@ -261,6 +273,7 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
         activeLoopBounds = loaded.snapshot.loop_state.bounds;
         activeLoopEnabled = loaded.snapshot.loop_state.enabled;
         activeLoopSettings = loaded.snapshot.loop_state.settings;
+        activeSpeedRamp = loaded.snapshot.speed_ramp;
         return loaded;
       },
     );
@@ -327,6 +340,24 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
       return sessionSnapshot();
     },
   );
+  apiMocks.setSpeedRamp.mockImplementation(
+    async (params: { enabled: boolean; config?: SpeedRampConfig | null }) => {
+      const nextConfig = params.config ?? activeSpeedRamp.config;
+      if (params.enabled && activeLoopBounds === null && activeDurationMs > 0) {
+        activeLoopBounds = {
+          start_ms: 0,
+          end_ms: Math.min(activeDurationMs, 30_000),
+        };
+      }
+      if (params.enabled && activeLoopBounds !== null) {
+        activeLoopEnabled = true;
+      }
+      activeSpeedRamp = buildSpeedRampSnapshot(nextConfig, {
+        enabled: params.enabled,
+      });
+      return sessionSnapshot();
+    },
+  );
   apiMocks.setTrackVolumeOverride.mockRejectedValue(
     new Error('setTrackVolumeOverride mock not configured'),
   );
@@ -335,6 +366,9 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
   );
   apiMocks.updateTrackLoop.mockRejectedValue(
     new Error('updateTrackLoop mock not configured'),
+  );
+  apiMocks.updateTrackSpeedRamp.mockRejectedValue(
+    new Error('updateTrackSpeedRamp mock not configured'),
   );
   apiMocks.listMidiPorts.mockResolvedValue([]);
   apiMocks.getMidiStatus.mockResolvedValue({
@@ -384,6 +418,9 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
     activeDurationMs = 0;
     activeLoopBounds = null;
     activeLoopEnabled = false;
+    activeSpeedRamp = buildSpeedRampSnapshot(activeSpeedRamp.config, {
+      enabled: false,
+    });
     return makeTransportSnapshot();
   });
   apiMocks.setPlaying.mockImplementation(async (playing: boolean) => {
