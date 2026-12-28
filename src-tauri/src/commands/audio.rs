@@ -4,8 +4,8 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::audio::{
     AudioDeviceChange, AudioError, AudioOutputDeviceInfo, AudioStreamInfo, CheckpointMarker,
-    ClickSound, DecodedAudio, LoadedTrackAudio, MixerSettings, PlaybackDspParams,
-    TransportSnapshot, WaveformOverview, decode_audio_file, list_output_devices,
+    ClickSound, DecodedAudio, LoadedTrackAudio, LoopSettings, MixerSettings, PlaybackDspParams,
+    SpeedRampConfig, TransportSnapshot, WaveformOverview, decode_audio_file, list_output_devices,
 };
 use crate::commands::{AppError, AppState};
 use crate::library::Checkpoint;
@@ -206,6 +206,38 @@ pub fn set_playback_dsp(
     params: PlaybackDspParams,
 ) -> Result<TransportSnapshot, AppError> {
     set_playback_dsp_state(&state, params)
+}
+
+#[tauri::command(async)]
+pub fn set_loop_bounds(
+    state: State<'_, AppState>,
+    start_ms: u64,
+    end_ms: u64,
+) -> Result<TransportSnapshot, AppError> {
+    state.with_audio_session(|session| session.set_loop_bounds(start_ms, end_ms))
+}
+
+#[tauri::command(async)]
+pub fn clear_loop_bounds(state: State<'_, AppState>) -> Result<TransportSnapshot, AppError> {
+    state.with_audio_session(|session| session.clear_loop_bounds())
+}
+
+#[tauri::command(async)]
+pub fn set_loop_config(
+    state: State<'_, AppState>,
+    enabled: bool,
+    settings: Option<LoopSettings>,
+) -> Result<TransportSnapshot, AppError> {
+    state.with_audio_session(|session| session.set_loop_config(enabled, settings))
+}
+
+#[tauri::command(async)]
+pub fn set_speed_ramp(
+    state: State<'_, AppState>,
+    enabled: bool,
+    config: Option<SpeedRampConfig>,
+) -> Result<TransportSnapshot, AppError> {
+    state.with_audio_session(|session| session.set_speed_ramp(enabled, config))
 }
 
 #[tauri::command(async)]

@@ -3,6 +3,10 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 
 use super::decoder::DecodedAudio;
+use super::loop_ramp::{
+    LoopBounds, LoopSettings, LoopStateSnapshot, SpeedRampConfig, SpeedRampSnapshot,
+    auto_snap_loop_bounds, resolve_loop_bpm,
+};
 use super::metronome::{ClickSound, MixerSettings};
 use super::output::PlaybackRenderer;
 use super::stretcher::PlaybackDspParams;
@@ -22,6 +26,8 @@ pub struct TransportSnapshot {
     pub tempo_ratio: f64,
     pub pitch_semitones: i32,
     pub fine_tune_cents: i32,
+    pub loop_state: LoopStateSnapshot,
+    pub speed_ramp: SpeedRampSnapshot,
 }
 
 /// Decoded waveform overview plus initial paused transport snapshot returned on track load.
@@ -136,6 +142,14 @@ impl PlaybackSession {
             } else {
                 transport.seek_ms(u64::try_from(live_ms).unwrap_or(0));
             }
+            if let Some(bounds) = guard.loop_bounds() {
+                let bpm = resolve_loop_bpm(
+                    bounds.start_ms,
+                    transport.track_default_bpm(),
+                    transport.checkpoints(),
+                );
+                guard.set_loop_bpm(bpm);
+            }
             guard.set_scheduled_clicks(&cues);
         }
 
@@ -213,14 +227,101 @@ impl PlaybackSession {
         self.snapshot()
     }
 
+    pub fn set_loop_bounds(
+        &mut self,
+        start_ms: u64,
+        end_ms: u64,
+    ) -> Result<TransportSnapshot, AudioError> {
+        let Some(transport) = self.transport.as_ref() else {
+            return Err(AudioError::InvalidInput("no track loaded"));
+        };
+        let bounds = LoopBounds { start_ms, end_ms };
+        let bpm = resolve_loop_bpm(
+            bounds.start_ms,
+            transport.track_default_bpm(),
+            transport.checkpoints(),
+        );
+        {
+            let mut guard = self.lock_renderer()?;
+            guard.set_loop_bounds(bounds)?;
+            guard.set_loop_bpm(bpm);
+        }
+        self.snapshot()
+    }
+
+    pub fn clear_loop_bounds(&mut self) -> Result<TransportSnapshot, AudioError> {
+        {
+            let mut guard = self.lock_renderer()?;
+            guard.clear_loop_bounds();
+        }
+        self.snapshot()
+    }
+
+    pub fn set_loop_config(
+        &mut self,
+        enabled: bool,
+        settings: Option<LoopSettings>,
+    ) -> Result<TransportSnapshot, AudioError> {
+        {
+            let mut guard = self.lock_renderer()?;
+            guard.set_loop_config(enabled, settings)?;
+        }
+        self.snapshot()
+    }
+
+    pub fn set_speed_ramp(
+        &mut self,
+        enabled: bool,
+        config: Option<SpeedRampConfig>,
+    ) -> Result<TransportSnapshot, AudioError> {
+        if let Some(next_config) = config {
+            next_config.validate()?;
+        }
+        if !enabled {
+            {
+                let mut guard = self.lock_renderer()?;
+                guard.set_speed_ramp(false, config, None)?;
+            }
+            return self.snapshot();
+        }
+
+        let Some(transport) = self.transport.as_ref() else {
+            return Err(AudioError::InvalidInput("no track loaded"));
+        };
+        {
+            let mut guard = self.lock_renderer()?;
+            let auto_bounds = if guard.loop_bounds().is_none() {
+                Some(auto_snap_loop_bounds(
+                    guard.position_ms(),
+                    self.duration_ms,
+                    transport.checkpoints(),
+                )?)
+            } else {
+                None
+            };
+            guard.set_speed_ramp(true, config, auto_bounds)?;
+            if let Some(bounds) = guard.loop_bounds() {
+                let bpm = resolve_loop_bpm(
+                    bounds.start_ms,
+                    transport.track_default_bpm(),
+                    transport.checkpoints(),
+                );
+                guard.set_loop_bpm(bpm);
+            }
+        }
+        self.snapshot()
+    }
+
     /// Reads the live audio position/playing state and synchronizes any active pre-roll state.
     pub fn snapshot(&mut self) -> Result<TransportSnapshot, AudioError> {
-        let (is_playing, position_ms, dsp) = {
+        let (is_playing, position_ms, dsp, loop_state, speed_ramp) = {
             let guard = self.lock_renderer()?;
             (
                 guard.is_playing(),
                 guard.position_ms(),
                 guard.playback_dsp(),
+                guard.loop_state_snapshot(),
+                guard.speed_ramp_snapshot(),
             )
         };
         let active_count_in = if let Some(transport) = self.transport.as_mut() {
@@ -238,6 +339,8 @@ impl PlaybackSession {
             tempo_ratio: dsp.tempo_ratio,
             pitch_semitones: dsp.pitch_semitones,
             fine_tune_cents: dsp.fine_tune_cents,
+            loop_state,
+            speed_ramp,
         })
     }
 
@@ -253,6 +356,13 @@ impl PlaybackSession {
         let Some(landing_ms) = op(transport) else {
             return Ok(None);
         };
+        let target_ms = u64::try_from(transport.effective_position_ms()).unwrap_or(0);
+        if guard.loop_enabled()
+            && let Some(bounds) = guard.loop_bounds()
+            && !bounds.contains_ms(target_ms)
+        {
+            guard.disarm_loop_preserve_bounds();
+        }
         let merged = merge_clicks(transport.active_count_in(), &self.playback_cues);
         guard.set_scheduled_clicks(&merged);
         guard.seek_ms(landing_ms);
@@ -266,6 +376,8 @@ impl PlaybackSession {
             tempo_ratio: dsp.tempo_ratio,
             pitch_semitones: dsp.pitch_semitones,
             fine_tune_cents: dsp.fine_tune_cents,
+            loop_state: guard.loop_state_snapshot(),
+            speed_ramp: guard.speed_ramp_snapshot(),
         }))
     }
 

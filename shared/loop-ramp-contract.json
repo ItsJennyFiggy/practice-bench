@@ -1,0 +1,22 @@
+{
+  "minLoopSpanMs": 500,
+  "repeatModes": ["seamless", "gap", "count_in"],
+  "defaultLoopRepeatMode": "seamless",
+  "defaultRampBumpMode": "count_in",
+  "minGapMs": 500,
+  "maxGapMs": 5000,
+  "defaultGapMs": 1500,
+  "minCountInBeats": 1,
+  "maxCountInBeats": 16,
+  "defaultCountInBeats": 4,
+  "minRampStepRatio": 0.01,
+  "maxRampStepRatio": 0.5,
+  "defaultRampStepRatio": 0.05,
+  "defaultRampStartRatio": 0.7,
+  "defaultRampTargetRatio": 1.0,
+  "minRepeatsPerStep": 1,
+  "maxRepeatsPerStep": 20,
+  "defaultRepeatsPerStep": 2,
+  "completionModes": ["hold_tempo", "stop_playback", "restart_cycle"],
+  "defaultCompletionMode": "hold_tempo"
+}
