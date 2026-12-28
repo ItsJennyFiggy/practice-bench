@@ -1517,7 +1517,9 @@ describe('App MIDI session, dispatch, startup, and hot-plug behavior', () => {
       expect(apiMocks.setMidiChordWindow).not.toHaveBeenCalled();
       expect(
         target
-          .querySelector<HTMLElement>('[role="spinbutton"]')
+          .querySelector<HTMLElement>(
+            '[role="spinbutton"][aria-label="Chord window milliseconds"]',
+          )
           ?.textContent?.trim(),
       ).toBe('90 ms');
     });

@@ -10,6 +10,7 @@ export function createAppApiMocks() {
     importTrackAsSong: vi.fn(),
     renameTrack: vi.fn(),
     setTrackVolumeOverride: vi.fn(),
+    updateTrackDsp: vi.fn(),
     deleteTrack: vi.fn(),
     moveTrack: vi.fn(),
     setActiveTrack: vi.fn(),
@@ -30,6 +31,7 @@ export function createAppApiMocks() {
     onAudioOutputChanged: vi.fn(),
     setMixer: vi.fn(),
     setClickSound: vi.fn(),
+    setPlaybackDsp: vi.fn(),
     loadTrackAudio: vi.fn(),
     unloadTrackAudio: vi.fn(),
     addCheckpoint: vi.fn(),
@@ -185,8 +187,21 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
   apiMocks.onAudioOutputChanged.mockResolvedValue(() => {});
   apiMocks.setMixer.mockResolvedValue(undefined);
   apiMocks.setClickSound.mockResolvedValue(undefined);
+  apiMocks.setPlaybackDsp.mockImplementation(async (params) => ({
+    track_id: activeLoadedTrackId,
+    is_playing: activeIsPlaying,
+    position_ms: 0,
+    duration_ms: activeLoadedTrackId ? 120_000 : 0,
+    active_count_in: [],
+    tempo_ratio: params.tempo_ratio,
+    pitch_semitones: params.pitch_semitones,
+    fine_tune_cents: params.fine_tune_cents,
+  }));
   apiMocks.setTrackVolumeOverride.mockRejectedValue(
     new Error('setTrackVolumeOverride mock not configured'),
+  );
+  apiMocks.updateTrackDsp.mockRejectedValue(
+    new Error('updateTrackDsp mock not configured'),
   );
   apiMocks.listMidiPorts.mockResolvedValue([]);
   apiMocks.getMidiStatus.mockResolvedValue({

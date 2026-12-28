@@ -60,6 +60,7 @@ function createFakeApi(overrides: Partial<TransportApi> = {}): TransportApi {
     previousCheckpoint: unexpected('previousCheckpoint'),
     nextCheckpoint: unexpected('nextCheckpoint'),
     getTransportSnapshot: unexpected('getTransportSnapshot'),
+    setPlaybackDsp: unexpected('setPlaybackDsp'),
     ...overrides,
   };
 }
@@ -360,5 +361,89 @@ describe('TransportStore', () => {
 
     nextLoad.resolve(makeLoaded('t2', 45_000));
     await pendingSwitch;
+  });
+
+  it('hydrates tempo and pitch fields from transport snapshots and updates them via setPlaybackDsp', async () => {
+    const setPlaybackDsp = vi.fn(async (params) =>
+      makeSnapshot({
+        tempo_ratio: params.tempo_ratio,
+        pitch_semitones: params.pitch_semitones,
+        fine_tune_cents: params.fine_tune_cents,
+      }),
+    );
+    const store = createTransportStore(
+      createFakeApi({
+        loadTrackAudio: async (id) => ({
+          ...makeLoaded(id),
+          snapshot: makeSnapshot({
+            track_id: id,
+            tempo_ratio: 0.75,
+            pitch_semitones: -2,
+            fine_tune_cents: 12,
+          }),
+        }),
+        setPlaybackDsp,
+      }),
+    );
+
+    await store.loadTrack('t1');
+    expect(store.tempoRatio).toBe(0.75);
+    expect(store.pitchSemitones).toBe(-2);
+    expect(store.fineTuneCents).toBe(12);
+
+    await store.setPlaybackDsp({
+      tempo_ratio: 2,
+      pitch_semitones: -20,
+      fine_tune_cents: 75,
+    });
+    expect(setPlaybackDsp).toHaveBeenCalledWith({
+      tempo_ratio: 1.5,
+      pitch_semitones: -12,
+      fine_tune_cents: 50,
+    });
+    expect(store.tempoRatio).toBe(1.5);
+    expect(store.pitchSemitones).toBe(-12);
+    expect(store.fineTuneCents).toBe(50);
+  });
+
+  it('serializes applyPlaybackDsp calls and skips queued entries whose guard turns false', async () => {
+    const first = deferred<TransportSnapshot>();
+    const setPlaybackDsp = vi.fn((params) =>
+      params.tempo_ratio === 0.75
+        ? first.promise
+        : Promise.resolve(makeSnapshot(params)),
+    );
+    const store = createTransportStore(createFakeApi({ setPlaybackDsp }));
+
+    let activeSeq = 1;
+    const p1 = store.applyPlaybackDsp(
+      () => ({ tempo_ratio: 0.75, pitch_semitones: 0, fine_tune_cents: 0 }),
+      () => activeSeq === 1,
+    );
+    await vi.waitFor(() => {
+      expect(setPlaybackDsp).toHaveBeenCalledTimes(1);
+    });
+    activeSeq = 2;
+    const p2 = store.applyPlaybackDsp(
+      () => ({ tempo_ratio: 0.5, pitch_semitones: 0, fine_tune_cents: 0 }),
+      () => activeSeq === 2,
+    );
+    activeSeq = 3;
+    const p3 = store.applyPlaybackDsp(
+      () => ({ tempo_ratio: 1.2, pitch_semitones: 3, fine_tune_cents: -5 }),
+      () => activeSeq === 3,
+    );
+
+    first.resolve(makeSnapshot({ tempo_ratio: 0.75 }));
+    await p1;
+    expect(await p2).toBeNull();
+    await p3;
+
+    expect(setPlaybackDsp.mock.calls.map(([arg]) => arg.tempo_ratio)).toEqual([
+      0.75, 1.2,
+    ]);
+    expect(store.tempoRatio).toBe(1.2);
+    expect(store.pitchSemitones).toBe(3);
+    expect(store.fineTuneCents).toBe(-5);
   });
 });

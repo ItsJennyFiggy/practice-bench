@@ -1,7 +1,13 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte';
   import * as api from './lib/api';
-  import type { Checkpoint, ClickSound, MixerSettings, Track } from './lib/api';
+  import type {
+    Checkpoint,
+    ClickSound,
+    MixerSettings,
+    PlaybackDspParams,
+    Track,
+  } from './lib/api';
   import CheckpointsPanel from './lib/components/CheckpointsPanel.svelte';
   import ConfirmDialog from './lib/components/ConfirmDialog.svelte';
   import EmptyState from './lib/components/EmptyState.svelte';
@@ -15,6 +21,12 @@
   import { installGlobalKeyboardShortcuts } from './lib/keyboard-shortcuts';
   import { createMidiSessionController } from './lib/midi-session-controller.svelte';
   import { installNativeFileDrop } from './lib/native-file-drop';
+  import {
+    clampPlaybackDsp,
+    DEFAULT_PLAYBACK_DSP,
+    isDefaultPlaybackDsp,
+    resolveTrackDsp,
+  } from './lib/playback-dsp';
   import { createPlaybackController } from './lib/playback-controller.svelte';
   import { createWorkspaceController } from './lib/workspace-controller.svelte';
   import {
@@ -143,6 +155,7 @@
   midiSession.startEffects();
   onDestroy(() => {
     trackVolumeSyncSeq += 1;
+    dspSyncSeq += 1;
     workspace.dispose();
     playback.dispose();
     midiSession.dispose();
@@ -372,6 +385,179 @@
       }
     })();
     return entry.promise;
+  }
+
+  interface PendingTrackDsp {
+    desired: PlaybackDspParams;
+    inFlight: boolean;
+    hasQueued: boolean;
+    queuedValue: PlaybackDspParams;
+    promise: Promise<Track | null>;
+  }
+
+  let lastSyncedDspTrackId: string | null = null;
+  let dspSyncSeq = 0;
+  const pendingTrackDspWrites = new Map<string, PendingTrackDsp>();
+  let pendingTrackDsp = $state<Record<string, PlaybackDspParams>>({});
+
+  let activeDsp = $derived.by((): PlaybackDspParams => {
+    if (!activeTrack) {
+      return DEFAULT_PLAYBACK_DSP;
+    }
+    if (!preview && Object.hasOwn(pendingTrackDsp, activeTrack.id)) {
+      return pendingTrackDsp[activeTrack.id];
+    }
+    return resolveTrackDsp(activeTrack);
+  });
+
+  function setPendingTrackDsp(
+    trackId: string,
+    params: PlaybackDspParams,
+  ): void {
+    pendingTrackDsp = {
+      ...pendingTrackDsp,
+      [trackId]: params,
+    };
+  }
+
+  function clearPendingTrackDsp(trackId: string): void {
+    if (!Object.hasOwn(pendingTrackDsp, trackId)) {
+      return;
+    }
+    const { [trackId]: _removed, ...rest } = pendingTrackDsp;
+    pendingTrackDsp = rest;
+  }
+
+  function effectiveTrackDsp(track: Track | null): PlaybackDspParams {
+    if (!track) {
+      return { ...DEFAULT_PLAYBACK_DSP };
+    }
+    const pending = pendingTrackDspWrites.get(track.id);
+    return pending ? pending.desired : resolveTrackDsp(track);
+  }
+
+  function toPersistedTrackDsp(
+    trackId: string,
+    params: PlaybackDspParams,
+  ): {
+    trackId: string;
+    tempoRatio: number | null;
+    pitchSemitones: number | null;
+    fineTuneCents: number | null;
+  } {
+    if (isDefaultPlaybackDsp(params)) {
+      return {
+        trackId,
+        tempoRatio: null,
+        pitchSemitones: null,
+        fineTuneCents: null,
+      };
+    }
+    return {
+      trackId,
+      tempoRatio: params.tempo_ratio,
+      pitchSemitones: params.pitch_semitones,
+      fineTuneCents: params.fine_tune_cents,
+    };
+  }
+
+  function persistTrackDsp(
+    trackId: string,
+    params: PlaybackDspParams,
+  ): Promise<Track | null> {
+    const existing = pendingTrackDspWrites.get(trackId);
+    if (existing?.inFlight) {
+      existing.desired = params;
+      existing.hasQueued = true;
+      existing.queuedValue = params;
+      setPendingTrackDsp(trackId, params);
+      return existing.promise;
+    }
+    const entry: PendingTrackDsp = {
+      desired: params,
+      inFlight: true,
+      hasQueued: false,
+      queuedValue: params,
+      promise: Promise.resolve(null),
+    };
+    pendingTrackDspWrites.set(trackId, entry);
+    setPendingTrackDsp(trackId, params);
+    entry.promise = (async () => {
+      let nextToSend = params;
+      let lastResult: Track | null = null;
+      try {
+        while (true) {
+          try {
+            lastResult = await workspace.handleUpdateTrackDsp(
+              toPersistedTrackDsp(trackId, nextToSend),
+            );
+          } catch (error) {
+            if (!entry.hasQueued) {
+              throw error;
+            }
+          }
+          if (!entry.hasQueued) {
+            return lastResult;
+          }
+          nextToSend = entry.queuedValue;
+          entry.hasQueued = false;
+        }
+      } finally {
+        entry.inFlight = false;
+        if (pendingTrackDspWrites.get(trackId) === entry) {
+          pendingTrackDspWrites.delete(trackId);
+          clearPendingTrackDsp(trackId);
+        }
+      }
+    })();
+    return entry.promise;
+  }
+
+  $effect(() => {
+    if (preview) {
+      return;
+    }
+    const track = activeTrack;
+    const nextTrackId = track?.id ?? null;
+    if (nextTrackId === lastSyncedDspTrackId) {
+      return;
+    }
+    lastSyncedDspTrackId = nextTrackId;
+    const seq = ++dspSyncSeq;
+    untrack(() => {
+      void transport
+        .applyPlaybackDsp(
+          () => {
+            const current = activeTrack;
+            const target =
+              current && current.id === nextTrackId ? current : track;
+            return effectiveTrackDsp(target);
+          },
+          () => seq === dspSyncSeq,
+        )
+        .catch(() => {});
+    });
+  });
+
+  async function handleUpdatePlaybackDsp(
+    params: PlaybackDspParams,
+  ): Promise<void> {
+    const clamped = clampPlaybackDsp(params);
+    const targetTrackId = activeTrack?.id ?? null;
+    if (preview) {
+      if (targetTrackId !== null) {
+        await workspace.handleUpdateTrackDsp(
+          toPersistedTrackDsp(targetTrackId, clamped),
+        );
+      }
+      return;
+    }
+    dspSyncSeq += 1;
+    const ops: Promise<unknown>[] = [transport.setPlaybackDsp(clamped)];
+    if (targetTrackId !== null) {
+      ops.push(persistTrackDsp(targetTrackId, clamped));
+    }
+    await Promise.all(ops);
   }
 
   // Whenever the active track changes, synchronize live track gain to
@@ -737,6 +923,10 @@
       settingsLoading.defaultCueVolume}
     activeTrackId={activeTrack?.id ?? null}
     {hasTrackVolumeOverride}
+    defaultBpm={activeTrack?.default_bpm ?? null}
+    tempoRatio={activeDsp.tempo_ratio}
+    pitchSemitones={activeDsp.pitch_semitones}
+    fineTuneCents={activeDsp.fine_tune_cents}
     {clickSound}
     {outputDevices}
     {preferredDevice}
@@ -759,6 +949,7 @@
     onUpdateMixer={handleUpdateMixer}
     onResetTrackVolumeOverride={handleResetTrackVolumeOverride}
     onResetToDefaults={handleResetVolumesToDefaults}
+    onUpdatePlaybackDsp={handleUpdatePlaybackDsp}
     onSelectClickSound={handleSelectClickSound}
     onSelectOutputDevice={handleSelectOutputDevice}
     onRefreshOutputDevices={preview

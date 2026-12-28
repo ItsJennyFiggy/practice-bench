@@ -305,7 +305,7 @@ export function createPreviewFixture(mode: PreviewMode): PreviewFixture {
         fingerprint: 'fp-t2',
         default_bpm: 112,
         volume_override: mode === 'popover' ? 0.68 : null,
-        tempo_ratio: null,
+        tempo_ratio: mode === 'workstation' ? 0.75 : null,
         pitch_semitones: null,
         fine_tune_cents: null,
         sort_order: 1,

@@ -84,6 +84,7 @@ function createMocks() {
     renameTrack: vi.fn<LibraryApi['renameTrack']>(),
     setTrackDefaultBpm: vi.fn<LibraryApi['setTrackDefaultBpm']>(),
     setTrackVolumeOverride: vi.fn<LibraryApi['setTrackVolumeOverride']>(),
+    updateTrackDsp: vi.fn<LibraryApi['updateTrackDsp']>(),
     setActiveTrack: vi.fn<LibraryApi['setActiveTrack']>(),
     moveTrack: vi.fn<LibraryApi['moveTrack']>(),
     deleteTrack: vi.fn<LibraryApi['deleteTrack']>(),
@@ -108,6 +109,7 @@ function createMocks() {
     previousCheckpoint: vi.fn<TransportApi['previousCheckpoint']>(),
     nextCheckpoint: vi.fn<TransportApi['nextCheckpoint']>(),
     getTransportSnapshot: vi.fn<TransportApi['getTransportSnapshot']>(),
+    setPlaybackDsp: vi.fn<TransportApi['setPlaybackDsp']>(),
   } satisfies Record<keyof TransportApi, ReturnType<typeof vi.fn>>;
 
   const dialogApi = {
