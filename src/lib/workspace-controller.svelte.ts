@@ -502,6 +502,35 @@ export class WorkspaceController {
     return updated;
   }
 
+  async handleUpdateTrackDsp(params: {
+    trackId: string;
+    tempoRatio: number | null;
+    pitchSemitones: number | null;
+    fineTuneCents: number | null;
+  }): Promise<Track | null> {
+    if (this.#preview) {
+      this.#preview.setTrackDsp(params.trackId, {
+        tempo_ratio: params.tempoRatio,
+        pitch_semitones: params.pitchSemitones,
+        fine_tune_cents: params.fineTuneCents,
+      });
+      return this.#preview.activeTrack;
+    }
+    const updated = await this.#library.updateTrackDsp(params);
+    if (!this.#disposed) {
+      const songTracks = this.liveTracksBySongId[updated.song_id];
+      if (songTracks?.some((track) => track.id === updated.id)) {
+        this.liveTracksBySongId = {
+          ...this.liveTracksBySongId,
+          [updated.song_id]: songTracks.map((track) =>
+            track.id === updated.id ? updated : track,
+          ),
+        };
+      }
+    }
+    return updated;
+  }
+
   async handleAddCheckpoint(): Promise<void> {
     if (!this.activeTrack || this.#preview) {
       return;

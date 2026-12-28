@@ -190,6 +190,7 @@ export class PlaybackController {
             deltaMs,
             this.isPlaying,
             this.durationMs,
+            this.#transport.tempoRatio,
           );
           if (now - this.#lastPollAt >= 200) {
             this.#lastPollAt = now;

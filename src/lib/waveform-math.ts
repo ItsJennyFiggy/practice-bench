@@ -302,6 +302,7 @@ export function advanceInterpolatedPosition(
   deltaMs: number,
   isPlaying: boolean,
   durationMs: number,
+  tempoRatio = 1,
 ): number {
   const safePos = Number.isFinite(positionMs) ? positionMs : 0;
   if (!Number.isFinite(durationMs) || durationMs <= 0) {
@@ -310,8 +311,10 @@ export function advanceInterpolatedPosition(
   if (!isPlaying || !Number.isFinite(deltaMs) || deltaMs <= 0) {
     return safePos;
   }
+  const safeRatio =
+    Number.isFinite(tempoRatio) && tempoRatio > 0 ? tempoRatio : 1;
   const clampedDelta = Math.min(MAX_INTERPOLATION_DELTA_MS, deltaMs);
-  const next = safePos + clampedDelta;
+  const next = safePos + clampedDelta * safeRatio;
   if (next > durationMs) {
     return durationMs;
   }

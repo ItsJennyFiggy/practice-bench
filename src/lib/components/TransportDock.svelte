@@ -5,13 +5,32 @@
     AudioStreamInfo,
     ClickSound,
     MixerSettings,
+    PlaybackDspParams,
     PracticeAction,
   } from '../api';
   import { formatTimecode } from '../format';
   import {
+    DEFAULT_FINE_TUNE_CENTS,
+    DEFAULT_PITCH_SEMITONES,
+    DEFAULT_TEMPO_PERCENT,
+    DEFAULT_TEMPO_RATIO,
+    MAX_PITCH_SEMITONES,
+    MAX_TEMPO_PERCENT,
+    MIN_PITCH_SEMITONES,
+    MIN_TEMPO_PERCENT,
+    TEMPO_FINE_STEP_PERCENT,
+    TEMPO_STEP_PERCENT,
+    formatPitchLabel,
+    formatTempoLabel,
+    isDefaultPitch,
+    isDefaultTempoRatio,
+  } from '../playback-dsp';
+  import {
     DEFAULT_CUE_VOLUME,
     DEFAULT_TRACK_VOLUME,
   } from '../settings-contract';
+  import NumericScrubber from './NumericScrubber.svelte';
+  import PitchFineTunePopover from './PitchFineTunePopover.svelte';
   import VolumeOutputPopover from './VolumeOutputPopover.svelte';
 
   interface Props {
@@ -26,6 +45,10 @@
     loadingDefaults?: boolean;
     activeTrackId?: string | null;
     hasTrackVolumeOverride?: boolean;
+    defaultBpm?: number | null;
+    tempoRatio?: number;
+    pitchSemitones?: number;
+    fineTuneCents?: number;
     clickSound: ClickSound;
     outputDevices: AudioOutputDeviceInfo[];
     preferredDevice: string | null;
@@ -52,6 +75,7 @@
     onUpdateMixer: (patch: Partial<MixerSettings>) => Promise<void> | void;
     onResetTrackVolumeOverride?: () => Promise<void> | void;
     onResetToDefaults?: () => Promise<void> | void;
+    onUpdatePlaybackDsp?: (params: PlaybackDspParams) => Promise<void> | void;
     onSelectClickSound: (sound: ClickSound) => Promise<void> | void;
     onSelectOutputDevice: (deviceName: string | null) => Promise<void> | void;
     onRefreshOutputDevices?: () => Promise<void> | void;
@@ -72,6 +96,10 @@
     loadingDefaults = false,
     activeTrackId = null,
     hasTrackVolumeOverride = false,
+    defaultBpm = null,
+    tempoRatio = DEFAULT_TEMPO_RATIO,
+    pitchSemitones = DEFAULT_PITCH_SEMITONES,
+    fineTuneCents = DEFAULT_FINE_TUNE_CENTS,
     clickSound,
     outputDevices,
     preferredDevice,
@@ -91,6 +119,7 @@
     onUpdateMixer,
     onResetTrackVolumeOverride,
     onResetToDefaults,
+    onUpdatePlaybackDsp,
     onSelectClickSound,
     onSelectOutputDevice,
     onRefreshOutputDevices,
@@ -101,6 +130,116 @@
 
   let volumeOpen = $state(false);
   let volumeBtnEl = $state<HTMLButtonElement | null>(null);
+  let pitchOpen = $state(false);
+  let pitchBtnEl = $state<HTMLButtonElement | null>(null);
+
+  $effect(() => {
+    if (!hasTrack) {
+      pitchOpen = false;
+    }
+  });
+
+  let effectiveTempoRatio = $derived(
+    hasTrack ? tempoRatio : DEFAULT_TEMPO_RATIO,
+  );
+  let tempoPercent = $derived(
+    Math.max(
+      MIN_TEMPO_PERCENT,
+      Math.min(MAX_TEMPO_PERCENT, Math.round(effectiveTempoRatio * 100)),
+    ),
+  );
+  let effectivePitchSemitones = $derived(
+    hasTrack ? pitchSemitones : DEFAULT_PITCH_SEMITONES,
+  );
+  let effectiveFineTuneCents = $derived(
+    hasTrack ? fineTuneCents : DEFAULT_FINE_TUNE_CENTS,
+  );
+  let tempoModified = $derived(!isDefaultTempoRatio(effectiveTempoRatio));
+  let pitchModified = $derived(
+    !isDefaultPitch(effectivePitchSemitones, effectiveFineTuneCents),
+  );
+  let displayPitchLabel = $derived(
+    formatPitchLabel(effectivePitchSemitones, effectiveFineTuneCents),
+  );
+
+  function parseTempoPercent(raw: string): number | null {
+    const cleaned = raw.replace(/%$/, '').trim();
+    if (cleaned.length === 0) {
+      return null;
+    }
+    const parsed = Number(cleaned);
+    return Number.isFinite(parsed) ? Math.round(parsed) : null;
+  }
+
+  function emitPlaybackDsp(next: PlaybackDspParams): void {
+    if (!hasTrack || !onUpdatePlaybackDsp) {
+      return;
+    }
+    try {
+      const result = onUpdatePlaybackDsp(next);
+      if (result && typeof (result as Promise<void>).catch === 'function') {
+        void (result as Promise<void>).catch(() => {});
+      }
+    } catch {
+      // Errors are surfaced by the store/caller.
+    }
+  }
+
+  function commitTempoPercent(nextPct: number): void {
+    const clampedPct = Math.max(
+      MIN_TEMPO_PERCENT,
+      Math.min(MAX_TEMPO_PERCENT, Math.round(nextPct)),
+    );
+    emitPlaybackDsp({
+      tempo_ratio: Number((clampedPct / 100).toFixed(2)),
+      pitch_semitones: effectivePitchSemitones,
+      fine_tune_cents: effectiveFineTuneCents,
+    });
+  }
+
+  function stepTempo(direction: -1 | 1, fine: boolean): void {
+    const step = fine ? TEMPO_FINE_STEP_PERCENT : TEMPO_STEP_PERCENT;
+    const nextPct = Math.max(
+      MIN_TEMPO_PERCENT,
+      Math.min(MAX_TEMPO_PERCENT, tempoPercent + direction * step),
+    );
+    if (nextPct !== tempoPercent) {
+      commitTempoPercent(nextPct);
+    }
+  }
+
+  function commitPitch(nextSemitones: number, nextCents: number): void {
+    emitPlaybackDsp({
+      tempo_ratio: effectiveTempoRatio,
+      pitch_semitones: Math.max(
+        MIN_PITCH_SEMITONES,
+        Math.min(MAX_PITCH_SEMITONES, Math.round(nextSemitones)),
+      ),
+      fine_tune_cents: nextCents,
+    });
+  }
+
+  function stepPitch(direction: -1 | 1): void {
+    const next = Math.max(
+      MIN_PITCH_SEMITONES,
+      Math.min(MAX_PITCH_SEMITONES, effectivePitchSemitones + direction),
+    );
+    if (next !== effectivePitchSemitones) {
+      commitPitch(next, effectiveFineTuneCents);
+    }
+  }
+
+  function togglePitchPopover(): void {
+    if (!hasTrack) {
+      return;
+    }
+    if (pitchOpen) {
+      pitchOpen = false;
+      return;
+    }
+    volumeOpen = false;
+    pitchOpen = true;
+  }
 
   let displayTimecode = $derived(
     hasTrack ? formatTimecode(positionMs) : '00:00.0',
@@ -176,6 +315,7 @@
       volumeOpen = false;
       return;
     }
+    pitchOpen = false;
     volumeOpen = true;
     if (onRefreshOutputDevices) {
       try {
@@ -404,6 +544,121 @@
           {displayTimecode}
         </span>
       </div>
+
+      <div class="encoder-group" class:is-dimmed={!hasTrack}>
+        <span class="encoder-label" id="tempo-encoder-label">Tempo</span>
+        <div
+          class="encoder-well"
+          class:is-modified={hasTrack && tempoModified}
+          data-modified={hasTrack && tempoModified ? 'true' : undefined}
+          role="group"
+          aria-labelledby="tempo-encoder-label"
+        >
+          <button
+            id="tempo-down"
+            type="button"
+            class="encoder-step-btn"
+            aria-label="Decrease tempo"
+            title="Decrease tempo"
+            disabled={!hasTrack || tempoPercent <= MIN_TEMPO_PERCENT}
+            onclick={(event) => stepTempo(-1, event.shiftKey)}
+          >
+            −
+          </button>
+          <NumericScrubber
+            value={tempoPercent}
+            min={MIN_TEMPO_PERCENT}
+            max={MAX_TEMPO_PERCENT}
+            step={TEMPO_STEP_PERCENT}
+            fineStep={TEMPO_FINE_STEP_PERCENT}
+            defaultValue={DEFAULT_TEMPO_PERCENT}
+            formatValue={(pct) =>
+              formatTempoLabel(
+                hasTrack ? pct / 100 : DEFAULT_TEMPO_RATIO,
+                hasTrack ? defaultBpm : null,
+              )}
+            formatEditValue={(pct) => String(pct)}
+            parseValue={parseTempoPercent}
+            label="Tempo percentage"
+            disabled={!hasTrack}
+            onCommit={commitTempoPercent}
+          />
+          {#if hasTrack && tempoModified}
+            <button
+              id="tempo-reset"
+              type="button"
+              class="encoder-reset-btn"
+              aria-label="Reset tempo to 100%"
+              title="Reset tempo to 100%"
+              onclick={() => commitTempoPercent(DEFAULT_TEMPO_PERCENT)}
+            >
+              ×
+            </button>
+          {/if}
+          <button
+            id="tempo-up"
+            type="button"
+            class="encoder-step-btn"
+            aria-label="Increase tempo"
+            title="Increase tempo"
+            disabled={!hasTrack || tempoPercent >= MAX_TEMPO_PERCENT}
+            onclick={(event) => stepTempo(1, event.shiftKey)}
+          >
+            +
+          </button>
+        </div>
+      </div>
+
+      <div class="encoder-group" class:is-dimmed={!hasTrack}>
+        <span class="encoder-label" id="pitch-encoder-label">Pitch</span>
+        <div
+          class="encoder-well"
+          class:is-modified={hasTrack && pitchModified}
+          data-modified={hasTrack && pitchModified ? 'true' : undefined}
+          role="group"
+          aria-labelledby="pitch-encoder-label"
+        >
+          <button
+            id="pitch-down"
+            type="button"
+            class="encoder-step-btn"
+            aria-label="Decrease pitch"
+            title="Decrease pitch"
+            disabled={!hasTrack ||
+              effectivePitchSemitones <= MIN_PITCH_SEMITONES}
+            onclick={() => stepPitch(-1)}
+          >
+            −
+          </button>
+          <button
+            bind:this={pitchBtnEl}
+            id="pitch-readout-btn"
+            type="button"
+            class="encoder-readout-btn tabular-nums"
+            class:is-active={pitchOpen}
+            aria-label="Pitch {displayPitchLabel}. Open fine-tune controls"
+            aria-haspopup="dialog"
+            aria-expanded={pitchOpen}
+            title="Adjust fine-tune cents or reset pitch"
+            disabled={!hasTrack}
+            onclick={togglePitchPopover}
+          >
+            <span id="pitch-readout">{displayPitchLabel}</span>
+          </button>
+          <button
+            id="pitch-up"
+            type="button"
+            class="encoder-step-btn"
+            aria-label="Increase pitch"
+            title="Increase pitch"
+            disabled={!hasTrack ||
+              effectivePitchSemitones >= MAX_PITCH_SEMITONES}
+            onclick={() => stepPitch(1)}
+          >
+            +
+          </button>
+        </div>
+      </div>
     </div>
 
     <div class="utility-cluster">
@@ -488,6 +743,18 @@
       </button>
     </div>
   </header>
+
+  {#if pitchOpen && hasTrack}
+    <PitchFineTunePopover
+      triggerEl={pitchBtnEl}
+      pitchSemitones={effectivePitchSemitones}
+      fineTuneCents={effectiveFineTuneCents}
+      onChangePitch={commitPitch}
+      onClose={() => {
+        pitchOpen = false;
+      }}
+    />
+  {/if}
 
   {#if volumeOpen}
     <VolumeOutputPopover
@@ -794,6 +1061,174 @@
     line-height: 1;
     letter-spacing: var(--text-timecode-hero-tracking);
     color: var(--color-ink-primary);
+  }
+
+  .encoder-group {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-xs);
+    margin-left: var(--space-xs);
+    flex: none;
+  }
+
+  .encoder-group.is-dimmed {
+    opacity: 0.45;
+  }
+
+  .encoder-label {
+    font-family: var(--font-sans);
+    font-size: var(--text-label-sm-size);
+    font-weight: 500;
+    color: var(--color-ink-muted);
+    white-space: nowrap;
+  }
+
+  .encoder-well {
+    height: 30px;
+    display: inline-flex;
+    align-items: stretch;
+    background: var(--color-surface-canvas);
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+  }
+
+  .encoder-well.is-modified {
+    border-color: color-mix(
+      in srgb,
+      var(--color-accent-primary) 55%,
+      var(--color-border-subtle)
+    );
+  }
+
+  .encoder-step-btn {
+    width: 22px;
+    flex: none;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--color-ink-muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-body-sm-size);
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition:
+      background-color var(--motion-state-change),
+      color var(--motion-state-change);
+  }
+
+  .encoder-step-btn:first-child {
+    border-right: 1px solid var(--color-border-subtle);
+  }
+
+  .encoder-step-btn:last-child {
+    border-left: 1px solid var(--color-border-subtle);
+  }
+
+  .encoder-step-btn:hover:not(:disabled) {
+    background: var(--color-surface-hover);
+    color: var(--color-ink-primary);
+  }
+
+  .encoder-step-btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+
+  .encoder-step-btn:focus-visible,
+  .encoder-readout-btn:focus-visible,
+  .encoder-reset-btn:focus-visible {
+    position: relative;
+    z-index: 1;
+    outline-offset: -2px;
+  }
+
+  .encoder-reset-btn {
+    width: 18px;
+    flex: none;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--color-ink-muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-body-sm-size);
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  .encoder-reset-btn:hover {
+    color: var(--color-ink-primary);
+    background: var(--color-surface-hover);
+  }
+
+  .encoder-readout-btn {
+    height: 100%;
+    padding: 0 var(--space-sm);
+    border: 0;
+    background: transparent;
+    color: var(--color-ink-primary);
+    font-size: var(--text-keycap-size);
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background-color var(--motion-state-change);
+  }
+
+  .encoder-readout-btn:hover:not(:disabled),
+  .encoder-readout-btn.is-active {
+    background: var(--color-surface-hover);
+  }
+
+  .encoder-readout-btn:disabled {
+    color: var(--color-ink-muted);
+    cursor: not-allowed;
+  }
+
+  .encoder-well :global(.scrubber-wrap) {
+    display: inline-flex;
+    align-items: stretch;
+  }
+
+  .encoder-well :global(.scrubber),
+  .encoder-well :global(.scrubber-input) {
+    min-inline-size: 46px;
+    min-block-size: 0;
+    height: 100%;
+    padding: 0 var(--space-sm);
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    font-size: var(--text-keycap-size);
+    white-space: nowrap;
+  }
+
+  .encoder-well :global(.scrubber:disabled) {
+    color: var(--color-ink-muted);
+    opacity: 1;
+  }
+
+  @media (max-width: 1060px) {
+    .encoder-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
   }
 
   .chrome-icon-btn {

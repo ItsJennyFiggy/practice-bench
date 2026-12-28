@@ -2,10 +2,17 @@ import * as api from '../api';
 import type {
   AppError,
   LoadedTrackAudio,
+  PlaybackDspParams,
   ScheduledClick,
   TransportSnapshot,
   WaveformOverview,
 } from '../api';
+import {
+  clampPlaybackDsp,
+  DEFAULT_FINE_TUNE_CENTS,
+  DEFAULT_PITCH_SEMITONES,
+  DEFAULT_TEMPO_RATIO,
+} from '../playback-dsp';
 
 export const DEFAULT_WAVEFORM_BUCKETS = 1024;
 
@@ -21,6 +28,7 @@ export type TransportApi = Pick<
   | 'previousCheckpoint'
   | 'nextCheckpoint'
   | 'getTransportSnapshot'
+  | 'setPlaybackDsp'
 >;
 
 /**
@@ -33,11 +41,15 @@ export class TransportStore {
   #pollToken = 0;
   #latestOpToken = 0;
   #pendingLoads = 0;
+  #dspQueue: Promise<void> = Promise.resolve();
 
   trackId = $state<string | null>(null);
   isPlaying = $state(false);
   positionMs = $state(0);
   durationMs = $state(0);
+  tempoRatio = $state(DEFAULT_TEMPO_RATIO);
+  pitchSemitones = $state(DEFAULT_PITCH_SEMITONES);
+  fineTuneCents = $state(DEFAULT_FINE_TUNE_CENTS);
   activeCountIn = $state.raw<readonly ScheduledClick[]>([]);
   waveform = $state.raw<WaveformOverview | null>(null);
   loading = $state(false);
@@ -62,6 +74,9 @@ export class TransportStore {
     this.isPlaying = snapshot.is_playing;
     this.positionMs = snapshot.position_ms;
     this.durationMs = snapshot.duration_ms;
+    this.tempoRatio = snapshot.tempo_ratio;
+    this.pitchSemitones = snapshot.pitch_semitones;
+    this.fineTuneCents = snapshot.fine_tune_cents;
     this.activeCountIn = snapshot.active_count_in;
   }
 
@@ -170,6 +185,38 @@ export class TransportStore {
 
   nextCheckpoint(): Promise<TransportSnapshot> {
     return this.#runTransport(() => this.#api.nextCheckpoint());
+  }
+
+  #enqueueDsp<T>(action: () => Promise<T>): Promise<T> {
+    const next = this.#dspQueue.then(action);
+    this.#dspQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  setPlaybackDsp(params: PlaybackDspParams): Promise<TransportSnapshot> {
+    const clamped = clampPlaybackDsp(params);
+    return this.#enqueueDsp(() =>
+      this.#runTransport(() => this.#api.setPlaybackDsp(clamped)),
+    );
+  }
+
+  applyPlaybackDsp(
+    resolveParams: () => PlaybackDspParams,
+    canApply: () => boolean = () => true,
+  ): Promise<TransportSnapshot | null> {
+    if (!canApply()) {
+      return Promise.resolve(null);
+    }
+    return this.#enqueueDsp(async () => {
+      if (!canApply()) {
+        return null;
+      }
+      const clamped = clampPlaybackDsp(resolveParams());
+      return this.#runTransport(() => this.#api.setPlaybackDsp(clamped));
+    });
   }
 
   async syncSnapshot(): Promise<TransportSnapshot | null> {

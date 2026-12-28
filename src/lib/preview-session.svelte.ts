@@ -402,6 +402,19 @@ export class PreviewSession {
     this.#state = { ...this.#state, tracksBySongId: nextMap };
   }
 
+  setTrackDsp(
+    trackId: string,
+    dsp: Pick<Track, 'tempo_ratio' | 'pitch_semitones' | 'fine_tune_cents'>,
+  ): void {
+    const nextMap: Record<string, Track[]> = {};
+    for (const [songId, list] of Object.entries(this.#state.tracksBySongId)) {
+      nextMap[songId] = list.map((track) =>
+        track.id === trackId ? { ...track, ...dsp } : track,
+      );
+    }
+    this.#state = { ...this.#state, tracksBySongId: nextMap };
+  }
+
   renameSong(id: string, title: string): void {
     this.#state = {
       ...this.#state,

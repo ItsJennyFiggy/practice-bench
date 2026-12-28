@@ -220,6 +220,22 @@ describe('waveform math helpers', () => {
     expect(advanceInterpolatedPosition(1_000, 50, false, 10_000)).toBe(1_000);
   });
 
+  it('scales interpolated playhead delta by tempoRatio and clamps to track end', () => {
+    expect(advanceInterpolatedPosition(1_000, 80, true, 10_000, 0.5)).toBe(
+      1_040,
+    );
+    expect(advanceInterpolatedPosition(1_000, 80, true, 10_000, 1.25)).toBe(
+      1_100,
+    );
+    expect(advanceInterpolatedPosition(9_950, 80, true, 10_000, 1.25)).toBe(
+      10_000,
+    );
+    expect(advanceInterpolatedPosition(1_000, 50, true, 10_000, 0)).toBe(1_050);
+    expect(
+      advanceInterpolatedPosition(1_000, 50, true, 10_000, Number.NaN),
+    ).toBe(1_050);
+  });
+
   it('skips waveform drawing when dimensions are zero or non-finite or peaks are empty', () => {
     const fillRect = () => {
       throw new Error('should not draw');

@@ -27,6 +27,7 @@ describe('TransportDock', () => {
       onRestartCheckpoint: vi.fn(),
       onNextCheckpoint: vi.fn(),
       onUpdateMixer: vi.fn(),
+      onUpdatePlaybackDsp: vi.fn(),
       onSelectClickSound: vi.fn(),
       onSelectOutputDevice: vi.fn(),
       onRefreshOutputDevices: vi.fn(),
@@ -149,6 +150,7 @@ describe('TransportDock', () => {
       onRestartCheckpoint: vi.fn(),
       onNextCheckpoint: vi.fn(),
       onUpdateMixer: vi.fn(),
+      onUpdatePlaybackDsp: vi.fn(),
       onSelectClickSound: vi.fn(),
       onSelectOutputDevice: vi.fn(),
       onToggleMidiMap: vi.fn(),
@@ -191,6 +193,7 @@ describe('TransportDock', () => {
       onRestartCheckpoint: vi.fn(),
       onNextCheckpoint: vi.fn(),
       onUpdateMixer: vi.fn(),
+      onUpdatePlaybackDsp: vi.fn(),
       onSelectClickSound: vi.fn(),
       onSelectOutputDevice: vi.fn(),
       onToggleMidiMap: vi.fn(),
@@ -608,6 +611,7 @@ describe('TransportDock', () => {
       onRestartCheckpoint: vi.fn(),
       onNextCheckpoint: vi.fn(),
       onUpdateMixer: vi.fn(),
+      onUpdatePlaybackDsp: vi.fn(),
       onSelectClickSound: vi.fn(),
       onSelectOutputDevice: vi.fn(),
       onToggleMidiMap: vi.fn(),
@@ -815,6 +819,7 @@ describe('TransportDock', () => {
       onRestartCheckpoint: vi.fn(),
       onNextCheckpoint: vi.fn(),
       onUpdateMixer: vi.fn(),
+      onUpdatePlaybackDsp: vi.fn(),
       onSelectClickSound: vi.fn(),
       onSelectOutputDevice: vi.fn(),
       onToggleMidiMap: vi.fn(),
@@ -870,5 +875,202 @@ describe('TransportDock', () => {
       track_volume: 0.9,
       cue_volume: 0.55,
     });
+  });
+
+  it('disables and mutes Tempo and Pitch controls at default readouts when no track is loaded', () => {
+    mountDock({
+      hasTrack: false,
+      defaultBpm: 112,
+      tempoRatio: 0.75,
+      pitchSemitones: -2,
+      fineTuneCents: 15,
+    });
+
+    const tempoDown = target.querySelector<HTMLButtonElement>('#tempo-down')!;
+    const tempoUp = target.querySelector<HTMLButtonElement>('#tempo-up')!;
+    const pitchDown = target.querySelector<HTMLButtonElement>('#pitch-down')!;
+    const pitchUp = target.querySelector<HTMLButtonElement>('#pitch-up')!;
+    const pitchBtn =
+      target.querySelector<HTMLButtonElement>('#pitch-readout-btn')!;
+
+    expect(tempoDown.disabled).toBe(true);
+    expect(tempoUp.disabled).toBe(true);
+    expect(pitchDown.disabled).toBe(true);
+    expect(pitchUp.disabled).toBe(true);
+    expect(pitchBtn.disabled).toBe(true);
+    expect(
+      target
+        .querySelector('[aria-label="Tempo percentage"]')
+        ?.textContent?.trim(),
+    ).toBe('100%');
+    expect(target.querySelector('#pitch-readout')?.textContent?.trim()).toBe(
+      '0 st',
+    );
+  });
+
+  it('displays derived BPM beside tempo percentage only when defaultBpm is set', () => {
+    mountDock({ tempoRatio: 0.75, defaultBpm: 112 });
+    expect(
+      target
+        .querySelector('[aria-label="Tempo percentage"]')
+        ?.textContent?.trim(),
+    ).toBe('75% · 84 BPM');
+
+    unmount(mounted!);
+    mounted = null;
+    mountDock({ tempoRatio: 0.75, defaultBpm: null });
+    expect(
+      target
+        .querySelector('[aria-label="Tempo percentage"]')
+        ?.textContent?.trim(),
+    ).toBe('75%');
+  });
+
+  it('steps tempo by 5%, flags non-default state, disables at bounds, and resets to 100%', () => {
+    const { onUpdatePlaybackDsp } = mountDock({
+      tempoRatio: 0.75,
+      defaultBpm: 112,
+      pitchSemitones: 1,
+      fineTuneCents: -5,
+    });
+
+    const tempoWell = target
+      .querySelector('#tempo-down')!
+      .closest('.encoder-well')!;
+    expect(tempoWell.getAttribute('data-modified')).toBe('true');
+
+    target.querySelector<HTMLButtonElement>('#tempo-down')!.click();
+    expect(onUpdatePlaybackDsp).toHaveBeenCalledWith({
+      tempo_ratio: 0.7,
+      pitch_semitones: 1,
+      fine_tune_cents: -5,
+    });
+
+    target.querySelector<HTMLButtonElement>('#tempo-up')!.click();
+    expect(onUpdatePlaybackDsp).toHaveBeenCalledWith({
+      tempo_ratio: 0.8,
+      pitch_semitones: 1,
+      fine_tune_cents: -5,
+    });
+
+    target.querySelector<HTMLButtonElement>('#tempo-reset')!.click();
+    expect(onUpdatePlaybackDsp).toHaveBeenCalledWith({
+      tempo_ratio: 1,
+      pitch_semitones: 1,
+      fine_tune_cents: -5,
+    });
+
+    unmount(mounted!);
+    mounted = null;
+    mountDock({ tempoRatio: 0.3 });
+    expect(
+      target.querySelector<HTMLButtonElement>('#tempo-down')!.disabled,
+    ).toBe(true);
+    expect(target.querySelector<HTMLButtonElement>('#tempo-up')!.disabled).toBe(
+      false,
+    );
+
+    unmount(mounted!);
+    mounted = null;
+    mountDock({ tempoRatio: 1.5 });
+    expect(target.querySelector<HTMLButtonElement>('#tempo-up')!.disabled).toBe(
+      true,
+    );
+  });
+
+  it('steps pitch semitones with explicit polarity and disables steppers at ±12 st', () => {
+    const { onUpdatePlaybackDsp } = mountDock({
+      tempoRatio: 0.8,
+      pitchSemitones: 0,
+      fineTuneCents: 0,
+    });
+
+    target.querySelector<HTMLButtonElement>('#pitch-up')!.click();
+    expect(onUpdatePlaybackDsp).toHaveBeenCalledWith({
+      tempo_ratio: 0.8,
+      pitch_semitones: 1,
+      fine_tune_cents: 0,
+    });
+
+    target.querySelector<HTMLButtonElement>('#pitch-down')!.click();
+    expect(onUpdatePlaybackDsp).toHaveBeenCalledWith({
+      tempo_ratio: 0.8,
+      pitch_semitones: -1,
+      fine_tune_cents: 0,
+    });
+
+    unmount(mounted!);
+    mounted = null;
+    mountDock({ pitchSemitones: 12, fineTuneCents: -12 });
+    expect(target.querySelector('#pitch-readout')?.textContent?.trim()).toBe(
+      '+12 st · -12¢',
+    );
+    expect(target.querySelector<HTMLButtonElement>('#pitch-up')!.disabled).toBe(
+      true,
+    );
+    expect(
+      target
+        .querySelector('#pitch-readout-btn')!
+        .closest('.encoder-well')!
+        .getAttribute('data-modified'),
+    ).toBe('true');
+  });
+
+  it('opens the Pitch popover for fine-tune cents and reset, closes Volume popover, and restores focus on Escape', async () => {
+    const { onUpdatePlaybackDsp } = mountDock({
+      tempoRatio: 0.9,
+      pitchSemitones: -2,
+      fineTuneCents: 10,
+    });
+
+    target.querySelector<HTMLButtonElement>('#volume-btn')!.click();
+    await tick();
+    expect(
+      target.querySelector('[aria-label="Volume and output popover"]'),
+    ).not.toBeNull();
+
+    const pitchBtn =
+      target.querySelector<HTMLButtonElement>('#pitch-readout-btn')!;
+    pitchBtn.click();
+    await tick();
+    expect(
+      target.querySelector('[aria-label="Volume and output popover"]'),
+    ).toBeNull();
+    const popover = target.querySelector('[aria-label="Pitch and fine-tune"]')!;
+    expect(popover).not.toBeNull();
+
+    const fineTuneUp = popover.querySelector<HTMLButtonElement>(
+      'button[aria-label="Increase fine-tune"]',
+    )!;
+    fineTuneUp.click();
+    expect(onUpdatePlaybackDsp).toHaveBeenCalledWith({
+      tempo_ratio: 0.9,
+      pitch_semitones: -2,
+      fine_tune_cents: 15,
+    });
+
+    const slider =
+      popover.querySelector<HTMLInputElement>('#fine-tune-slider')!;
+    slider.value = '-25';
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(onUpdatePlaybackDsp).toHaveBeenCalledWith({
+      tempo_ratio: 0.9,
+      pitch_semitones: -2,
+      fine_tune_cents: -25,
+    });
+
+    popover.querySelector<HTMLButtonElement>('.reset-pitch-btn')!.click();
+    expect(onUpdatePlaybackDsp).toHaveBeenCalledWith({
+      tempo_ratio: 0.9,
+      pitch_semitones: 0,
+      fine_tune_cents: 0,
+    });
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await tick();
+    expect(
+      target.querySelector('[aria-label="Pitch and fine-tune"]'),
+    ).toBeNull();
+    expect(document.activeElement).toBe(pitchBtn);
   });
 });
