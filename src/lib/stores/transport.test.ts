@@ -60,6 +60,7 @@ function createFakeApi(overrides: Partial<TransportApi> = {}): TransportApi {
     setLoopBounds: unexpected('setLoopBounds'),
     clearLoopBounds: unexpected('clearLoopBounds'),
     setLoopConfig: unexpected('setLoopConfig'),
+    setSpeedRamp: unexpected('setSpeedRamp'),
     ...overrides,
   };
 }
@@ -521,5 +522,116 @@ describe('TransportStore', () => {
     expect(stale).toBeNull();
     expect(setLoopBounds).not.toHaveBeenCalled();
     expect(setLoopConfig).not.toHaveBeenCalled();
+  });
+
+  it('stores speedRamp snapshot from setSpeedRamp and clamps out-of-range configs', async () => {
+    const setSpeedRamp = vi.fn(async (params) =>
+      makeSnapshot({
+        speed_ramp: {
+          enabled: params.enabled,
+          config: params.config ?? {
+            start_ratio: 0.7,
+            target_ratio: 1.0,
+            step_ratio: 0.05,
+            repeats_per_step: 2,
+            bump_mode: 'count_in',
+            completion_mode: 'hold_tempo',
+          },
+          current_pass: params.enabled ? 1 : 0,
+          total_passes: 6,
+          current_step_index: 0,
+          total_steps: 6,
+          repeats_completed_in_step: 0,
+          active_tempo_ratio: 0.75,
+          next_tempo_ratio: 0.8,
+          completed: false,
+        },
+      }),
+    );
+    const store = createTransportStore(createFakeApi({ setSpeedRamp }));
+
+    await store.setSpeedRamp({
+      enabled: true,
+      config: {
+        start_ratio: 0.2,
+        target_ratio: 1.8,
+        step_ratio: 0.9,
+        repeats_per_step: 30,
+        bump_mode: 'gap',
+        completion_mode: 'restart_cycle',
+      },
+    });
+
+    expect(setSpeedRamp).toHaveBeenCalledWith({
+      enabled: true,
+      config: {
+        start_ratio: 0.3,
+        target_ratio: 1.5,
+        step_ratio: 0.5,
+        repeats_per_step: 20,
+        bump_mode: 'gap',
+        completion_mode: 'restart_cycle',
+      },
+    });
+    expect(store.speedRamp.enabled).toBe(true);
+    expect(store.speedRamp.current_pass).toBe(1);
+    expect(store.speedRamp.total_passes).toBe(6);
+  });
+
+  it('applySpeedRampState pushes persisted config disarmed and skips stale switches', async () => {
+    const setSpeedRamp = vi.fn(async (params) =>
+      makeSnapshot({
+        speed_ramp: {
+          enabled: params.enabled,
+          config: params.config!,
+          current_pass: 0,
+          total_passes: 6,
+          current_step_index: 0,
+          total_steps: 6,
+          repeats_completed_in_step: 0,
+          active_tempo_ratio: params.config!.start_ratio,
+          next_tempo_ratio: 0.8,
+          completed: false,
+        },
+      }),
+    );
+    const store = createTransportStore(createFakeApi({ setSpeedRamp }));
+
+    await store.applySpeedRampState(() => ({
+      start_ratio: 0.75,
+      target_ratio: 1.0,
+      step_ratio: 0.05,
+      repeats_per_step: 1,
+      bump_mode: 'seamless',
+      completion_mode: 'stop_playback',
+    }));
+
+    expect(setSpeedRamp).toHaveBeenCalledWith({
+      enabled: false,
+      config: {
+        start_ratio: 0.75,
+        target_ratio: 1.0,
+        step_ratio: 0.05,
+        repeats_per_step: 1,
+        bump_mode: 'seamless',
+        completion_mode: 'stop_playback',
+      },
+    });
+    expect(store.speedRamp.enabled).toBe(false);
+
+    setSpeedRamp.mockClear();
+    const stale = await store.applySpeedRampState(
+      () => ({
+        start_ratio: 0.6,
+        target_ratio: 0.9,
+        step_ratio: 0.05,
+        repeats_per_step: 2,
+        bump_mode: 'count_in',
+        completion_mode: 'hold_tempo',
+      }),
+      () => false,
+    );
+    expect(stale).toBeNull();
+    expect(setSpeedRamp).not.toHaveBeenCalled();
   });
 });

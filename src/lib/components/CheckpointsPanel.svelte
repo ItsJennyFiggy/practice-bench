@@ -593,7 +593,7 @@
     border-left: 1px solid var(--color-border-subtle);
     display: flex;
     flex-direction: column;
-    height: 100%;
+    flex: 1;
     min-height: 0;
   }
 

@@ -6,6 +6,8 @@ import type {
   LoopSettings,
   PlaybackDspParams,
   ScheduledClick,
+  SpeedRampConfig,
+  SpeedRampSnapshot,
   TransportSnapshot,
   WaveformOverview,
 } from '../api';
@@ -15,7 +17,12 @@ import {
   DEFAULT_PITCH_SEMITONES,
   DEFAULT_TEMPO_RATIO,
 } from '../playback-dsp';
-import { clampLoopSettings, DEFAULT_LOOP_SETTINGS } from '../loop-contract';
+import {
+  clampLoopSettings,
+  clampSpeedRampConfig,
+  DEFAULT_LOOP_SETTINGS,
+  DEFAULT_SPEED_RAMP_SNAPSHOT,
+} from '../loop-contract';
 
 export const DEFAULT_WAVEFORM_BUCKETS = 1024;
 
@@ -35,6 +42,7 @@ export type TransportApi = Pick<
   | 'setLoopBounds'
   | 'clearLoopBounds'
   | 'setLoopConfig'
+  | 'setSpeedRamp'
 >;
 
 /**
@@ -59,6 +67,9 @@ export class TransportStore {
   loopBounds = $state.raw<LoopBounds | null>(null);
   loopEnabled = $state(false);
   loopSettings = $state.raw<LoopSettings>({ ...DEFAULT_LOOP_SETTINGS });
+  speedRamp = $state.raw<SpeedRampSnapshot>({
+    ...DEFAULT_SPEED_RAMP_SNAPSHOT,
+  });
   activeCountIn = $state.raw<readonly ScheduledClick[]>([]);
   waveform = $state.raw<WaveformOverview | null>(null);
   loading = $state(false);
@@ -89,6 +100,7 @@ export class TransportStore {
     this.loopBounds = snapshot.loop_state.bounds;
     this.loopEnabled = snapshot.loop_state.enabled;
     this.loopSettings = snapshot.loop_state.settings;
+    this.speedRamp = snapshot.speed_ramp;
     this.activeCountIn = snapshot.active_count_in;
   }
 
@@ -294,6 +306,47 @@ export class TransportStore {
           enabled: false,
           settings: clampLoopSettings(settings),
         }),
+      );
+    });
+  }
+
+  /**
+   * Arms or disarms Speed Ramp (or updates its config while preserving the
+   * current enabled flag). Serialized on the DSP queue so user toggles order
+   * after any in-flight track-load hydration.
+   */
+  setSpeedRamp(params: {
+    enabled: boolean;
+    config?: SpeedRampConfig | null;
+  }): Promise<TransportSnapshot> {
+    const config = params.config ? clampSpeedRampConfig(params.config) : null;
+    return this.#enqueueDsp(() =>
+      this.#runTransport(() =>
+        this.#api.setSpeedRamp({ enabled: params.enabled, config }),
+      ),
+    );
+  }
+
+  /**
+   * Hydrates a freshly loaded track's persisted Speed Ramp config into the
+   * audio session, always disarmed (enabled state is session-only, never
+   * persisted). `canApply` guards against stale track switches resolving out
+   * of order.
+   */
+  applySpeedRampState(
+    resolveConfig: () => SpeedRampConfig,
+    canApply: () => boolean = () => true,
+  ): Promise<TransportSnapshot | null> {
+    if (!canApply()) {
+      return Promise.resolve(null);
+    }
+    return this.#enqueueDsp(async () => {
+      if (!canApply()) {
+        return null;
+      }
+      const config = clampSpeedRampConfig(resolveConfig());
+      return this.#runTransport(() =>
+        this.#api.setSpeedRamp({ enabled: false, config }),
       );
     });
   }

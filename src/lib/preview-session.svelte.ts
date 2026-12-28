@@ -8,10 +8,17 @@ import type {
   MixerSettings,
   PracticeAction,
   Song,
+  SpeedRampConfig,
+  SpeedRampSnapshot,
   Track,
   WaveformOverview,
 } from './api';
 import { isEditableTarget } from './keyboard-shortcuts';
+import {
+  autoSnapLoopBounds,
+  buildSpeedRampSnapshot,
+  clampSpeedRampConfig,
+} from './loop-contract';
 import type { MidiLearnTarget, MidiMapScope } from './midi-learn';
 import {
   createEmptyPreviewMidiMapState,
@@ -113,6 +120,9 @@ export class PreviewSession {
   }
   get loopSettings(): LoopSettings {
     return this.#state.loopSettings;
+  }
+  get speedRamp(): SpeedRampSnapshot {
+    return this.#state.speedRamp;
   }
   get mixer(): MixerSettings {
     return this.#state.mixer;
@@ -450,6 +460,65 @@ export class PreviewSession {
 
   updateLoopSettings(settings: LoopSettings): void {
     this.#state = { ...this.#state, loopSettings: settings };
+  }
+
+  setSpeedRampEnabled(enabled: boolean): void {
+    const config = this.#state.speedRamp.config;
+    if (!enabled) {
+      this.#state = {
+        ...this.#state,
+        speedRamp: buildSpeedRampSnapshot(config, { enabled: false }),
+      };
+      return;
+    }
+    let nextBounds = this.#state.loopBounds;
+    if (nextBounds === null) {
+      const snapped = autoSnapLoopBounds(
+        this.#state.positionMs,
+        this.#state.durationMs,
+        this.#state.checkpoints,
+      );
+      if (snapped === null) {
+        return;
+      }
+      nextBounds = snapped;
+    }
+    this.#state = {
+      ...this.#state,
+      loopBounds: nextBounds,
+      loopEnabled: true,
+      speedRamp: buildSpeedRampSnapshot(config, { enabled: true }),
+    };
+  }
+
+  updateSpeedRampConfig(config: SpeedRampConfig): void {
+    const clamped = clampSpeedRampConfig(config);
+    this.#state = {
+      ...this.#state,
+      speedRamp: buildSpeedRampSnapshot(clamped, {
+        enabled: this.#state.speedRamp.enabled,
+      }),
+    };
+  }
+
+  setTrackSpeedRamp(trackId: string, config: SpeedRampConfig | null): void {
+    const nextMap: Record<string, Track[]> = {};
+    for (const [songId, list] of Object.entries(this.#state.tracksBySongId)) {
+      nextMap[songId] = list.map((track) =>
+        track.id === trackId
+          ? {
+              ...track,
+              ramp_start_ratio: config?.start_ratio ?? null,
+              ramp_target_ratio: config?.target_ratio ?? null,
+              ramp_step_ratio: config?.step_ratio ?? null,
+              ramp_repeats_per_step: config?.repeats_per_step ?? null,
+              ramp_bump_mode: config?.bump_mode ?? null,
+              ramp_completion_mode: config?.completion_mode ?? null,
+            }
+          : track,
+      );
+    }
+    this.#state = { ...this.#state, tracksBySongId: nextMap };
   }
 
   setTrackLoop(

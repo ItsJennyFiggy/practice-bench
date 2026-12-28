@@ -123,6 +123,7 @@ function createTransportMocks() {
     setLoopBounds: vi.fn<TransportApi['setLoopBounds']>(),
     clearLoopBounds: vi.fn<TransportApi['clearLoopBounds']>(),
     setLoopConfig: vi.fn<TransportApi['setLoopConfig']>(),
+    setSpeedRamp: vi.fn<TransportApi['setSpeedRamp']>(),
   } satisfies Record<keyof TransportApi, ReturnType<typeof vi.fn>>;
 }
 

@@ -141,6 +141,35 @@ describe('createPreviewFixture workstation mode', () => {
       expect(other.loopEnabled).toBe(false);
     }
   });
+
+  it('models an active Speed Ramp at Pass 2 of 6 (75% → 80%) on the workstation fixture only', () => {
+    const fixture = createPreviewFixture('workstation');
+
+    expect(fixture.speedRamp.enabled).toBe(true);
+    expect(fixture.speedRamp.current_pass).toBe(2);
+    expect(fixture.speedRamp.total_passes).toBe(6);
+    expect(fixture.speedRamp.active_tempo_ratio).toBe(0.75);
+    expect(fixture.speedRamp.next_tempo_ratio).toBe(0.8);
+    expect(fixture.speedRamp.completed).toBe(false);
+
+    const activeTrack = fixture.tracksBySongId['s1'].find(
+      (t) => t.id === 't2',
+    )!;
+    expect(activeTrack.ramp_start_ratio).toBe(0.7);
+    expect(activeTrack.ramp_target_ratio).toBe(0.95);
+    expect(activeTrack.ramp_step_ratio).toBe(0.05);
+    expect(activeTrack.ramp_repeats_per_step).toBe(1);
+
+    for (const mode of [
+      'empty',
+      'offline',
+      'popover',
+      'midi-map',
+      'settings',
+    ] as const) {
+      expect(createPreviewFixture(mode).speedRamp.enabled).toBe(false);
+    }
+  });
 });
 
 describe('createPreviewFixture settings mode', () => {
