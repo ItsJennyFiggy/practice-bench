@@ -34,6 +34,7 @@
     isDefaultLoopSettings,
     isDefaultSpeedRampConfig,
     MIN_LOOP_SPAN_MS,
+    resolveActiveCheckpointBaseBpm,
     resolveLoopBpm,
     resolveTrackLoopBounds,
     resolveTrackLoopSettings,
@@ -186,24 +187,18 @@
   });
 
   let selectedCheckpointId = $derived(playback.selectedCheckpointId);
-  let activeCheckpoint = $derived(
-    selectedCheckpointId !== null
-      ? (checkpoints.find((cp) => cp.id === selectedCheckpointId) ?? null)
-      : null,
-  );
-  let transportBaseBpm = $derived(
-    activeCheckpoint !== null &&
-      activeCheckpoint.bpm_override !== null &&
-      Number.isFinite(activeCheckpoint.bpm_override) &&
-      activeCheckpoint.bpm_override > 0
-      ? activeCheckpoint.bpm_override
-      : (activeTrack?.default_bpm ?? null),
-  );
   let isActiveTrackOffline = $derived(playback.isActiveTrackOffline);
   let isTrackReady = $derived(playback.isTrackReady);
   let waveform = $derived(playback.waveform);
   let isPlaying = $derived(playback.isPlaying);
   let positionMs = $derived(playback.positionMs);
+  let transportBaseBpm = $derived(
+    resolveActiveCheckpointBaseBpm(
+      positionMs,
+      activeTrack?.default_bpm ?? null,
+      checkpoints,
+    ),
+  );
   let durationMs = $derived(playback.durationMs);
   let loopBounds = $derived<LoopBounds | null>(
     preview ? preview.loopBounds : transport.loopBounds,

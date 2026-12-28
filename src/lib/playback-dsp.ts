@@ -91,13 +91,13 @@ export function resolveTrackDsp(
 
 export function formatTempoLabel(
   tempoRatio: number,
-  defaultBpm: number | null,
+  baseBpm: number | null,
 ): string {
   const pct = Math.round(
     clampNumeric(tempoRatio, MIN_TEMPO_RATIO, MAX_TEMPO_RATIO) * 100,
   );
-  if (defaultBpm !== null && Number.isFinite(defaultBpm) && defaultBpm > 0) {
-    const derivedBpm = Math.round((defaultBpm * pct) / 100);
+  if (baseBpm !== null && Number.isFinite(baseBpm) && baseBpm > 0) {
+    const derivedBpm = Math.round((baseBpm * pct) / 100);
     return `${pct}% · ${derivedBpm} BPM`;
   }
   return `${pct}%`;

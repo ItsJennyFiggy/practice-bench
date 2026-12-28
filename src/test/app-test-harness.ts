@@ -111,6 +111,7 @@ export function createAppApiMocks() {
     unloadTrackAudio: vi.fn(),
     addCheckpoint: vi.fn(),
     updateCheckpoint: vi.fn(),
+    jumpToCheckpoint: vi.fn(),
     syncActiveTrackMarkers: vi.fn(),
     setPlaying: vi.fn(),
     restartCheckpoint: vi.fn(),
@@ -474,6 +475,15 @@ export function resetAppApiMocks(apiMocks: AppApiMocks) {
       track_id: trackId ?? activeLoadedTrackId,
     }),
   );
+  apiMocks.jumpToCheckpoint.mockImplementation(async (checkpointId: string) => {
+    const match = activeCheckpoints.find((cp) => cp.id === checkpointId);
+    if (match) {
+      activePositionMs = match.timestamp_ms;
+    }
+    return sessionSnapshot({
+      track_id: activeLoadedTrackId ?? 't1',
+    });
+  });
   apiMocks.restartCheckpoint.mockImplementation(async () => {
     activePositionMs = 15_000;
     return sessionSnapshot({

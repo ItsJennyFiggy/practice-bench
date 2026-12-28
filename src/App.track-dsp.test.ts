@@ -27,12 +27,13 @@ import App from './App.svelte';
 describe('App per-track tempo and pitch DSP', () => {
   let target: HTMLElement;
   let mounted: ReturnType<typeof mount> | null = null;
+  let stubCheckpoints!: ReturnType<typeof resetAppApiMocks>['stubCheckpoints'];
 
   beforeEach(() => {
     document.head.innerHTML = '<meta name="color-scheme" content="dark" />';
     document.body.innerHTML = '<div id="app"></div>';
     target = document.getElementById('app')!;
-    resetAppApiMocks(apiMocks);
+    ({ stubCheckpoints } = resetAppApiMocks(apiMocks));
   });
 
   afterEach(() => {
@@ -226,9 +227,7 @@ describe('App per-track tempo and pitch DSP', () => {
     track: Track,
     checkpoints: Checkpoint[],
   ) {
-    apiMocks.listCheckpoints.mockResolvedValue(
-      checkpoints.map((cp) => ({ ...cp })),
-    );
+    stubCheckpoints(checkpoints.map((cp) => ({ ...cp })));
     return mountLibrary([makeSong('s1', 'Nocturne', track.id)], [track]);
   }
 
@@ -423,5 +422,60 @@ describe('App per-track tempo and pitch DSP', () => {
 
     expect(apiMocks.updateCheckpoint).not.toHaveBeenCalled();
     expect(apiMocks.setTrackDefaultBpm).not.toHaveBeenCalled();
+  });
+
+  it('updates transport bar BPM when playhead navigation crosses into another checkpoint without changing row selection', async () => {
+    mountLibraryWithCheckpoints(
+      {
+        ...makeTrack('t1', 's1', 'Take 1'),
+        default_bpm: 112,
+        tempo_ratio: 0.5,
+      },
+      [
+        {
+          ...makeCheckpoint('c1', 't1', 0),
+          name: 'Intro',
+          bpm_override: 100,
+          sort_order: 0,
+        },
+        {
+          ...makeCheckpoint('c2', 't1', 20_000),
+          name: 'Bridge',
+          bpm_override: 140,
+          sort_order: 1,
+        },
+      ],
+    );
+
+    await vi.waitFor(() => {
+      expect(
+        target
+          .querySelector('[aria-label="Tempo percentage"]')
+          ?.textContent?.trim(),
+      ).toBe('50% · 50 BPM');
+    });
+
+    const rows = [
+      ...target.querySelectorAll<HTMLButtonElement>('.checkpoint-row-btn'),
+    ];
+    expect(rows[0]?.getAttribute('aria-current')).toBe('true');
+    expect(rows[1]?.getAttribute('aria-expanded')).toBe('false');
+
+    // Default harness nextCheckpoint advances playhead to 25_000 ms (past Bridge at 20_000 ms).
+    target
+      .querySelector<HTMLButtonElement>('[aria-label="Next checkpoint"]')!
+      .click();
+    flushSync();
+
+    await vi.waitFor(() => {
+      expect(
+        target
+          .querySelector('[aria-label="Tempo percentage"]')
+          ?.textContent?.trim(),
+      ).toBe('50% · 70 BPM');
+    });
+
+    expect(rows[0]?.getAttribute('aria-current')).toBe('true');
+    expect(rows[1]?.getAttribute('aria-expanded')).toBe('false');
   });
 });

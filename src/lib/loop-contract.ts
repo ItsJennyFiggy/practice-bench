@@ -179,6 +179,38 @@ export function clampLoopBounds(
 }
 
 /**
+ * Returns `value` when it is a finite positive BPM, otherwise `null`.
+ */
+export function validBpm(value: number | null): number | null {
+  return value !== null && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/**
+ * Resolves the transport bar's base BPM for the current playhead position:
+ * finds the latest checkpoint at or before `positionMs` and uses that
+ * checkpoint's own `bpm_override` if valid, otherwise falls back to the
+ * track's `default_bpm` (never carrying an earlier checkpoint's override
+ * across a checkpoint without one).
+ */
+export function resolveActiveCheckpointBaseBpm(
+  positionMs: number,
+  trackDefaultBpm: number | null,
+  checkpoints: readonly Pick<Checkpoint, 'timestamp_ms' | 'bpm_override'>[],
+): number | null {
+  let latest: Pick<Checkpoint, 'timestamp_ms' | 'bpm_override'> | null = null;
+  for (const cp of checkpoints) {
+    if (
+      cp.timestamp_ms <= positionMs &&
+      (latest === null || cp.timestamp_ms >= latest.timestamp_ms)
+    ) {
+      latest = cp;
+    }
+  }
+  const checkpointBpm = latest ? validBpm(latest.bpm_override) : null;
+  return checkpointBpm ?? validBpm(trackDefaultBpm);
+}
+
+/**
  * Mirrors the Rust `resolve_loop_bpm`: the latest checkpoint BPM override at
  * or before the loop start, then the track default BPM, then 120 BPM.
  */
@@ -190,25 +222,20 @@ export function resolveLoopBpm(
   let checkpointBpm: number | null = null;
   let checkpointMs = -1;
   for (const cp of checkpoints) {
+    const candidateBpm = validBpm(cp.bpm_override);
     if (
       cp.timestamp_ms <= loopStartMs &&
       cp.timestamp_ms >= checkpointMs &&
-      cp.bpm_override !== null &&
-      Number.isFinite(cp.bpm_override) &&
-      cp.bpm_override > 0
+      candidateBpm !== null
     ) {
       checkpointMs = cp.timestamp_ms;
-      checkpointBpm = cp.bpm_override;
+      checkpointBpm = candidateBpm;
     }
   }
   if (checkpointBpm !== null) {
     return checkpointBpm;
   }
-  return trackDefaultBpm !== null &&
-    Number.isFinite(trackDefaultBpm) &&
-    trackDefaultBpm > 0
-    ? trackDefaultBpm
-    : 120;
+  return validBpm(trackDefaultBpm) ?? 120;
 }
 
 function roundRatioPercent(ratio: number): number {
