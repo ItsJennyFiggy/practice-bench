@@ -4,8 +4,8 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::audio::{
     AudioDeviceChange, AudioError, AudioOutputDeviceInfo, AudioStreamInfo, CheckpointMarker,
-    ClickSound, DecodedAudio, LoadedTrackAudio, MixerSettings, TransportSnapshot, WaveformOverview,
-    decode_audio_file, list_output_devices,
+    ClickSound, DecodedAudio, LoadedTrackAudio, MixerSettings, PlaybackDspParams,
+    TransportSnapshot, WaveformOverview, decode_audio_file, list_output_devices,
 };
 use crate::commands::{AppError, AppState};
 use crate::library::Checkpoint;
@@ -190,6 +190,22 @@ pub fn set_mixer(state: State<'_, AppState>, mixer: MixerSettings) -> Result<(),
 #[tauri::command(async)]
 pub fn set_click_sound(state: State<'_, AppState>, sound: ClickSound) -> Result<(), AppError> {
     state.with_audio_session(|session| session.set_click_sound(sound))
+}
+
+/// Validates and applies live tempo/pitch DSP parameters to the active audio session.
+pub fn set_playback_dsp_state(
+    state: &AppState,
+    params: PlaybackDspParams,
+) -> Result<TransportSnapshot, AppError> {
+    state.with_audio_session(|session| session.set_playback_dsp(params))
+}
+
+#[tauri::command(async)]
+pub fn set_playback_dsp(
+    state: State<'_, AppState>,
+    params: PlaybackDspParams,
+) -> Result<TransportSnapshot, AppError> {
+    set_playback_dsp_state(&state, params)
 }
 
 #[tauri::command(async)]

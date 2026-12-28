@@ -10,12 +10,15 @@ use serde::{Deserialize, Serialize};
 
 use super::decoder::DecodedAudio;
 use super::metronome::{ClickSound, MixerSettings, mix_sample, synthesize_click};
+use super::stretcher::{AudioStretcher, PlaybackDspParams};
 use super::transport::ScheduledClick;
 use super::watcher::{DefaultOutputAction, decide_default_output_action};
 use super::waveform::AudioError;
 
 const DECLICK_RAMP_MS: u32 = 5;
 const DECLICK_FADE_WAIT_MS: u64 = 12;
+const MAX_CLICK_VOICES: usize = 8;
+const POSITION_EPSILON: f64 = 1e-9;
 
 /// Metadata describing an OS audio output endpoint available for practice playback.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,7 +28,7 @@ pub struct AudioOutputDeviceInfo {
 }
 
 /// Real-time-safe, hardware-isolated mixer/resampler rendering decoded track PCM and click cues.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct PlaybackRenderer {
     track: Option<DecodedAudio>,
     output_sample_rate: u32,
@@ -34,17 +37,23 @@ pub struct PlaybackRenderer {
     fading_out: bool,
     playback_epoch: u64,
     gain: f32,
-    frame_cursor: i64,
+    source_frame_pos: f64,
+    stretcher_input_frame: i64,
+    stretcher_primed: bool,
+    stretcher: AudioStretcher,
     mixer: MixerSettings,
     click_sound: ClickSound,
     accent_pcm: Vec<f32>,
     regular_pcm: Vec<f32>,
-    click_events: Vec<(i64, i64, bool)>,
+    click_events: Vec<(i64, f64, bool)>,
+    next_click_idx: usize,
+    active_click_voices: [Option<(usize, bool)>; MAX_CLICK_VOICES],
 }
 
 impl PlaybackRenderer {
     pub fn new(output_sample_rate: u32, output_channels: u16) -> Result<Self, AudioError> {
         validate_output_format(output_sample_rate, output_channels)?;
+        let stretcher = AudioStretcher::new(output_sample_rate, output_channels)?;
         let click_sound = ClickSound::default();
         Ok(Self {
             track: None,
@@ -54,12 +63,17 @@ impl PlaybackRenderer {
             fading_out: false,
             playback_epoch: 0,
             gain: 0.0,
-            frame_cursor: 0,
+            source_frame_pos: 0.0,
+            stretcher_input_frame: 0,
+            stretcher_primed: false,
+            stretcher,
             mixer: MixerSettings::default(),
             click_sound,
             accent_pcm: synthesize_click(click_sound, output_sample_rate, true),
             regular_pcm: synthesize_click(click_sound, output_sample_rate, false),
             click_events: Vec::new(),
+            next_click_idx: 0,
+            active_click_voices: [None; MAX_CLICK_VOICES],
         })
     }
 
@@ -71,29 +85,51 @@ impl PlaybackRenderer {
     ) -> Result<(), AudioError> {
         validate_output_format(output_sample_rate, output_channels)?;
         if self.output_sample_rate != output_sample_rate {
-            let current_ms = self.position_ms();
+            let scale = f64::from(output_sample_rate) / f64::from(self.output_sample_rate);
+            self.source_frame_pos *= scale;
             self.output_sample_rate = output_sample_rate;
-            self.frame_cursor = ms_to_frame(current_ms, output_sample_rate);
             self.accent_pcm = synthesize_click(self.click_sound, output_sample_rate, true);
             self.regular_pcm = synthesize_click(self.click_sound, output_sample_rate, false);
             for (ts_ms, start_frame, _) in &mut self.click_events {
-                *start_frame = ms_to_frame(*ts_ms, output_sample_rate);
+                *start_frame = ms_to_frame(*ts_ms, output_sample_rate) as f64;
             }
         }
         self.output_channels = output_channels;
+        self.stretcher
+            .reconfigure(output_sample_rate, output_channels)?;
+        self.reset_dsp_and_voices();
+        self.sync_next_click_idx();
         self.gain = 0.0;
         self.fading_out = false;
         Ok(())
     }
 
     pub fn load_track(&mut self, track: DecodedAudio) {
-        self.track = Some(track);
-        self.frame_cursor = 0;
-        self.is_playing = false;
-        self.fading_out = false;
-        self.playback_epoch = self.playback_epoch.wrapping_add(1);
-        self.gain = 0.0;
-        self.click_events.clear();
+        self.reset_track_state(Some(track));
+    }
+
+    pub fn unload_track(&mut self) {
+        self.reset_track_state(None);
+    }
+
+    pub fn playback_dsp(&self) -> PlaybackDspParams {
+        self.stretcher.params()
+    }
+
+    /// Updates tempo/pitch DSP parameters live; resets stretcher and triggers declick only on bypass transitions.
+    pub fn set_playback_dsp(&mut self, params: PlaybackDspParams) -> Result<(), AudioError> {
+        params.validate()?;
+        if params == self.stretcher.params() {
+            return Ok(());
+        }
+        let was_bypass = self.stretcher.is_bypass();
+        self.stretcher.set_params(params)?;
+        if was_bypass != self.stretcher.is_bypass() {
+            self.reset_dsp_and_voices();
+            self.gain = 0.0;
+            self.fading_out = false;
+        }
+        Ok(())
     }
 
     pub fn set_playing(&mut self, playing: bool) {
@@ -134,14 +170,24 @@ impl PlaybackRenderer {
 
     /// Seeks playback cursor in milliseconds (negative values represent pre-`0:00` count-in).
     pub fn seek_ms(&mut self, position_ms: i64) {
-        self.frame_cursor = ms_to_frame(position_ms, self.output_sample_rate);
+        self.source_frame_pos = ms_to_frame(position_ms, self.output_sample_rate) as f64;
         self.gain = 0.0;
         self.fading_out = false;
+        self.reset_dsp_and_voices();
+        self.sync_next_click_idx();
     }
 
     pub fn position_ms(&self) -> i64 {
-        let ms = (i128::from(self.frame_cursor) * 1_000) / i128::from(self.output_sample_rate);
-        i64::try_from(ms).unwrap_or(if ms < 0 { i64::MIN } else { i64::MAX })
+        let ms = (self.source_frame_pos * 1_000.0) / f64::from(self.output_sample_rate);
+        if !ms.is_finite() {
+            return 0;
+        }
+        let adjusted = if ms == 0.0 {
+            0.0
+        } else {
+            ms + POSITION_EPSILON * ms.signum()
+        };
+        adjusted.trunc() as i64
     }
 
     pub fn set_mixer(&mut self, mixer: MixerSettings) {
@@ -158,10 +204,13 @@ impl PlaybackRenderer {
         self.click_events.clear();
         self.click_events.reserve(clicks.len());
         for click in clicks {
-            let start_frame = ms_to_frame(click.timestamp_ms, self.output_sample_rate);
+            let start_frame = ms_to_frame(click.timestamp_ms, self.output_sample_rate) as f64;
             self.click_events
                 .push((click.timestamp_ms, start_frame, click.accent));
         }
+        self.click_events
+            .sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        self.sync_next_click_idx();
     }
 
     /// Renders mixed track + cue frames into an interleaved `f32` buffer without heap allocation.
@@ -172,58 +221,242 @@ impl PlaybackRenderer {
         }
 
         let out_ch = usize::from(self.output_channels);
-        let full_len = (output.len() / out_ch) * out_ch;
+        let total_frames = output.len() / out_ch;
+        let full_len = total_frames * out_ch;
         output[full_len..].fill(0.0);
 
         let ramp_step = 1.0 / (ramp_frames_for_rate(self.output_sample_rate) as f32);
         let total_out_frames = self.total_track_output_frames();
-        let mut rendered_samples = 0;
+        let tempo_ratio = self.stretcher.params().tempo_ratio;
+        let bypass = self.stretcher.is_bypass();
 
-        for frame_slice in output[..full_len].chunks_exact_mut(out_ch) {
+        let mut frame_idx = 0;
+        while frame_idx < total_frames {
             if let Some(end_frame) = total_out_frames
-                && self.frame_cursor >= end_frame
+                && self.source_frame_pos >= (end_frame as f64) - POSITION_EPSILON
             {
-                output[rendered_samples..full_len].fill(0.0);
-                self.is_playing = false;
-                self.fading_out = false;
-                self.gain = 0.0;
+                output[frame_idx * out_ch..full_len].fill(0.0);
+                self.stop_at_track_end(end_frame);
                 return;
             }
 
-            let frame_gain = if self.fading_out {
-                self.gain = (self.gain - ramp_step).max(0.0);
-                self.gain
-            } else {
-                let current = self.gain;
-                self.gain = (self.gain + ramp_step).min(1.0);
-                current
-            };
+            if bypass || self.track.is_none() || self.source_frame_pos < -POSITION_EPSILON {
+                let frame_gain = self.step_declick_gain(ramp_step);
+                let cue_sample = self.step_click_voices();
+                let pos = self.source_frame_pos;
+                let out_sr = self.output_sample_rate;
+                let base = frame_idx * out_ch;
+                for ch_idx in 0..out_ch {
+                    let track_sample = if pos >= -POSITION_EPSILON {
+                        self.track.as_ref().map_or(0.0, |track| {
+                            sample_decoded_track(track, out_sr, out_ch, pos.max(0.0), ch_idx)
+                        })
+                    } else {
+                        0.0
+                    };
+                    output[base + ch_idx] =
+                        mix_sample(track_sample, cue_sample, self.mixer) * frame_gain;
+                }
+                self.source_frame_pos += tempo_ratio;
+                frame_idx += 1;
 
-            let cue_sample = self.active_cue_sample();
-            let interp = self.track_interp_at_cursor();
-            for (ch_idx, out_sample) in frame_slice.iter_mut().enumerate() {
-                let track_sample = interp
-                    .map(|(f0, f1, frac)| self.interpolate_channel(f0, f1, frac, ch_idx, out_ch))
-                    .unwrap_or(0.0);
-                *out_sample = mix_sample(track_sample, cue_sample, self.mixer) * frame_gain;
+                if self.fading_out && self.gain <= 0.0 {
+                    self.finish_fade_out();
+                    output[frame_idx * out_ch..full_len].fill(0.0);
+                    return;
+                }
+                continue;
             }
-            self.frame_cursor = self.frame_cursor.saturating_add(1);
-            rendered_samples += out_ch;
 
-            if self.fading_out && self.gain <= 0.0 {
-                self.fading_out = false;
-                output[rendered_samples..full_len].fill(0.0);
-                return;
+            if self.source_frame_pos < 0.0 {
+                self.source_frame_pos = 0.0;
+            }
+            if !self.stretcher_primed {
+                self.prime_stretcher_at_current_pos();
+            }
+
+            let mut chunk_frames =
+                (total_frames - frame_idx).min(AudioStretcher::max_out_chunk_frames());
+            if let Some(end_frame) = total_out_frames {
+                let remaining_src = ((end_frame as f64) - self.source_frame_pos).max(0.0);
+                let frames_until_end = (remaining_src / tempo_ratio).ceil() as usize;
+                chunk_frames = chunk_frames.min(frames_until_end.max(1));
+            }
+
+            let next_pos = self.source_frame_pos + (chunk_frames as f64) * tempo_ratio;
+            let latency = self.stretcher.input_latency() as i64;
+            let target_in_frame = next_pos.round() as i64 + latency;
+            let in_frames = (target_in_frame - self.stretcher_input_frame).max(0) as usize;
+            let start_in_frame = self.stretcher_input_frame;
+            self.stretcher_input_frame += in_frames as i64;
+
+            let out_sr = self.output_sample_rate;
+            if let Some(track) = self.track.as_ref() {
+                self.stretcher
+                    .process_chunk(in_frames, chunk_frames, |in_offset, ch| {
+                        sample_decoded_track(
+                            track,
+                            out_sr,
+                            out_ch,
+                            (start_in_frame + in_offset as i64) as f64,
+                            ch,
+                        )
+                    });
+            }
+
+            for local_frame in 0..chunk_frames {
+                if let Some(end_frame) = total_out_frames
+                    && self.source_frame_pos >= (end_frame as f64) - POSITION_EPSILON
+                {
+                    output[frame_idx * out_ch..full_len].fill(0.0);
+                    self.stop_at_track_end(end_frame);
+                    return;
+                }
+                let frame_gain = self.step_declick_gain(ramp_step);
+                let cue_sample = self.step_click_voices();
+                let base = frame_idx * out_ch;
+                for ch_idx in 0..out_ch {
+                    let track_sample = self.stretcher.output_sample(local_frame, ch_idx);
+                    output[base + ch_idx] =
+                        mix_sample(track_sample, cue_sample, self.mixer) * frame_gain;
+                }
+                self.source_frame_pos += tempo_ratio;
+                frame_idx += 1;
+
+                if self.fading_out && self.gain <= 0.0 {
+                    self.finish_fade_out();
+                    output[frame_idx * out_ch..full_len].fill(0.0);
+                    return;
+                }
             }
         }
 
         if let Some(end_frame) = total_out_frames
-            && self.frame_cursor >= end_frame
+            && self.source_frame_pos >= (end_frame as f64) - POSITION_EPSILON
         {
-            self.is_playing = false;
-            self.fading_out = false;
-            self.gain = 0.0;
+            self.stop_at_track_end(end_frame);
         }
+    }
+
+    fn prime_stretcher_at_current_pos(&mut self) {
+        let base_frame = self.source_frame_pos.floor().max(0.0) as i64;
+        let tempo_ratio = self.stretcher.params().tempo_ratio;
+        let out_sr = self.output_sample_rate;
+        let out_ch = usize::from(self.output_channels);
+        if let Some(track) = self.track.as_ref() {
+            self.stretcher.seek_prime_with(tempo_ratio, |offset, ch| {
+                sample_decoded_track(
+                    track,
+                    out_sr,
+                    out_ch,
+                    (base_frame + offset as i64) as f64,
+                    ch,
+                )
+            });
+        } else {
+            self.stretcher.reset();
+        }
+        self.stretcher_input_frame = base_frame + self.stretcher.input_latency() as i64;
+        self.stretcher_primed = true;
+    }
+
+    fn step_declick_gain(&mut self, ramp_step: f32) -> f32 {
+        if self.fading_out {
+            self.gain = (self.gain - ramp_step).max(0.0);
+            self.gain
+        } else {
+            let current = self.gain;
+            self.gain = (self.gain + ramp_step).min(1.0);
+            current
+        }
+    }
+
+    fn reset_track_state(&mut self, track: Option<DecodedAudio>) {
+        self.track = track;
+        self.source_frame_pos = 0.0;
+        self.is_playing = false;
+        self.fading_out = false;
+        self.playback_epoch = self.playback_epoch.wrapping_add(1);
+        self.gain = 0.0;
+        self.click_events.clear();
+        self.next_click_idx = 0;
+        self.reset_dsp_and_voices();
+    }
+
+    fn reset_dsp_and_voices(&mut self) {
+        self.stretcher.reset();
+        self.stretcher_primed = false;
+        self.stretcher_input_frame = 0;
+        self.active_click_voices = [None; MAX_CLICK_VOICES];
+    }
+
+    fn finish_fade_out(&mut self) {
+        self.fading_out = false;
+        self.reset_dsp_and_voices();
+    }
+
+    fn stop_at_track_end(&mut self, end_frame: i64) {
+        self.source_frame_pos = self.source_frame_pos.min(end_frame as f64);
+        self.is_playing = false;
+        self.fading_out = false;
+        self.gain = 0.0;
+        self.reset_dsp_and_voices();
+    }
+
+    fn sync_next_click_idx(&mut self) {
+        let threshold = self.source_frame_pos - POSITION_EPSILON;
+        self.next_click_idx = self
+            .click_events
+            .partition_point(|&(_, start_frame, _)| start_frame < threshold);
+    }
+
+    fn trigger_click_voice(&mut self, accent: bool) {
+        if let Some(slot) = self
+            .active_click_voices
+            .iter_mut()
+            .find(|slot| slot.is_none())
+        {
+            *slot = Some((0, accent));
+            return;
+        }
+        if let Some(oldest) = self
+            .active_click_voices
+            .iter_mut()
+            .max_by_key(|slot| slot.map_or(0, |(idx, _)| idx))
+        {
+            *oldest = Some((0, accent));
+        }
+    }
+
+    fn step_click_voices(&mut self) -> f32 {
+        while let Some(&(_, start_frame, accent)) = self.click_events.get(self.next_click_idx) {
+            if start_frame <= self.source_frame_pos + POSITION_EPSILON {
+                self.trigger_click_voice(accent);
+                self.next_click_idx += 1;
+            } else {
+                break;
+            }
+        }
+        let mut sum = 0.0_f32;
+        for slot in &mut self.active_click_voices {
+            if let Some((idx, accent)) = slot {
+                let pcm = if *accent {
+                    &self.accent_pcm
+                } else {
+                    &self.regular_pcm
+                };
+                if let Some(&sample) = pcm.get(*idx) {
+                    sum += sample;
+                    *idx += 1;
+                    if *idx >= pcm.len() {
+                        *slot = None;
+                    }
+                } else {
+                    *slot = None;
+                }
+            }
+        }
+        sum
     }
 
     fn total_track_output_frames(&self) -> Option<i64> {
@@ -236,60 +469,33 @@ impl PlaybackRenderer {
             / u128::from(track.sample_rate);
         Some(i64::try_from(out_frames).unwrap_or(i64::MAX))
     }
+}
 
-    fn active_cue_sample(&self) -> f32 {
-        let mut sum = 0.0_f32;
-        for &(_, start_frame, accent) in &self.click_events {
-            if self.frame_cursor >= start_frame {
-                let offset = self.frame_cursor.abs_diff(start_frame);
-                let pcm = if accent {
-                    &self.accent_pcm
-                } else {
-                    &self.regular_pcm
-                };
-                if let Ok(idx) = usize::try_from(offset)
-                    && let Some(&sample) = pcm.get(idx)
-                {
-                    sum += sample;
-                }
-            }
-        }
-        sum
+fn sample_decoded_track(
+    track: &DecodedAudio,
+    output_sample_rate: u32,
+    out_ch_total: usize,
+    out_frame_pos: f64,
+    out_ch_idx: usize,
+) -> f32 {
+    if out_frame_pos < 0.0 || track.sample_rate == 0 || track.channels == 0 {
+        return 0.0;
     }
-
-    fn track_interp_at_cursor(&self) -> Option<(usize, usize, f32)> {
-        let track = self.track.as_ref()?;
-        if self.frame_cursor < 0 || track.sample_rate == 0 || track.channels == 0 {
-            return None;
-        }
-        let src_frames = track.samples.len() / usize::from(track.channels);
-        if src_frames == 0 {
-            return None;
-        }
-        let src_pos = (self.frame_cursor as f64)
-            * (f64::from(track.sample_rate) / f64::from(self.output_sample_rate));
-        let f0 = (src_pos.floor() as usize).min(src_frames - 1);
-        let f1 = (f0 + 1).min(src_frames - 1);
-        let frac = (src_pos - (f0 as f64)).clamp(0.0, 1.0) as f32;
-        Some((f0, f1, frac))
+    let src_ch = usize::from(track.channels);
+    let src_frames = track.samples.len() / src_ch;
+    if src_frames == 0 {
+        return 0.0;
     }
-
-    fn interpolate_channel(
-        &self,
-        f0: usize,
-        f1: usize,
-        frac: f32,
-        out_ch_idx: usize,
-        out_ch_total: usize,
-    ) -> f32 {
-        let Some(track) = &self.track else {
-            return 0.0;
-        };
-        let src_ch = usize::from(track.channels);
-        let s0 = read_channel_sample(&track.samples, src_ch, f0, out_ch_idx, out_ch_total);
-        let s1 = read_channel_sample(&track.samples, src_ch, f1, out_ch_idx, out_ch_total);
-        s0 + (s1 - s0) * frac
+    let src_pos = out_frame_pos * (f64::from(track.sample_rate) / f64::from(output_sample_rate));
+    if src_pos >= (src_frames as f64) {
+        return 0.0;
     }
+    let f0 = (src_pos.floor() as usize).min(src_frames - 1);
+    let f1 = (f0 + 1).min(src_frames - 1);
+    let frac = (src_pos - (f0 as f64)).clamp(0.0, 1.0) as f32;
+    let s0 = read_channel_sample(&track.samples, src_ch, f0, out_ch_idx, out_ch_total);
+    let s1 = read_channel_sample(&track.samples, src_ch, f1, out_ch_idx, out_ch_total);
+    s0 + (s1 - s0) * frac
 }
 
 fn validate_output_format(sample_rate: u32, channels: u16) -> Result<(), AudioError> {

@@ -10,6 +10,9 @@ const makeSnapshot = (
   position_ms: 0,
   duration_ms: 120000,
   active_count_in: [],
+  tempo_ratio: 1,
+  pitch_semitones: 0,
+  fine_tune_cents: 0,
   ...overrides,
 });
 

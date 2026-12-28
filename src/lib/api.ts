@@ -106,12 +106,21 @@ export interface ScheduledClick {
   accent: boolean;
 }
 
+export interface PlaybackDspParams {
+  tempo_ratio: number;
+  pitch_semitones: number;
+  fine_tune_cents: number;
+}
+
 export interface TransportSnapshot {
   track_id: string | null;
   is_playing: boolean;
   position_ms: number;
   duration_ms: number;
   active_count_in: ScheduledClick[];
+  tempo_ratio: number;
+  pitch_semitones: number;
+  fine_tune_cents: number;
 }
 
 export interface LoadedTrackAudio {
@@ -501,7 +510,7 @@ export function listSettings(): Promise<Record<string, string>> {
   return invoke('list_settings');
 }
 
-// Audio commands (14)
+// Audio commands (15)
 
 export function loadTrackAudio(
   trackId: string,
@@ -556,6 +565,12 @@ export function setMixer(mixer: MixerSettings): Promise<void> {
 
 export function setClickSound(sound: ClickSound): Promise<void> {
   return invoke('set_click_sound', { sound });
+}
+
+export function setPlaybackDsp(
+  params: PlaybackDspParams,
+): Promise<TransportSnapshot> {
+  return invoke('set_playback_dsp', { params });
 }
 
 export function listAudioOutputDevices(): Promise<AudioOutputDeviceInfo[]> {

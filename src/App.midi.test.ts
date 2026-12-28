@@ -221,6 +221,9 @@ describe('App MIDI session, dispatch, startup, and hot-plug behavior', () => {
           position_ms: 0,
           duration_ms: 120_000,
           active_count_in: [],
+          tempo_ratio: 1,
+          pitch_semitones: 0,
+          fine_tune_cents: 0,
         },
       });
       const playBtn =
@@ -585,6 +588,9 @@ describe('App MIDI session, dispatch, startup, and hot-plug behavior', () => {
         position_ms: 25_000,
         duration_ms: 120_000,
         active_count_in: [],
+        tempo_ratio: 1,
+        pitch_semitones: 0,
+        fine_tune_cents: 0,
       });
       await vi.waitFor(() => {
         expect(timecodeText()).toBe('00:25.0');
@@ -596,6 +602,9 @@ describe('App MIDI session, dispatch, startup, and hot-plug behavior', () => {
         position_ms: 5_000,
         duration_ms: 120_000,
         active_count_in: [],
+        tempo_ratio: 1,
+        pitch_semitones: 0,
+        fine_tune_cents: 0,
       });
       await waitOutMidiHazardWindow();
       expect(timecodeText()).toBe('00:25.0');
@@ -963,6 +972,9 @@ describe('App MIDI session, dispatch, startup, and hot-plug behavior', () => {
           position_ms: 0,
           duration_ms: 120_000,
           active_count_in: [],
+          tempo_ratio: 1,
+          pitch_semitones: 0,
+          fine_tune_cents: 0,
         },
       });
       const playBtn =

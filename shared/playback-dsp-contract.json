@@ -1,0 +1,11 @@
+{
+  "minTempoRatio": 0.3,
+  "maxTempoRatio": 1.5,
+  "defaultTempoRatio": 1.0,
+  "minPitchSemitones": -12,
+  "maxPitchSemitones": 12,
+  "defaultPitchSemitones": 0,
+  "minFineTuneCents": -50,
+  "maxFineTuneCents": 50,
+  "defaultFineTuneCents": 0
+}

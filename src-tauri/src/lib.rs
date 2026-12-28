@@ -104,6 +104,7 @@ pub fn run() {
             commands::audio::get_transport_snapshot,
             commands::audio::set_mixer,
             commands::audio::set_click_sound,
+            commands::audio::set_playback_dsp,
             commands::audio::list_audio_output_devices,
             commands::audio::select_audio_output_device,
             commands::midi::list_midi_ports,
