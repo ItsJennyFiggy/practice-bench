@@ -383,7 +383,102 @@ fn pedal_release_drops_pending_pedal_combo_without_stray_single_note() {
     assert!(matcher.handle_raw(&[0x90, 60, 90], 100).is_empty());
     // Release pedal before window expires or second note arrives.
     assert!(matcher.handle_raw(&[0xB0, 64, 0], 120).is_empty());
+    // Re-pressing the pedal within the window must not let the dropped note complete the combo.
+    assert!(matcher.handle_raw(&[0xB0, 64, 127], 130).is_empty());
+    assert!(matcher.handle_raw(&[0x90, 64, 90], 140).is_empty());
     assert!(matcher.poll_expired(250).is_empty());
+
+    // Positive control: a fresh combo press while the pedal is held still fires.
+    assert!(matcher.handle_raw(&[0x90, 60, 90], 300).is_empty());
+    assert_eq!(
+        matcher.handle_raw(&[0x90, 64, 90], 340),
+        vec![PracticeAction::LoopToggle]
+    );
+}
+
+#[test]
+fn incomplete_multi_note_pedal_combo_drops_silently_on_expiry_while_pedal_held() {
+    let combo = MidiTrigger::pedal_combo(64, vec![60, 64]).expect("2-note combo");
+    let mut matcher = matcher_with([
+        (PracticeAction::PlayPause, MidiTrigger::Note(60)),
+        (PracticeAction::LoopToggle, combo),
+    ]);
+
+    assert!(matcher.handle_raw(&[0xB0, 64, 127], 10).is_empty());
+    assert!(matcher.handle_raw(&[0x90, 60, 90], 100).is_empty());
+    // Keep holding the pedal past expiry: no stray bare Note fires.
+    assert!(matcher.poll_expired(200).is_empty());
+
+    // Positive control: releasing the pedal restores bare Note matching.
+    assert!(matcher.handle_raw(&[0xB0, 64, 0], 250).is_empty());
+    assert_eq!(
+        matcher.handle_raw(&[0x90, 60, 90], 300),
+        vec![PracticeAction::PlayPause]
+    );
+}
+
+#[test]
+fn bare_chord_sharing_note_with_active_pedal_combo_still_fires_in_either_order() {
+    let combo = MidiTrigger::pedal_combo(64, vec![60, 62]).expect("2-note combo");
+    let bare_chord = MidiTrigger::chord(vec![60, 64]).expect("bare chord");
+    let mut matcher = matcher_with([
+        (PracticeAction::PlayPause, MidiTrigger::Note(60)),
+        (PracticeAction::PreviousTrack, bare_chord),
+        (PracticeAction::LoopToggle, combo),
+    ]);
+
+    assert!(matcher.handle_raw(&[0xB0, 64, 127], 10).is_empty());
+
+    // Shared note first, then bare-chord partner.
+    assert!(matcher.handle_raw(&[0x90, 60, 90], 100).is_empty());
+    assert_eq!(
+        matcher.handle_raw(&[0x90, 64, 90], 150),
+        vec![PracticeAction::PreviousTrack]
+    );
+    assert!(matcher.poll_expired(300).is_empty());
+
+    // Bare-chord partner first, then shared note.
+    assert!(matcher.handle_raw(&[0x90, 64, 90], 400).is_empty());
+    assert_eq!(
+        matcher.handle_raw(&[0x90, 60, 90], 450),
+        vec![PracticeAction::PreviousTrack]
+    );
+    assert!(matcher.poll_expired(600).is_empty());
+
+    // Completing the pedal combo itself still fires the combo.
+    assert!(matcher.handle_raw(&[0x90, 60, 90], 700).is_empty());
+    assert_eq!(
+        matcher.handle_raw(&[0x90, 62, 90], 750),
+        vec![PracticeAction::LoopToggle]
+    );
+}
+
+#[test]
+fn two_held_pedals_with_overlapping_combos_preserve_both_matches() {
+    let one_note = MidiTrigger::pedal_combo(64, vec![60]).expect("1-note combo");
+    let two_note_a = MidiTrigger::pedal_combo(65, vec![60, 64]).expect("2-note combo A");
+    let two_note_b = MidiTrigger::pedal_combo(66, vec![60, 67]).expect("2-note combo B");
+    let mut matcher = matcher_with([
+        (PracticeAction::NextTrack, one_note),
+        (PracticeAction::LoopToggle, two_note_a),
+        (PracticeAction::RestartCheckpoint, two_note_b),
+    ]);
+
+    assert!(matcher.handle_raw(&[0xB0, 64, 127], 10).is_empty());
+    assert!(matcher.handle_raw(&[0xB0, 65, 127], 15).is_empty());
+    assert!(matcher.handle_raw(&[0xB0, 66, 127], 20).is_empty());
+
+    // Completing the second multi-note combo on pedal 66 succeeds despite pedal 65 also matching 60.
+    assert!(matcher.handle_raw(&[0x90, 60, 90], 100).is_empty());
+    assert_eq!(
+        matcher.handle_raw(&[0x90, 67, 90], 140),
+        vec![PracticeAction::RestartCheckpoint]
+    );
+    assert!(matcher.poll_expired(250).is_empty());
+
+    // Pressing 60 alone falls back at expiry to the active 1-note combo on pedal 64.
+    assert!(matcher.handle_raw(&[0x90, 60, 90], 300).is_empty());
+    assert_eq!(matcher.poll_expired(381), vec![PracticeAction::NextTrack]);
 }
 
 #[test]
@@ -473,6 +568,36 @@ fn multi_threshold_cc_and_pedal_combo_on_same_controller_track_thresholds_cleanl
     );
     assert!(matcher.handle_raw(&[0xB0, 64, 70], 130).is_empty());
     assert!(matcher.handle_raw(&[0xB0, 64, 0], 140).is_empty());
+}
+
+#[test]
+fn analog_pedal_hover_above_combo_threshold_does_not_suppress_later_cc_press() {
+    let combo = MidiTrigger::pedal_combo_with_threshold(64, 64, vec![60]).expect("combo");
+    let mut matcher = matcher_with([
+        (
+            PracticeAction::NextCheckpoint,
+            MidiTrigger::ControlChange {
+                controller: 64,
+                threshold: 100,
+            },
+        ),
+        (PracticeAction::LoopToggle, combo),
+    ]);
+
+    // First press fires combo; partial release to 90 suppresses that deferred CC.
+    assert!(matcher.handle_raw(&[0xB0, 64, 127], 10).is_empty());
+    assert_eq!(
+        matcher.handle_raw(&[0x90, 60, 90], 20),
+        vec![PracticeAction::LoopToggle]
+    );
+    assert!(matcher.handle_raw(&[0xB0, 64, 90], 30).is_empty());
+
+    // Hovering re-press (90 -> 127 -> 90) with no combo fires the standalone CC.
+    assert!(matcher.handle_raw(&[0xB0, 64, 127], 40).is_empty());
+    assert_eq!(
+        matcher.handle_raw(&[0xB0, 64, 90], 50),
+        vec![PracticeAction::NextCheckpoint]
+    );
 }
 
 #[test]
