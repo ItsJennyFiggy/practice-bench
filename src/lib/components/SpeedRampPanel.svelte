@@ -299,32 +299,68 @@
 
     <label class="ramp-field">
       <span class="ramp-label">On bump</span>
-      <select
-        class="ramp-select"
-        aria-label="On bump"
-        value={snapshot.config.bump_mode}
-        disabled={controlsDisabled}
-        onchange={handleBumpModeChange}
-      >
-        {#each BUMP_MODES as option (option.value)}
-          <option value={option.value}>{option.label}</option>
-        {/each}
-      </select>
+      <span class="ramp-select-wrap">
+        <select
+          class="ramp-select"
+          aria-label="On bump"
+          value={snapshot.config.bump_mode}
+          disabled={controlsDisabled}
+          onchange={handleBumpModeChange}
+        >
+          {#each BUMP_MODES as option (option.value)}
+            <option value={option.value}>{option.label}</option>
+          {/each}
+        </select>
+        <svg
+          class="ramp-select-chevron"
+          width="10"
+          height="10"
+          viewBox="0 0 10 10"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M2.25 3.75L5 6.5L7.75 3.75"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </span>
     </label>
 
     <label class="ramp-field">
       <span class="ramp-label">Completion</span>
-      <select
-        class="ramp-select"
-        aria-label="Completion"
-        value={snapshot.config.completion_mode}
-        disabled={controlsDisabled}
-        onchange={handleCompletionModeChange}
-      >
-        {#each COMPLETION_MODES as option (option.value)}
-          <option value={option.value}>{option.label}</option>
-        {/each}
-      </select>
+      <span class="ramp-select-wrap">
+        <select
+          class="ramp-select"
+          aria-label="Completion"
+          value={snapshot.config.completion_mode}
+          disabled={controlsDisabled}
+          onchange={handleCompletionModeChange}
+        >
+          {#each COMPLETION_MODES as option (option.value)}
+            <option value={option.value}>{option.label}</option>
+          {/each}
+        </select>
+        <svg
+          class="ramp-select-chevron"
+          width="10"
+          height="10"
+          viewBox="0 0 10 10"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M2.25 3.75L5 6.5L7.75 3.75"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </span>
     </label>
   </div>
 
@@ -491,10 +527,18 @@
     font-size: var(--text-keycap-size);
   }
 
+  .ramp-select-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 100%;
+  }
+
   .ramp-select {
+    appearance: none;
     width: 100%;
     height: 28px;
-    padding: 0 var(--space-xs);
+    padding: 0 24px 0 var(--space-sm);
     border: 1px solid var(--color-border-subtle);
     border-radius: var(--radius-sm);
     background: var(--color-surface-canvas);
@@ -504,6 +548,13 @@
     font-weight: 500;
     line-height: 1.2;
     cursor: pointer;
+  }
+
+  .ramp-select-chevron {
+    position: absolute;
+    right: 8px;
+    color: var(--color-ink-muted);
+    pointer-events: none;
   }
 
   .ramp-select:hover:not(:disabled) {
@@ -539,7 +590,7 @@
   .ramp-segment {
     height: 6px;
     border-radius: var(--radius-xs);
-    background: var(--color-surface-canvas);
+    background: var(--color-surface-panel);
     border: 1px solid var(--color-border-subtle);
   }
 
@@ -552,7 +603,7 @@
     width: 100%;
     height: 6px;
     border-radius: var(--radius-xs);
-    background: var(--color-surface-canvas);
+    background: var(--color-surface-panel);
     border: 1px solid var(--color-border-subtle);
     overflow: hidden;
   }

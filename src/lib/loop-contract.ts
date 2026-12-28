@@ -10,7 +10,7 @@ import type {
   SpeedRampSnapshot,
   Track,
 } from './api';
-import { clampNumeric } from './format';
+import { clampNumeric, formatTimecode } from './format';
 
 export const MIN_LOOP_SPAN_MS: number = contract.minLoopSpanMs;
 export const MIN_LOOP_GAP_MS: number = contract.minGapMs;
@@ -397,23 +397,11 @@ export function buildSpeedRampSnapshot(
 export const DEFAULT_SPEED_RAMP_SNAPSHOT: Readonly<SpeedRampSnapshot> =
   buildSpeedRampSnapshot(DEFAULT_SPEED_RAMP_CONFIG);
 
-function formatCompactTimecode(ms: number): string {
-  if (!Number.isFinite(ms)) {
-    return '0:00.0';
-  }
-  const totalTenths = Math.floor(Math.abs(ms) / 100);
-  const tenths = totalTenths % 10;
-  const totalSeconds = Math.floor(totalTenths / 10);
-  const seconds = totalSeconds % 60;
-  const minutes = Math.floor(totalSeconds / 60);
-  return `${minutes}:${String(seconds).padStart(2, '0')}.${tenths}`;
-}
-
 /**
- * Formats the bottom status bar loop readout matching the workstation layout:
- * `Loop 0:18.4 (0:34.2 – 0:52.6)`.
+ * Formats the bottom status bar loop readout using the shared `MM:SS.d`
+ * timecode format: `Loop 00:18.4 (00:34.2 – 00:52.6)`.
  */
 export function formatLoopStatusReadout(bounds: LoopBounds): string {
   const durationMs = Math.max(0, bounds.end_ms - bounds.start_ms);
-  return `Loop ${formatCompactTimecode(durationMs)} (${formatCompactTimecode(bounds.start_ms)} – ${formatCompactTimecode(bounds.end_ms)})`;
+  return `Loop ${formatTimecode(durationMs)} (${formatTimecode(bounds.start_ms)} – ${formatTimecode(bounds.end_ms)})`;
 }

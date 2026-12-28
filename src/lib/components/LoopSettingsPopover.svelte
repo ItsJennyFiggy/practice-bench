@@ -156,7 +156,7 @@
   });
 </script>
 
-<section
+<div
   bind:this={popoverEl}
   class="loop-popover"
   role="dialog"
@@ -257,7 +257,7 @@
       Clear A–B bounds
     </button>
   </div>
-</section>
+</div>
 
 <style>
   .loop-popover {
