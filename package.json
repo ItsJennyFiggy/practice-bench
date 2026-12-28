@@ -9,9 +9,10 @@
     "format": "node scripts/format.mjs --write",
     "format:check": "node scripts/format.mjs --check",
     "check:invariants": "node scripts/check-invariants.mjs && node --test scripts/check-invariants.test.mjs",
-    "check": "npm run check:invariants && svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.e2e.json --noEmit",
+    "check": "npm run check:invariants && svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.e2e.json --noEmit && tsc -p tsconfig.wdio.json --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test --grep-invert @visual",
+    "test:e2e:tauri": "npm run build && cargo build --manifest-path src-tauri/Cargo.toml --locked --features custom-protocol,webdriver-test && wdio run wdio.conf.ts",
     "test:visual": "playwright test --grep @visual",
     "test:mutants:diff": "node scripts/mutants-diff.mjs",
     "tauri": "tauri"
@@ -27,7 +28,14 @@
     "@sveltejs/ts-content-mapper": "^0.2.2",
     "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "@tauri-apps/cli": "^2.13.1",
+    "@types/mocha": "^10.0.10",
     "@types/node": "^26.6.12",
+    "@wdio/cli": "^10.2.0",
+    "@wdio/local-runner": "^10.2.0",
+    "@wdio/mocha-framework": "^10.2.0",
+    "@wdio/spec-reporter": "^10.2.0",
+    "@wdio/tauri-service": "^2.0.0",
+    "@wdio/types": "^10.2.0",
     "happy-dom": "^21.0.4",
     "prettier": "^3.10.3",
     "prettier-plugin-svelte": "^4.2.0",
@@ -35,6 +43,7 @@
     "svelte-check": "^4.8.2",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "webdriverio": "^10.2.0"
   }
 }
