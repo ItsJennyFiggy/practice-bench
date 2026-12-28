@@ -422,7 +422,7 @@ describe('App loop A–B keyboard shortcuts and hydration', () => {
     };
     await mountWithTrack({
       checkpoints: [cp1, cp2],
-      loopBounds: { start_ms: 5_000, end_ms: 20_000 },
+      trackOverrides: { loop_start_ms: 5_000, loop_end_ms: 20_000 },
     });
     await vi.waitFor(() => {
       expect(
@@ -534,5 +534,63 @@ describe('App loop A–B keyboard shortcuts and hydration', () => {
         settings: null,
       });
     });
+  });
+
+  it('still enables Loop A–B without an unhandled rejection when persistence fails while bounds are pending', async () => {
+    const cp1 = { ...makeCheckpoint('cp1', 't1', 15_000), name: 'Verse' };
+    await mountWithTrack({ checkpoints: [cp1] });
+    const loopBtn = await expandFirstCheckpoint();
+    apiMocks.setLoopBounds.mockClear();
+    apiMocks.setLoopConfig.mockClear();
+    apiMocks.updateTrackLoop.mockClear();
+
+    const boundsDeferred = deferred<ReturnType<typeof makeTransportSnapshot>>();
+    apiMocks.setLoopBounds.mockImplementationOnce(() => boundsDeferred.promise);
+    apiMocks.updateTrackLoop.mockRejectedValueOnce(new Error('persist failed'));
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (event: PromiseRejectionEvent) => {
+      unhandled.push(event.reason);
+    };
+    window.addEventListener('unhandledrejection', onUnhandled);
+    try {
+      loopBtn.click();
+      flushSync();
+
+      await vi.waitFor(() => {
+        expect(apiMocks.setLoopBounds).toHaveBeenCalledWith(15_000, 120_000);
+        expect(apiMocks.updateTrackLoop).toHaveBeenCalledTimes(1);
+      });
+      await flushAsyncWork();
+      expect(unhandled).toEqual([]);
+      expect(apiMocks.setLoopConfig).not.toHaveBeenCalled();
+
+      boundsDeferred.resolve(
+        makeTransportSnapshot({
+          track_id: 't1',
+          duration_ms: 120_000,
+          loop_state: {
+            bounds: { start_ms: 15_000, end_ms: 120_000 },
+            enabled: false,
+            settings: {
+              repeat_mode: 'seamless',
+              gap_ms: 1500,
+              count_in_beats: 4,
+            },
+          },
+        }),
+      );
+
+      await vi.waitFor(() => {
+        expect(apiMocks.setLoopConfig).toHaveBeenCalledWith({
+          enabled: true,
+          settings: null,
+        });
+      });
+      await flushAsyncWork();
+      expect(unhandled).toEqual([]);
+    } finally {
+      window.removeEventListener('unhandledrejection', onUnhandled);
+    }
   });
 });

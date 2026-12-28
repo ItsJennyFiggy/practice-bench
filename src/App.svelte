@@ -813,16 +813,19 @@
       // Rust rejects set_loop_config(true) when loop_bounds is None, so wait
       // for the bounds update to succeed before enabling. Re-check seq so a
       // track switch, toggle, or clear during the await cannot be overridden.
-      try {
+      // Pass both promises to Promise.all synchronously so a persistence
+      // rejection while setLoopBounds is still pending cannot go unhandled.
+      const applyBoundsAndEnable = async (): Promise<void> => {
         await transport.setLoopBounds(clamped.start_ms, clamped.end_ms);
         if (seq === loopSyncSeq && !transport.loopEnabled) {
           await transport.setLoopConfig(true);
         }
-      } catch (err) {
-        await persistPromise?.catch(() => {});
-        throw err;
+      };
+      const ops: Promise<unknown>[] = [applyBoundsAndEnable()];
+      if (persistPromise) {
+        ops.push(persistPromise);
       }
-      await persistPromise;
+      await Promise.all(ops);
       return;
     }
     const ops: Promise<unknown>[] = [
