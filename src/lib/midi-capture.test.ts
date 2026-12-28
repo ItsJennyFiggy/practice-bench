@@ -310,4 +310,61 @@ describe('MidiCaptureSession', () => {
     await vi.advanceTimersByTimeAsync(80);
     expect(commits).toEqual([{ Note: 64 }]);
   });
+
+  it('when a pedal is already held before arming and another pedal is pressed while armed, tags the PedalCombo with the newly pressed pedal', () => {
+    const { session, commits } = createSession();
+    session.handleEvent(cc(64, 127));
+
+    session.setArmed(true);
+    session.handleEvent(cc(66, 127));
+    session.handleEvent(noteOn(60));
+    vi.advanceTimersByTime(80);
+
+    expect(commits).toEqual([
+      { PedalCombo: { controller: 66, threshold: 64, notes: [60] } },
+    ]);
+  });
+
+  it('when multiple pedals were already held before arming, tags the PedalCombo with the lowest controller number', () => {
+    const { session, commits } = createSession();
+    session.handleEvent(cc(66, 127));
+    session.handleEvent(cc(64, 127));
+
+    session.setArmed(true);
+    session.handleEvent(noteOn(60));
+    vi.advanceTimersByTime(80);
+
+    expect(commits).toEqual([
+      { PedalCombo: { controller: 64, threshold: 64, notes: [60] } },
+    ]);
+  });
+
+  it('when a pedal is pressed after a bare note opened the chord window, still commits a bare Chord', () => {
+    const { session, commits } = createSession();
+    session.setArmed(true);
+
+    session.handleEvent(noteOn(60));
+    vi.advanceTimersByTime(20);
+    session.handleEvent(cc(64, 127));
+    session.handleEvent(noteOn(64));
+    vi.advanceTimersByTime(60);
+
+    expect(commits).toEqual([{ Chord: [60, 64] }]);
+  });
+
+  it('when a second pedal is pressed after a pedal-tagged note opened the chord window, keeps the original pedal tag and commits on its release', () => {
+    const { session, commits } = createSession();
+    session.setArmed(true);
+
+    session.handleEvent(cc(64, 127));
+    session.handleEvent(noteOn(60));
+    vi.advanceTimersByTime(20);
+    session.handleEvent(cc(66, 127));
+    session.handleEvent(noteOn(64));
+
+    session.handleEvent(cc(64, 0));
+    expect(commits).toEqual([
+      { PedalCombo: { controller: 64, threshold: 64, notes: [60, 64] } },
+    ]);
+  });
 });

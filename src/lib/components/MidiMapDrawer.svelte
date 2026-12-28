@@ -450,7 +450,7 @@
                     aria-label="Rebind {row.label} ({globalLabel})"
                     onclick={() => onArmAction(row.action, 'global')}
                   >
-                    {globalLabel}
+                    <span class="binding-pill-label">{globalLabel}</span>
                   </button>
                 {:else}
                   <button
@@ -479,7 +479,7 @@
                     .label})"
                   onclick={() => onArmAction(row.action, 'song')}
                 >
-                  {row.binding.label}
+                  <span class="binding-pill-label">{row.binding.label}</span>
                 </button>
               {:else}
                 <button
@@ -781,6 +781,7 @@
   }
 
   .binding-pill {
+    max-width: 100%;
     min-height: 24px;
     height: 24px;
     padding: 0 8px;
@@ -795,6 +796,12 @@
     justify-content: center;
     cursor: pointer;
     transition: filter var(--motion-state-change);
+  }
+
+  .binding-pill-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .binding-pill:hover {

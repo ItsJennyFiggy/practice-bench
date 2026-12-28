@@ -140,8 +140,8 @@ class MidiCaptureSession {
     if (!this.#pendingNotes.includes(note)) {
       this.#pendingNotes.push(note);
     }
-    this.#pendingPedal = this.#heldPedal();
     if (opensWindow) {
+      this.#pendingPedal = this.#heldPedal();
       this.#scheduleWindowExpiry();
     }
   }
