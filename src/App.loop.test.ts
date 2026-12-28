@@ -186,7 +186,15 @@ describe('App loop A–B keyboard shortcuts and hydration', () => {
   });
 
   it('keeps I, O, and L silent while typing in an input even though they fire on the window', async () => {
-    await mountWithTrack({ positionMs: 24_500 });
+    await mountWithTrack({
+      positionMs: 24_500,
+      loopBounds: { start_ms: 10_000, end_ms: 60_000 },
+    });
+    await vi.waitFor(() => {
+      expect(
+        target.querySelector<HTMLButtonElement>('#loop-toggle-btn')?.disabled,
+      ).toBe(false);
+    });
     apiMocks.setLoopBounds.mockClear();
     apiMocks.setLoopConfig.mockClear();
 
@@ -201,19 +209,35 @@ describe('App loop A–B keyboard shortcuts and hydration', () => {
     flushSync();
     input.remove();
 
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(apiMocks.setLoopBounds).not.toHaveBeenCalled();
-    expect(apiMocks.setLoopConfig).not.toHaveBeenCalled();
+    await vi.waitFor(() => {
+      expect(apiMocks.setLoopBounds).not.toHaveBeenCalled();
+      expect(apiMocks.setLoopConfig).not.toHaveBeenCalled();
+    });
 
     // Positive control: the same keys fire when the window is the target.
     pressKey('i');
     await vi.waitFor(() => {
       expect(apiMocks.setLoopBounds).toHaveBeenCalled();
     });
+    pressKey('l');
+    await vi.waitFor(() => {
+      expect(apiMocks.setLoopConfig).toHaveBeenCalledWith({
+        enabled: true,
+        settings: null,
+      });
+    });
   });
 
   it('ignores I, O, and L when cmd/ctrl/alt modifiers are held', async () => {
-    await mountWithTrack({ positionMs: 24_500 });
+    await mountWithTrack({
+      positionMs: 24_500,
+      loopBounds: { start_ms: 10_000, end_ms: 60_000 },
+    });
+    await vi.waitFor(() => {
+      expect(
+        target.querySelector<HTMLButtonElement>('#loop-toggle-btn')?.disabled,
+      ).toBe(false);
+    });
     apiMocks.setLoopBounds.mockClear();
     apiMocks.setLoopConfig.mockClear();
 
@@ -221,14 +245,22 @@ describe('App loop A–B keyboard shortcuts and hydration', () => {
     pressKey('o', { ctrlKey: true });
     pressKey('l', { altKey: true });
 
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(apiMocks.setLoopBounds).not.toHaveBeenCalled();
-    expect(apiMocks.setLoopConfig).not.toHaveBeenCalled();
+    await vi.waitFor(() => {
+      expect(apiMocks.setLoopBounds).not.toHaveBeenCalled();
+      expect(apiMocks.setLoopConfig).not.toHaveBeenCalled();
+    });
 
     // Positive control: unmodified keys still fire.
     pressKey('i');
     await vi.waitFor(() => {
       expect(apiMocks.setLoopBounds).toHaveBeenCalled();
+    });
+    pressKey('l');
+    await vi.waitFor(() => {
+      expect(apiMocks.setLoopConfig).toHaveBeenCalledWith({
+        enabled: true,
+        settings: null,
+      });
     });
   });
 

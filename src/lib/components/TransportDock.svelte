@@ -364,7 +364,7 @@
   let loopToggleLabel = $derived(midiStateLabel('Loop A–B', 'LoopToggle'));
 
   /**
-   * Map Mode reroutes clicks on the four mappable transport controls to MIDI
+   * Map Mode reroutes clicks on the five mappable transport controls to MIDI
    * arming for the current scope; normal-mode clicks keep their transport
    * behavior. Map Mode never falls through to a transport action, so an
    * absent arm callback leaves the click inert rather than triggering playback.
@@ -743,7 +743,7 @@
         class="loop-split"
         class:is-dimmed={!hasTrack && !midiMapOpen}
         role="group"
-        aria-label="Loop A-B"
+        aria-label="Loop A–B"
       >
         <button
           id="loop-toggle-btn"
@@ -1440,7 +1440,6 @@
     border: 1px solid var(--color-border-subtle);
     border-radius: var(--radius-sm);
     background: var(--color-surface-panel);
-    overflow: hidden;
   }
 
   .loop-split.is-dimmed {
@@ -1452,6 +1451,7 @@
     padding: 0 var(--space-sm);
     border: 0;
     border-right: 1px solid var(--color-border-subtle);
+    border-radius: calc(var(--radius-sm) - 1px) 0 0 calc(var(--radius-sm) - 1px);
     background: transparent;
     color: var(--color-ink-muted);
     font-family: var(--font-sans);
@@ -1478,6 +1478,10 @@
     cursor: not-allowed;
   }
 
+  .loop-split:not(.is-dimmed) .loop-toggle-btn:disabled {
+    opacity: 0.45;
+  }
+
   .loop-toggle-btn.is-active {
     background: color-mix(in srgb, var(--color-accent-loop) 16%, transparent);
     color: var(--color-accent-loop);
@@ -1501,6 +1505,7 @@
   .loop-settings-btn {
     padding: 0 6px;
     border: 0;
+    border-radius: 0 calc(var(--radius-sm) - 1px) calc(var(--radius-sm) - 1px) 0;
     background: transparent;
     color: var(--color-ink-muted);
     font-family: var(--font-mono);
@@ -1513,6 +1518,12 @@
     transition:
       background-color var(--motion-state-change),
       color var(--motion-state-change);
+  }
+
+  .loop-toggle-btn:focus-visible,
+  .loop-settings-btn:focus-visible {
+    position: relative;
+    z-index: 1;
   }
 
   .loop-settings-btn:hover:not(:disabled) {

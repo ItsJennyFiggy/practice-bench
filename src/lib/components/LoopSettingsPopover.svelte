@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import type { LoopBounds, LoopRepeatMode, LoopSettings } from '../api';
-  import { formatTimecode } from '../format';
+  import { formatTimecode, isImeConfirmKey } from '../format';
   import {
     DEFAULT_LOOP_COUNT_IN_BEATS,
     DEFAULT_LOOP_GAP_MS,
@@ -125,13 +125,22 @@
       onClose();
     };
     const handleKeydown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        const trigger = triggerEl;
-        onClose();
-        trigger?.focus();
+      if (event.key !== 'Escape' || isImeConfirmKey(event)) {
+        return;
       }
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        popoverEl?.contains(target) &&
+        target.matches('.scrubber-input')
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const trigger = triggerEl;
+      onClose();
+      trigger?.focus();
     };
     const handleResize = () => syncPopoverPosition();
     window.addEventListener('pointerdown', handleOutside, { capture: true });
@@ -195,7 +204,7 @@
   <div class="fields-grid">
     {#if settings.repeat_mode === 'gap'}
       <div class="field">
-        <span class="control-label" id="loop-gap-ms-label">Gap ms</span>
+        <span class="control-label">Gap ms</span>
         <NumericScrubber
           value={settings.gap_ms}
           min={MIN_LOOP_GAP_MS}
@@ -203,6 +212,7 @@
           step={100}
           fineStep={50}
           defaultValue={DEFAULT_LOOP_GAP_MS}
+          inputMode="numeric"
           formatValue={(v) => String(v)}
           formatEditValue={(v) => String(v)}
           parseValue={parseInteger}
@@ -212,7 +222,7 @@
       </div>
     {:else if settings.repeat_mode === 'count_in'}
       <div class="field">
-        <span class="control-label" id="loop-beats-label">Beats</span>
+        <span class="control-label">Beats</span>
         <NumericScrubber
           value={settings.count_in_beats}
           min={MIN_LOOP_COUNT_IN_BEATS}
@@ -231,11 +241,7 @@
     {/if}
     <div class="field">
       <span class="control-label" id="loop-bpm-label">Loop BPM</span>
-      <span
-        class="bpm-readout tabular-nums"
-        role="status"
-        aria-labelledby="loop-bpm-label"
-      >
+      <span class="bpm-readout tabular-nums" aria-labelledby="loop-bpm-label">
         {Math.round(loopBpm)}
       </span>
     </div>

@@ -173,13 +173,62 @@ describe('LoopSettingsPopover', () => {
 
   it('closes on Escape and restores focus to the trigger', () => {
     const { onClose } = mountPopover();
-    triggerEl.focus();
+    const modeBtn = target.querySelector<HTMLButtonElement>('.mode-btn')!;
+    modeBtn.focus();
+    expect(document.activeElement).toBe(modeBtn);
+    expect(document.activeElement).not.toBe(triggerEl);
 
     window.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
     );
     flushSync();
 
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(triggerEl);
+  });
+
+  it('lets Escape cancel an inline scrubber edit before closing the popover', async () => {
+    const { onClose, onUpdateSettings } = mountPopover({
+      settings: { repeat_mode: 'gap', gap_ms: 1500, count_in_beats: 4 },
+    });
+    const scrubberBtn = target.querySelector<HTMLButtonElement>('.scrubber')!;
+    scrubberBtn.focus();
+    scrubberBtn.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    flushSync();
+
+    const input = target.querySelector<HTMLInputElement>('.scrubber-input')!;
+    expect(input).not.toBeNull();
+    input.value = '2500';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    flushSync();
+
+    await vi.waitFor(() => {
+      expect(onClose).not.toHaveBeenCalled();
+      expect(onUpdateSettings).not.toHaveBeenCalled();
+    });
+    expect(target.querySelector('.scrubber-input')).toBeNull();
+    expect(document.activeElement).toBe(
+      target.querySelector<HTMLButtonElement>('.scrubber'),
+    );
+
+    // Second Escape closes the popover and restores focus to the trigger.
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+    flushSync();
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(document.activeElement).toBe(triggerEl);
   });

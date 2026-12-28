@@ -562,9 +562,11 @@
                 type="button"
                 class="loop-section-btn"
                 disabled={sectionBounds === null || !onLoopSection}
-                title={sectionBounds
-                  ? `Loop ${formatTimecode(sectionBounds.startMs)} – ${formatTimecode(sectionBounds.endMs)}`
-                  : 'Section is shorter than the minimum loop span'}
+                title={!onLoopSection
+                  ? 'Audio unavailable while offline'
+                  : sectionBounds
+                    ? `Loop ${formatTimecode(sectionBounds.startMs)} – ${formatTimecode(sectionBounds.endMs)}`
+                    : 'Section is shorter than the minimum loop span'}
                 onclick={() => handleLoopSection(cp)}
               >
                 Loop section

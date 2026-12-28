@@ -25,6 +25,8 @@
   import type { CheckpointPatch } from './CheckpointsPanel.svelte';
 
   const CHECKPOINT_DRAG_THRESHOLD_PX = 4;
+  const LOOP_BADGE_WIDTH_PX = 20;
+  const LOOP_BADGE_GAP_PX = 2;
 
   interface CheckpointDragState {
     checkpointId: string;
@@ -705,7 +707,8 @@
     return loopBounds;
   });
   // Visible portion of the loop span inside the zoomed viewport, plus
-  // per-badge visibility so off-screen ends never render clamped badges.
+  // per-badge visibility and clamped lane positions so narrow spans or edge
+  // loops never clip badges, and actively dragged badges remain mounted.
   let loopSpanVisual = $derived.by(() => {
     const bounds = effectiveLoopBounds;
     if (!bounds || safeDurationMs <= 0) {
@@ -713,25 +716,75 @@
     }
     const visibleStart = Math.max(bounds.start_ms, viewport.startMs);
     const visibleEnd = Math.min(bounds.end_ms, viewport.endMs);
-    if (visibleEnd <= visibleStart) {
+    const hasBar = visibleEnd > visibleStart;
+    const draggingA = loopDrag?.edge === 'a';
+    const draggingB = loopDrag?.edge === 'b';
+    const showA =
+      draggingA ||
+      (bounds.start_ms >= viewport.startMs &&
+        bounds.start_ms <= viewport.endMs);
+    const showB =
+      draggingB ||
+      (bounds.end_ms >= viewport.startMs && bounds.end_ms <= viewport.endMs);
+    if (!hasBar && !showA && !showB) {
       return null;
     }
-    const leftPct = pctInWindow(visibleStart);
-    const rightPct = pctInWindow(visibleEnd);
+    const leftPct = hasBar ? pctInWindow(visibleStart) : 0;
+    const rightPct = hasBar ? pctInWindow(visibleEnd) : 0;
+    const aPct = Math.max(0, Math.min(100, pctInWindow(bounds.start_ms)));
+    const bPct = Math.max(0, Math.min(100, pctInWindow(bounds.end_ms)));
+    let aLeftPx = 0;
+    let bLeftPx = 0;
+    if (stageWidth > 0) {
+      const maxBadgeLeft = Math.max(0, stageWidth - LOOP_BADGE_WIDTH_PX);
+      const rawAX = msToX(
+        bounds.start_ms,
+        viewport.startMs,
+        viewport.endMs,
+        stageWidth,
+      );
+      const rawBX = msToX(
+        bounds.end_ms,
+        viewport.startMs,
+        viewport.endMs,
+        stageWidth,
+      );
+      aLeftPx = Math.max(0, Math.min(maxBadgeLeft, rawAX));
+      bLeftPx = Math.max(
+        0,
+        Math.min(maxBadgeLeft, rawBX - LOOP_BADGE_WIDTH_PX),
+      );
+      if (
+        showA &&
+        showB &&
+        bLeftPx < aLeftPx + LOOP_BADGE_WIDTH_PX + LOOP_BADGE_GAP_PX
+      ) {
+        const pairWidth = LOOP_BADGE_WIDTH_PX * 2 + LOOP_BADGE_GAP_PX;
+        const maxPairLeft = Math.max(0, stageWidth - pairWidth);
+        const midPx = (rawAX + rawBX) / 2;
+        aLeftPx = Math.max(0, Math.min(maxPairLeft, midPx - pairWidth / 2));
+        bLeftPx = Math.min(
+          maxBadgeLeft,
+          aLeftPx + LOOP_BADGE_WIDTH_PX + LOOP_BADGE_GAP_PX,
+        );
+      }
+    }
     return {
+      hasBar,
       leftPct,
       widthPct: Math.max(0, rightPct - leftPct),
-      showA:
-        bounds.start_ms >= viewport.startMs &&
-        bounds.start_ms <= viewport.endMs,
-      showB:
-        bounds.end_ms >= viewport.startMs && bounds.end_ms <= viewport.endMs,
+      showA,
+      showB,
+      aPct,
+      bPct,
+      aLeftPx,
+      bLeftPx,
     };
   });
   // Active-loop wash + outside dimming render only while the loop is ON;
   // disabled loops keep ghosted lane markers with zero wash (DESIGN.md).
   let loopWash = $derived.by(() => {
-    if (!loopEnabled || !loopSpanVisual) {
+    if (!loopEnabled || !loopSpanVisual || !loopSpanVisual.hasBar) {
       return null;
     }
     return loopSpanVisual;
@@ -751,6 +804,10 @@
       pointerId ?? active.pointerId,
     );
   }
+
+  $effect(() => () => {
+    cancelLoopDrag();
+  });
 
   $effect(() => {
     const active = loopDrag;
@@ -835,20 +892,34 @@
     }
     const deltaMs = ((event.clientX - active.startClientX) / width) * span;
     if (active.edge === 'a') {
-      const maxStart = active.originalEndMs - MIN_LOOP_SPAN_MS;
+      const minStart = Math.max(0, viewport.startMs);
+      const maxStart = Math.min(
+        viewport.endMs,
+        active.originalEndMs - MIN_LOOP_SPAN_MS,
+      );
+      if (minStart > maxStart) {
+        return;
+      }
       const nextStart = Math.round(
-        Math.max(0, Math.min(maxStart, active.originalStartMs + deltaMs)),
+        Math.max(
+          minStart,
+          Math.min(maxStart, active.originalStartMs + deltaMs),
+        ),
       );
       if (nextStart !== active.previewStartMs) {
         loopDrag = { ...active, previewStartMs: nextStart };
       }
     } else {
-      const minEnd = active.originalStartMs + MIN_LOOP_SPAN_MS;
+      const minEnd = Math.max(
+        viewport.startMs,
+        active.originalStartMs + MIN_LOOP_SPAN_MS,
+      );
+      const maxEnd = Math.min(safeDurationMs, viewport.endMs);
+      if (minEnd > maxEnd) {
+        return;
+      }
       const nextEnd = Math.round(
-        Math.min(
-          safeDurationMs,
-          Math.max(minEnd, active.originalEndMs + deltaMs),
-        ),
+        Math.min(maxEnd, Math.max(minEnd, active.originalEndMs + deltaMs)),
       );
       if (nextEnd !== active.previewEndMs) {
         loopDrag = { ...active, previewEndMs: nextEnd };
@@ -1024,62 +1095,70 @@
   >
     {#if loopSpanVisual && effectiveLoopBounds}
       {@const ghosted = !loopEnabled}
-      <div
-        class="loop-span"
-        class:is-ghosted={ghosted}
-        style:left="{loopSpanVisual.leftPct}%"
-        style:width="{loopSpanVisual.widthPct}%"
-      >
-        {#if loopSpanVisual.showA}
-          <div
-            class="loop-badge loop-badge-a tabular-nums"
-            class:is-ghosted={ghosted}
-            class:is-dragging={loopDrag?.edge === 'a'}
-            role="slider"
-            tabindex={canDragLoop ? 0 : -1}
-            aria-label="Loop start A"
-            aria-valuemin={0}
-            aria-valuemax={Math.round(
-              effectiveLoopBounds.end_ms - MIN_LOOP_SPAN_MS,
-            )}
-            aria-valuenow={Math.round(effectiveLoopBounds.start_ms)}
-            aria-valuetext={formatTimecode(effectiveLoopBounds.start_ms)}
-            onpointerdown={(event) => handleLoopBadgePointerDown(event, 'a')}
-            onpointermove={handleLoopBadgePointerMove}
-            onpointerup={handleLoopBadgePointerUp}
-            onpointercancel={handleLoopBadgePointerCancel}
-            onlostpointercapture={handleLoopBadgeLostPointerCapture}
-            onkeydown={(event) => handleLoopBadgeKeyDown(event, 'a')}
-          >
-            A
-          </div>
-        {/if}
-        <div class="loop-span-bar" aria-hidden="true"></div>
-        {#if loopSpanVisual.showB}
-          <div
-            class="loop-badge loop-badge-b tabular-nums"
-            class:is-ghosted={ghosted}
-            class:is-dragging={loopDrag?.edge === 'b'}
-            role="slider"
-            tabindex={canDragLoop ? 0 : -1}
-            aria-label="Loop end B"
-            aria-valuemin={Math.round(
-              effectiveLoopBounds.start_ms + MIN_LOOP_SPAN_MS,
-            )}
-            aria-valuemax={Math.round(safeDurationMs)}
-            aria-valuenow={Math.round(effectiveLoopBounds.end_ms)}
-            aria-valuetext={formatTimecode(effectiveLoopBounds.end_ms)}
-            onpointerdown={(event) => handleLoopBadgePointerDown(event, 'b')}
-            onpointermove={handleLoopBadgePointerMove}
-            onpointerup={handleLoopBadgePointerUp}
-            onpointercancel={handleLoopBadgePointerCancel}
-            onlostpointercapture={handleLoopBadgeLostPointerCapture}
-            onkeydown={(event) => handleLoopBadgeKeyDown(event, 'b')}
-          >
-            B
-          </div>
-        {/if}
-      </div>
+      {#if loopSpanVisual.hasBar}
+        <div
+          class="loop-span-bar"
+          class:is-ghosted={ghosted}
+          style:left="{loopSpanVisual.leftPct}%"
+          style:width="{loopSpanVisual.widthPct}%"
+          aria-hidden="true"
+        ></div>
+      {/if}
+      {#if loopSpanVisual.showA}
+        <div
+          class="loop-badge loop-badge-a tabular-nums"
+          class:is-ghosted={ghosted}
+          class:is-dragging={loopDrag?.edge === 'a'}
+          style:left={stageWidth > 0
+            ? `${loopSpanVisual.aLeftPx}px`
+            : `${loopSpanVisual.aPct}%`}
+          role="slider"
+          tabindex={canDragLoop ? 0 : -1}
+          aria-label="Loop start A"
+          aria-valuemin={0}
+          aria-valuemax={Math.round(
+            effectiveLoopBounds.end_ms - MIN_LOOP_SPAN_MS,
+          )}
+          aria-valuenow={Math.round(effectiveLoopBounds.start_ms)}
+          aria-valuetext={formatTimecode(effectiveLoopBounds.start_ms)}
+          onpointerdown={(event) => handleLoopBadgePointerDown(event, 'a')}
+          onpointermove={handleLoopBadgePointerMove}
+          onpointerup={handleLoopBadgePointerUp}
+          onpointercancel={handleLoopBadgePointerCancel}
+          onlostpointercapture={handleLoopBadgeLostPointerCapture}
+          onkeydown={(event) => handleLoopBadgeKeyDown(event, 'a')}
+        >
+          A
+        </div>
+      {/if}
+      {#if loopSpanVisual.showB}
+        <div
+          class="loop-badge loop-badge-b tabular-nums"
+          class:is-ghosted={ghosted}
+          class:is-dragging={loopDrag?.edge === 'b'}
+          class:is-pct-anchored={stageWidth <= 0}
+          style:left={stageWidth > 0
+            ? `${loopSpanVisual.bLeftPx}px`
+            : `${loopSpanVisual.bPct}%`}
+          role="slider"
+          tabindex={canDragLoop ? 0 : -1}
+          aria-label="Loop end B"
+          aria-valuemin={Math.round(
+            effectiveLoopBounds.start_ms + MIN_LOOP_SPAN_MS,
+          )}
+          aria-valuemax={Math.round(safeDurationMs)}
+          aria-valuenow={Math.round(effectiveLoopBounds.end_ms)}
+          aria-valuetext={formatTimecode(effectiveLoopBounds.end_ms)}
+          onpointerdown={(event) => handleLoopBadgePointerDown(event, 'b')}
+          onpointermove={handleLoopBadgePointerMove}
+          onpointerup={handleLoopBadgePointerUp}
+          onpointercancel={handleLoopBadgePointerCancel}
+          onlostpointercapture={handleLoopBadgeLostPointerCapture}
+          onkeydown={(event) => handleLoopBadgeKeyDown(event, 'b')}
+        >
+          B
+        </div>
+      {/if}
     {/if}
   </div>
 
@@ -1345,31 +1424,28 @@
     cursor: ew-resize;
   }
 
-  .loop-span {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    pointer-events: none;
-  }
-
   .loop-span-bar {
-    flex: 1;
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
     height: 3px;
     background: var(--color-accent-loop);
     pointer-events: none;
   }
 
-  .loop-span.is-ghosted .loop-span-bar {
+  .loop-span-bar.is-ghosted {
     background: var(--color-ink-subtle);
     opacity: 0.45;
   }
 
   .loop-badge {
-    flex: none;
-    padding: 1px 6px;
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 20px;
+    padding: 1px 0;
+    box-sizing: border-box;
+    text-align: center;
     border-radius: var(--radius-xs);
     background: var(--color-accent-loop);
     color: var(--color-accent-on-loop);
@@ -1381,6 +1457,11 @@
     user-select: none;
     -webkit-user-select: none;
     pointer-events: auto;
+    z-index: 1;
+  }
+
+  .loop-badge-b.is-pct-anchored {
+    transform: translate(-100%, -50%);
   }
 
   .loop-badge.is-ghosted {

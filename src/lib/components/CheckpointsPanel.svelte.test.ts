@@ -1071,8 +1071,17 @@ describe('CheckpointsPanel', () => {
 
     const btn = target.querySelector<HTMLButtonElement>('.loop-section-btn')!;
     expect(btn.disabled).toBe(true);
+    expect(btn.title).toBe('Section is shorter than the minimum loop span');
     btn.click();
     flushSync();
     expect(onLoopSection).not.toHaveBeenCalled();
+  });
+
+  it('disables Loop section with an offline tooltip when onLoopSection is unavailable', () => {
+    mountPanel({ activeCheckpointId: 'cp2', onLoopSection: undefined });
+
+    const btn = target.querySelector<HTMLButtonElement>('.loop-section-btn')!;
+    expect(btn.disabled).toBe(true);
+    expect(btn.title).toBe('Audio unavailable while offline');
   });
 });

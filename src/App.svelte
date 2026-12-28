@@ -1573,8 +1573,10 @@
             onDeleteCheckpoint={(checkpointId) =>
               workspace.handleDeleteCheckpoint(checkpointId)}
             onToggleBeatGrid={handleToggleBeatGrid}
-            onLoopSection={(startMs, endMs) =>
-              void handleSetLoopBounds(startMs, endMs).catch(() => {})}
+            onLoopSection={isTrackReady
+              ? (startMs, endMs) =>
+                  void handleSetLoopBounds(startMs, endMs).catch(() => {})
+              : undefined}
           />
         {/if}
       </div>
