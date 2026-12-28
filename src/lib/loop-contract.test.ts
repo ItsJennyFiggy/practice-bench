@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { resolveActiveCheckpointBaseBpm, validBpm } from './loop-contract';
+import type { Checkpoint } from './api';
+import {
+  resolveActiveCheckpointBaseBpm,
+  resolveLoopBpm,
+  validBpm,
+} from './loop-contract';
 
 describe('validBpm', () => {
   it.each([
@@ -59,5 +64,38 @@ describe('resolveActiveCheckpointBaseBpm', () => {
     expect(
       resolveActiveCheckpointBaseBpm(positionMs, trackDefaultBpm, checkpoints),
     ).toBe(expected);
+  });
+});
+
+describe('resolveLoopBpm vs resolveActiveCheckpointBaseBpm', () => {
+  const checkpoints: Checkpoint[] = [
+    {
+      id: 'c1',
+      track_id: 't1',
+      name: 'Intro',
+      timestamp_ms: 5_000,
+      bpm_override: 100,
+      count_in_beats: 0,
+      cue_during_playback: false,
+      sort_order: 0,
+    },
+    {
+      id: 'c2',
+      track_id: 't1',
+      name: 'Verse',
+      timestamp_ms: 15_000,
+      bpm_override: null,
+      count_in_beats: 0,
+      cue_during_playback: false,
+      sort_order: 1,
+    },
+  ];
+
+  it('carries forward the last override and falls back to 120 in resolveLoopBpm while resolveActiveCheckpointBaseBpm stays per-checkpoint and falls back to null', () => {
+    expect(resolveLoopBpm(15_000, 112, checkpoints)).toBe(100);
+    expect(resolveActiveCheckpointBaseBpm(15_000, 112, checkpoints)).toBe(112);
+
+    expect(resolveLoopBpm(0, null, checkpoints)).toBe(120);
+    expect(resolveActiveCheckpointBaseBpm(0, null, checkpoints)).toBeNull();
   });
 });

@@ -193,11 +193,13 @@
   let isPlaying = $derived(playback.isPlaying);
   let positionMs = $derived(playback.positionMs);
   let transportBaseBpm = $derived(
-    resolveActiveCheckpointBaseBpm(
-      positionMs,
-      activeTrack?.default_bpm ?? null,
-      checkpoints,
-    ),
+    activeTrack
+      ? resolveActiveCheckpointBaseBpm(
+          positionMs,
+          activeTrack.default_bpm,
+          checkpoints.filter((cp) => cp.track_id === activeTrack.id),
+        )
+      : null,
   );
   let durationMs = $derived(playback.durationMs);
   let loopBounds = $derived<LoopBounds | null>(

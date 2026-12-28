@@ -1,6 +1,7 @@
 import contract from '../../shared/playback-dsp-contract.json';
 import type { PlaybackDspParams, Track } from './api';
 import { clampNumeric } from './format';
+import { validBpm } from './loop-contract';
 
 export const MIN_TEMPO_RATIO: number = contract.minTempoRatio;
 export const MAX_TEMPO_RATIO: number = contract.maxTempoRatio;
@@ -96,8 +97,9 @@ export function formatTempoLabel(
   const pct = Math.round(
     clampNumeric(tempoRatio, MIN_TEMPO_RATIO, MAX_TEMPO_RATIO) * 100,
   );
-  if (baseBpm !== null && Number.isFinite(baseBpm) && baseBpm > 0) {
-    const derivedBpm = Math.round((baseBpm * pct) / 100);
+  const valid = validBpm(baseBpm);
+  if (valid !== null) {
+    const derivedBpm = Math.round((valid * pct) / 100);
     return `${pct}% · ${derivedBpm} BPM`;
   }
   return `${pct}%`;

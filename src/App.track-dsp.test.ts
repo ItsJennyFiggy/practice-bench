@@ -254,12 +254,14 @@ describe('App per-track tempo and pitch DSP', () => {
           ...makeCheckpoint('c1', 't1', 0),
           name: 'Intro',
           bpm_override: 100,
+          count_in_beats: 0,
           sort_order: 0,
         },
         {
           ...makeCheckpoint('c2', 't1', 30_000),
           name: 'Chorus',
           bpm_override: null,
+          count_in_beats: 0,
           sort_order: 1,
         },
       ],
@@ -286,12 +288,14 @@ describe('App per-track tempo and pitch DSP', () => {
           ...makeCheckpoint('c1', 't1', 0),
           name: 'Intro',
           bpm_override: 100,
+          count_in_beats: 0,
           sort_order: 0,
         },
         {
           ...makeCheckpoint('c2', 't1', 30_000),
           name: 'Chorus',
           bpm_override: null,
+          count_in_beats: 0,
           sort_order: 1,
         },
       ],
@@ -316,6 +320,59 @@ describe('App per-track tempo and pitch DSP', () => {
     });
   });
 
+  it('falls back to the track default BPM during negative pre-roll before a 0:00 checkpoint', async () => {
+    mountLibraryWithCheckpoints(
+      {
+        ...makeTrack('t1', 's1', 'Take 1'),
+        default_bpm: 112,
+        tempo_ratio: 0.5,
+      },
+      [
+        {
+          ...makeCheckpoint('c1', 't1', 0),
+          name: 'Intro',
+          bpm_override: 100,
+          count_in_beats: 4,
+          sort_order: 0,
+        },
+        {
+          ...makeCheckpoint('c2', 't1', 30_000),
+          name: 'Chorus',
+          bpm_override: 140,
+          count_in_beats: 0,
+          sort_order: 1,
+        },
+      ],
+    );
+
+    await vi.waitFor(() => {
+      expect(
+        target
+          .querySelector('[aria-label="Tempo percentage"]')
+          ?.textContent?.trim(),
+      ).toBe('50% · 50 BPM');
+    });
+
+    clickCheckpointRow('Chorus');
+    await vi.waitFor(() => {
+      expect(
+        target
+          .querySelector('[aria-label="Tempo percentage"]')
+          ?.textContent?.trim(),
+      ).toBe('50% · 70 BPM');
+    });
+
+    // Jumping back to Intro with count_in_beats: 4 lands at -2400 ms (before 0:00).
+    clickCheckpointRow('Intro');
+    await vi.waitFor(() => {
+      expect(
+        target
+          .querySelector('[aria-label="Tempo percentage"]')
+          ?.textContent?.trim(),
+      ).toBe('50% · 56 BPM');
+    });
+  });
+
   it('shows tempo percentage only when neither checkpoint override nor track default BPM is set', async () => {
     mountLibraryWithCheckpoints(
       {
@@ -328,6 +385,7 @@ describe('App per-track tempo and pitch DSP', () => {
           ...makeCheckpoint('c1', 't1', 0),
           name: 'Intro',
           bpm_override: null,
+          count_in_beats: 0,
           sort_order: 0,
         },
       ],
@@ -354,6 +412,7 @@ describe('App per-track tempo and pitch DSP', () => {
           ...makeCheckpoint('c1', 't1', 0),
           name: 'Intro',
           bpm_override: 100,
+          count_in_beats: 0,
           sort_order: 0,
         },
       ],
@@ -436,12 +495,14 @@ describe('App per-track tempo and pitch DSP', () => {
           ...makeCheckpoint('c1', 't1', 0),
           name: 'Intro',
           bpm_override: 100,
+          count_in_beats: 0,
           sort_order: 0,
         },
         {
           ...makeCheckpoint('c2', 't1', 20_000),
           name: 'Bridge',
           bpm_override: 140,
+          count_in_beats: 0,
           sort_order: 1,
         },
       ],
