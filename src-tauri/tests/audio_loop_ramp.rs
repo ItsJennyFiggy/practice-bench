@@ -444,105 +444,350 @@ fn toggling_loop_never_auto_starts_playback_and_disabling_preserves_bounds_and_d
     assert_eq!(rearmed.speed_ramp.current_pass, 1);
 }
 
-#[test]
-fn checkpoint_jump_outside_loop_disarms_loop_and_ramp_while_jump_inside_keeps_them_armed() {
-    let mut session = PlaybackSession::new(48_000, 1).expect("session");
-    let mut cp_inside = checkpoint("cp-in", 2_000, None);
-    cp_inside.count_in_beats = 2; // lands at 1_000 ms pre-roll while target is 2_000 ms inside [2_000, 5_000]
-    let cp_outside = checkpoint("cp-out", 7_000, None);
+fn render_session_frames(session: &PlaybackSession, frames: usize) {
+    let mut out = vec![0.0_f32; frames];
     session
-        .load_decoded_track(
-            "track-1".to_string(),
-            decoded_const(48_000, 10_000, 0.3),
-            Some(120.0),
-            vec![cp_inside, cp_outside],
-            8,
-        )
-        .expect("load");
-
-    session.set_loop_bounds(2_000, 5_000).expect("bounds");
-    session.set_speed_ramp(true, None).expect("arm ramp");
-
-    // Jumping to a checkpoint inside [2_000, 5_000] (even with pre-roll < 2_000) keeps loop + ramp armed.
-    let jumped_in = session.jump_to_checkpoint("cp-in").expect("jump inside");
-    assert_eq!(jumped_in.position_ms, 1_000);
-    assert!(jumped_in.loop_state.enabled);
-    assert!(jumped_in.speed_ramp.enabled);
-
-    // Jumping to a checkpoint outside [2_000, 5_000] disarms loop & ramp while preserving bounds.
-    let jumped_out = session.jump_to_checkpoint("cp-out").expect("jump outside");
-    assert_eq!(jumped_out.position_ms, 7_000);
-    assert!(!jumped_out.loop_state.enabled);
-    assert!(!jumped_out.speed_ramp.enabled);
-    assert_eq!(
-        jumped_out.loop_state.bounds,
-        Some(LoopBounds {
-            start_ms: 2_000,
-            end_ms: 5_000,
-        })
-    );
+        .renderer()
+        .lock()
+        .expect("renderer")
+        .render_interleaved(&mut out);
 }
 
-#[test]
-fn plain_seek_outside_loop_disarms_loop_and_ramp_while_seek_inside_keeps_them_armed() {
+fn seamless_loop_session(
+    duration_ms: u64,
+    checkpoints: Vec<CheckpointMarker>,
+    bounds: LoopBounds,
+) -> PlaybackSession {
     let sr = 1_000_u32;
     let mut session = PlaybackSession::new(sr, 1).expect("session");
     session
         .load_decoded_track(
             "track-1".to_string(),
-            decoded_const(sr, 10_000, 0.3),
+            decoded_const(sr, duration_ms, 0.3),
             Some(120.0),
-            vec![],
+            checkpoints,
             8,
         )
         .expect("load");
+    session
+        .set_loop_bounds(bounds.start_ms, bounds.end_ms)
+        .expect("bounds");
+    session
+        .set_loop_config(
+            true,
+            Some(LoopSettings {
+                repeat_mode: LoopRepeatMode::Seamless,
+                ..LoopSettings::default()
+            }),
+        )
+        .expect("loop config");
+    session
+}
+
+#[test]
+fn seeking_or_jumping_before_loop_start_keeps_loop_and_ramp_armed_and_wraps_at_loop_end() {
+    let mut cp_early = checkpoint("cp-early", 500, None);
+    cp_early.count_in_beats = 4; // 2_000 ms pre-roll at 120 BPM -> lands at -1_500 ms
+    let cp_before = checkpoint("cp-before", 1_000, None);
+    let bounds = LoopBounds {
+        start_ms: 2_000,
+        end_ms: 3_000,
+    };
+    let mut session =
+        seamless_loop_session(6_000, vec![cp_early.clone(), cp_before.clone()], bounds);
+    session
+        .set_speed_ramp(
+            true,
+            Some(SpeedRampConfig {
+                start_ratio: 0.5,
+                target_ratio: 1.0,
+                step_ratio: 0.5,
+                repeats_per_step: 1,
+                bump_mode: LoopRepeatMode::Seamless,
+                completion_mode: RampCompletionMode::HoldTempo,
+            }),
+        )
+        .expect("arm ramp");
+
+    // 1. Plain seek before A keeps both Loop A-B and Speed Ramp armed, plays into [A, B], and wraps.
+    let seeked = session.seek_ms(1_500).expect("seek before A");
+    assert_eq!(seeked.position_ms, 1_500);
+    assert!(seeked.loop_state.enabled && seeked.speed_ramp.enabled);
+    assert_eq!(seeked.loop_state.bounds, Some(bounds));
+
+    session.set_playing(true).expect("play");
+    // 1_500 ms source (1_500 -> 3_000) at 0.5x = 3_000 frames -> wraps to 2_000 at 1.0x, +200 = 2_200.
+    render_session_frames(&session, 3_200);
+    let wrapped = session.snapshot().expect("snap");
+    assert!(wrapped.is_playing && wrapped.loop_state.enabled && wrapped.speed_ramp.enabled);
+    assert_eq!(wrapped.speed_ramp.current_pass, 2);
+    assert_eq!(wrapped.tempo_ratio, 1.0);
+    assert_eq!(wrapped.position_ms, 2_200);
+
+    // 2. Checkpoint jump before A (including negative pre-roll clamped to 0ms by sync_markers)
+    // keeps both Loop A-B and Speed Ramp armed and still wraps at B.
+    session.set_playing(false).expect("pause");
+    session.set_speed_ramp(true, None).expect("re-arm ramp");
+    let jumped_early = session.jump_to_checkpoint("cp-early").expect("jump early");
+    assert_eq!(jumped_early.position_ms, -1_500);
+    assert!(jumped_early.loop_state.enabled && jumped_early.speed_ramp.enabled);
+
+    let synced = session
+        .sync_markers(Some(120.0), vec![cp_early, cp_before])
+        .expect("sync markers");
+    assert_eq!(synced.position_ms, 0);
+    assert!(synced.loop_state.enabled && synced.speed_ramp.enabled);
+
+    let jumped_before = session
+        .jump_to_checkpoint("cp-before")
+        .expect("jump before");
+    assert_eq!(jumped_before.position_ms, 1_000);
+    assert!(jumped_before.loop_state.enabled && jumped_before.speed_ramp.enabled);
+    session.set_playing(true).expect("play from cp-before");
+    // 2_000 ms source (1_000 -> 3_000) at 0.5x = 4_000 frames -> wraps to 2_000 at 1.0x, +100 = 2_100.
+    render_session_frames(&session, 4_100);
+    let wrapped2 = session.snapshot().expect("snap");
+    assert_eq!(wrapped2.speed_ramp.current_pass, 2);
+    assert_eq!(wrapped2.position_ms, 2_100);
+}
+
+#[test]
+fn seeking_or_jumping_inside_loop_bounds_keeps_loop_and_ramp_armed_and_wraps_normally() {
+    let mut cp_inside = checkpoint("cp-in", 2_000, None);
+    cp_inside.count_in_beats = 2; // lands at 1_000 ms pre-roll while target is 2_000 ms inside [2_000, 5_000]
     let bounds = LoopBounds {
         start_ms: 2_000,
         end_ms: 5_000,
     };
+    let mut session = seamless_loop_session(10_000, vec![cp_inside], bounds);
     session
-        .set_loop_bounds(bounds.start_ms, bounds.end_ms)
-        .expect("bounds");
-    session.set_speed_ramp(true, None).expect("arm ramp");
+        .set_speed_ramp(
+            true,
+            Some(SpeedRampConfig {
+                start_ratio: 1.0,
+                target_ratio: 1.25,
+                step_ratio: 0.25,
+                repeats_per_step: 1,
+                bump_mode: LoopRepeatMode::Seamless,
+                completion_mode: RampCompletionMode::HoldTempo,
+            }),
+        )
+        .expect("arm ramp");
 
-    // Seeking to start_ms, middle, or end_ms keeps loop and Speed Ramp armed.
     for inside_ms in [2_000, 3_500, 5_000] {
         let snap = session.seek_ms(inside_ms).expect("seek inside");
         assert_eq!(snap.position_ms, inside_ms as i64);
-        assert!(snap.loop_state.enabled);
-        assert!(snap.speed_ramp.enabled);
+        assert!(snap.loop_state.enabled && snap.speed_ramp.enabled);
         assert_eq!(snap.loop_state.bounds, Some(bounds));
     }
 
-    // Seeking before start_ms disarms loop & ramp while preserving bounds.
-    let before = session.seek_ms(1_999).expect("seek before start");
-    assert_eq!(before.position_ms, 1_999);
-    assert!(!before.loop_state.enabled);
-    assert!(!before.speed_ramp.enabled);
-    assert_eq!(before.loop_state.bounds, Some(bounds));
+    let jumped_in = session.jump_to_checkpoint("cp-in").expect("jump inside");
+    assert_eq!(jumped_in.position_ms, 1_000);
+    assert!(jumped_in.loop_state.enabled && jumped_in.speed_ramp.enabled);
 
-    // Re-arm and seek past end_ms: disarms loop & ramp while preserving bounds,
-    // and starting playback advances forward instead of wrapping back to start_ms.
-    session.set_speed_ramp(true, None).expect("re-arm ramp");
-    let after = session.seek_ms(6_000).expect("seek past end");
-    assert_eq!(after.position_ms, 6_000);
-    assert!(!after.loop_state.enabled);
-    assert!(!after.speed_ramp.enabled);
+    session.seek_ms(4_800).expect("seek near B");
+    session.set_playing(true).expect("play");
+    // 200 frames at 1.0x -> hits 5_000, bumps to 1.25x and wraps to 2_000; 200 more frames -> 2_250 ms.
+    render_session_frames(&session, 400);
+    let wrapped = session.snapshot().expect("snap");
+    assert!(wrapped.loop_state.enabled && wrapped.speed_ramp.enabled);
+    assert_eq!(wrapped.speed_ramp.current_pass, 2);
+    assert_eq!(wrapped.tempo_ratio, 1.25);
+    assert_eq!(wrapped.position_ms, 2_250);
+}
+
+#[test]
+fn seeking_or_jumping_past_loop_end_keeps_loop_enabled_disarms_ramp_and_plays_freely_until_returning()
+ {
+    let mut cp_past_with_preroll = checkpoint("cp-past-ci", 5_500, None);
+    cp_past_with_preroll.count_in_beats = 2; // 1_000 ms pre-roll at 120 BPM -> lands at 4_500 ms <= B (5_000)
+    let cp_past = checkpoint("cp-past", 7_000, None);
+    let bounds = LoopBounds {
+        start_ms: 2_000,
+        end_ms: 5_000,
+    };
+    let mut session = seamless_loop_session(8_000, vec![cp_past_with_preroll, cp_past], bounds);
+    session.set_speed_ramp(true, None).expect("arm ramp");
+
+    // 1. Plain seek strictly past B keeps loop_enabled = true and bounds, disarms Speed Ramp,
+    // and plays freely to track end without snapping back to A.
+    let after = session.seek_ms(5_001).expect("seek past B");
+    assert_eq!(after.position_ms, 5_001);
+    assert!(after.loop_state.enabled && !after.speed_ramp.enabled);
     assert_eq!(after.loop_state.bounds, Some(bounds));
 
     session
         .set_playback_dsp(PlaybackDspParams::default())
         .expect("reset tempo");
     session.set_playing(true).expect("play");
-    let mut out = vec![0.0_f32; 500];
+    render_session_frames(&session, 3_500);
+    let at_end = session.snapshot().expect("snap");
+    assert!(!at_end.is_playing);
+    assert_eq!(at_end.position_ms, 8_000);
+    assert!(at_end.loop_state.enabled);
+    assert_eq!(at_end.loop_state.bounds, Some(bounds));
+
+    // 2. Checkpoint jump past B whose count-in pre-roll lands <= B evaluates the destination
+    // checkpoint timestamp (> B): disarms Speed Ramp, keeps loop_enabled = true, and plays
+    // cleanly through B into the checkpoint and past it without wrapping back to A.
+    session.set_speed_ramp(true, None).expect("re-arm ramp");
+    let jumped_ci = session
+        .jump_to_checkpoint("cp-past-ci")
+        .expect("jump past B with pre-roll");
+    assert_eq!(jumped_ci.position_ms, 4_500);
+    assert!(jumped_ci.loop_state.enabled && !jumped_ci.speed_ramp.enabled);
+    assert_eq!(jumped_ci.loop_state.bounds, Some(bounds));
+
     session
-        .renderer()
-        .lock()
-        .expect("renderer")
-        .render_interleaved(&mut out);
-    let played = session.snapshot().expect("snap");
-    assert!(played.is_playing);
-    assert_eq!(played.position_ms, 6_500);
+        .set_playback_dsp(PlaybackDspParams::default())
+        .expect("reset tempo");
+    session.set_playing(true).expect("play count-in past B");
+    render_session_frames(&session, 1_500);
+    let freely_past = session.snapshot().expect("snap");
+    assert!(freely_past.is_playing && freely_past.loop_state.enabled);
+    assert_eq!(freely_past.position_ms, 6_000);
+
+    // 3. Updating loop settings while playing freely past B does not snap back to A.
+    session
+        .set_loop_config(
+            true,
+            Some(LoopSettings {
+                repeat_mode: LoopRepeatMode::Gap,
+                gap_ms: 1_000,
+                count_in_beats: 4,
+            }),
+        )
+        .expect("update settings past B");
+    render_session_frames(&session, 500);
+    assert_eq!(session.snapshot().expect("snap").position_ms, 6_500);
+
+    // 4. Seeking back <= B resumes looping [A, B] cleanly.
+    session
+        .set_loop_config(
+            true,
+            Some(LoopSettings {
+                repeat_mode: LoopRepeatMode::Seamless,
+                ..LoopSettings::default()
+            }),
+        )
+        .expect("seamless");
+    session.seek_ms(4_800).expect("seek back <= B");
+    render_session_frames(&session, 300);
+    let resumed_loop = session.snapshot().expect("snap");
+    assert!(resumed_loop.is_playing && resumed_loop.loop_state.enabled);
+    assert_eq!(resumed_loop.position_ms, 2_100);
+
+    // 5. Arming Speed Ramp while paused past B repositions to A and resumes looping.
+    session.set_playing(false).expect("pause");
+    let jumped_past = session.jump_to_checkpoint("cp-past").expect("jump past B");
+    assert_eq!(jumped_past.position_ms, 7_000);
+    assert!(jumped_past.loop_state.enabled && !jumped_past.speed_ramp.enabled);
+    let rearmed = session
+        .set_speed_ramp(
+            true,
+            Some(SpeedRampConfig {
+                start_ratio: 1.0,
+                target_ratio: 1.25,
+                step_ratio: 0.25,
+                repeats_per_step: 1,
+                bump_mode: LoopRepeatMode::Seamless,
+                completion_mode: RampCompletionMode::HoldTempo,
+            }),
+        )
+        .expect("re-arm ramp from past B");
+    assert_eq!(rearmed.position_ms, 2_000);
+    assert!(rearmed.loop_state.enabled && rearmed.speed_ramp.enabled);
+    session.seek_ms(4_900).expect("seek near B");
+    session.set_playing(true).expect("play");
+    render_session_frames(&session, 200);
+    let ramped = session.snapshot().expect("snap");
+    assert_eq!(ramped.speed_ramp.current_pass, 2);
+    assert_eq!(ramped.position_ms, 2_125);
+}
+
+#[test]
+fn fast_tempo_playback_reaching_loop_end_still_wraps_without_escaping_loop() {
+    let sr = 48_000_u32;
+    let mut renderer = PlaybackRenderer::new(sr, 1).expect("renderer");
+    renderer.load_track(sine_track(sr, 4_000, 440.0, 0.6));
+    renderer
+        .set_playback_dsp(PlaybackDspParams {
+            tempo_ratio: MAX_TEMPO_RATIO,
+            pitch_semitones: 0,
+            fine_tune_cents: 0,
+        })
+        .expect("set 1.5x tempo");
+    renderer
+        .set_loop_bounds(LoopBounds {
+            start_ms: 1_000,
+            end_ms: 1_500,
+        })
+        .expect("bounds");
+    renderer
+        .set_loop_config(
+            true,
+            Some(LoopSettings {
+                repeat_mode: LoopRepeatMode::Seamless,
+                ..LoopSettings::default()
+            }),
+        )
+        .expect("enable loop");
+    renderer.seek_ms(1_450);
+    renderer.set_playing(true);
+
+    // Render 2.0 seconds of wall-clock audio at 1.5x (3.0 seconds of source = 6 full 500 ms passes)
+    // in small chunks so fractional frame advances cross end_frame repeatedly.
+    let mut chunk = vec![0.0_f32; 512];
+    for _ in 0..188 {
+        renderer.render_interleaved(&mut chunk);
+        assert!(renderer.is_playing());
+        let pos = renderer.position_ms();
+        assert!(
+            (1_000..=1_500).contains(&pos),
+            "1.5x playback escaped loop bounds [1000, 1500] at {pos} ms"
+        );
+    }
+    assert!(renderer.loop_enabled());
+}
+
+#[test]
+fn only_explicit_loop_disable_or_clear_bounds_disarms_loop_ab() {
+    let bounds = LoopBounds {
+        start_ms: 2_000,
+        end_ms: 5_000,
+    };
+    let mut session = seamless_loop_session(
+        10_000,
+        vec![
+            checkpoint("cp-before", 500, None),
+            checkpoint("cp-inside", 3_000, None),
+            checkpoint("cp-after", 7_000, None),
+        ],
+        bounds,
+    );
+
+    // Seeking or jumping anywhere on the timeline never disarms Loop A-B.
+    for pos in [0, 1_999, 2_000, 3_500, 5_000, 5_001, 9_500] {
+        let snap = session.seek_ms(pos).expect("seek");
+        assert!(snap.loop_state.enabled, "seek({pos}) disarmed loop");
+        assert_eq!(snap.loop_state.bounds, Some(bounds));
+    }
+    for cp_id in ["cp-before", "cp-inside", "cp-after"] {
+        let snap = session.jump_to_checkpoint(cp_id).expect("jump");
+        assert!(snap.loop_state.enabled, "jump({cp_id}) disarmed loop");
+        assert_eq!(snap.loop_state.bounds, Some(bounds));
+    }
+
+    // Explicit disable disarms Loop A-B while preserving bounds.
+    let disabled = session.set_loop_config(false, None).expect("disable");
+    assert!(!disabled.loop_state.enabled);
+    assert_eq!(disabled.loop_state.bounds, Some(bounds));
+
+    // Explicit clear_loop_bounds disarms Loop A-B and clears bounds.
+    session.set_loop_config(true, None).expect("re-enable");
+    let cleared = session.clear_loop_bounds().expect("clear");
+    assert!(!cleared.loop_state.enabled);
+    assert_eq!(cleared.loop_state.bounds, None);
 }
 
 #[test]

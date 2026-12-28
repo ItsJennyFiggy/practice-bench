@@ -138,6 +138,12 @@ export async function installTauriMock(
         Math.max(0, cfg.target_ratio - cfg.start_ratio - 1e-9) / cfg.step_ratio,
       ) + 2;
 
+    const applyLoopSeekPolicy = (): void => {
+      if (loopEnabled && loopBounds && positionMs > loopBounds.end_ms) {
+        rampEnabled = false;
+      }
+    };
+
     const snapshot = (): TransportSnapshot => {
       const steps = totalRampSteps(rampConfig);
       const passes = steps * rampConfig.repeats_per_step;
@@ -1147,6 +1153,7 @@ export async function installTauriMock(
             0,
             Math.min(TRACK_DURATION_MS, Number(args.positionMs) || 0),
           );
+          applyLoopSeekPolicy();
           return snapshot();
         case 'jump_to_checkpoint': {
           const cp = checkpoints.find(
@@ -1154,6 +1161,7 @@ export async function installTauriMock(
           );
           if (cp) {
             positionMs = cp.timestamp_ms;
+            applyLoopSeekPolicy();
           }
           return snapshot();
         }
@@ -1165,6 +1173,7 @@ export async function installTauriMock(
               .find((cp) => cp.timestamp_ms <= positionMs);
             if (active) {
               positionMs = active.timestamp_ms;
+              applyLoopSeekPolicy();
             }
           }
           return snapshot();
@@ -1177,6 +1186,7 @@ export async function installTauriMock(
               .find((cp) => cp.timestamp_ms < positionMs);
             if (prev) {
               positionMs = prev.timestamp_ms;
+              applyLoopSeekPolicy();
             }
           }
           return snapshot();
@@ -1187,6 +1197,7 @@ export async function installTauriMock(
             const next = list.find((cp) => cp.timestamp_ms > positionMs);
             if (next) {
               positionMs = next.timestamp_ms;
+              applyLoopSeekPolicy();
             }
           }
           return snapshot();

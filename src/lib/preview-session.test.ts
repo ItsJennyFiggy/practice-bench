@@ -240,4 +240,65 @@ describe('PreviewSession', () => {
     expect(session.defaultTrackVolume).toBe(initialDefaultTrack);
     expect(session.defaultCueVolume).toBe(initialDefaultCue);
   });
+
+  it('keeps Loop A-B sticky across seeks and disarms Speed Ramp only when seeking or jumping past loop end', () => {
+    const session = createPreviewSession('workstation');
+    const sortedCps = [...session.checkpoints].sort(
+      (a, b) => a.timestamp_ms - b.timestamp_ms,
+    );
+    expect(sortedCps.length).toBeGreaterThanOrEqual(3);
+    const beforeCp = sortedCps[0];
+    const insideCp = sortedCps[1];
+    const afterCp = sortedCps[sortedCps.length - 1];
+    const bounds = {
+      start_ms: insideCp.timestamp_ms,
+      end_ms: insideCp.timestamp_ms + 5_000,
+    };
+    expect(beforeCp.timestamp_ms).toBeLessThan(bounds.start_ms);
+    expect(afterCp.timestamp_ms).toBeGreaterThan(bounds.end_ms);
+
+    session.setLoopBounds(bounds.start_ms, bounds.end_ms);
+    session.setSpeedRampEnabled(true);
+    expect(session.loopEnabled).toBe(true);
+    expect(session.speedRamp.enabled).toBe(true);
+
+    // Seeking or jumping before A or at/within [A, B] keeps both armed.
+    session.seek(beforeCp.timestamp_ms);
+    expect(session.loopEnabled).toBe(true);
+    expect(session.speedRamp.enabled).toBe(true);
+
+    session.seek(bounds.end_ms);
+    expect(session.loopEnabled).toBe(true);
+    expect(session.speedRamp.enabled).toBe(true);
+
+    session.selectCheckpoint(beforeCp);
+    expect(session.loopEnabled).toBe(true);
+    expect(session.speedRamp.enabled).toBe(true);
+
+    // Seeking strictly past B keeps Loop A-B enabled and bounds intact while disarming Speed Ramp.
+    session.seek(bounds.end_ms + 1);
+    expect(session.loopEnabled).toBe(true);
+    expect(session.loopBounds).toEqual(bounds);
+    expect(session.speedRamp.enabled).toBe(false);
+
+    // Jumping to a checkpoint past B mirrors the same sticky policy.
+    session.setSpeedRampEnabled(true);
+    session.selectCheckpoint(afterCp);
+    expect(session.loopEnabled).toBe(true);
+    expect(session.loopBounds).toEqual(bounds);
+    expect(session.speedRamp.enabled).toBe(false);
+
+    // Explicit loop disable or clear bounds disarms both.
+    session.setSpeedRampEnabled(true);
+    session.setLoopEnabled(false);
+    expect(session.loopEnabled).toBe(false);
+    expect(session.speedRamp.enabled).toBe(false);
+    expect(session.loopBounds).toEqual(bounds);
+
+    session.setSpeedRampEnabled(true);
+    session.clearLoopBounds();
+    expect(session.loopEnabled).toBe(false);
+    expect(session.speedRamp.enabled).toBe(false);
+    expect(session.loopBounds).toBeNull();
+  });
 });

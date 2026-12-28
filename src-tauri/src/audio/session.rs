@@ -138,7 +138,6 @@ impl PlaybackSession {
             let live_ms = guard.position_ms();
             if live_ms < 0 {
                 transport.seek_ms(0);
-                disarm_loop_if_outside(&mut guard, 0);
                 guard.seek_ms(0);
             } else {
                 transport.seek_ms(u64::try_from(live_ms).unwrap_or(0));
@@ -178,8 +177,6 @@ impl PlaybackSession {
         let landed_ms = transport.position_ms();
         {
             let mut guard = self.lock_renderer()?;
-            let target_ms = u64::try_from(landed_ms).unwrap_or(0);
-            disarm_loop_if_outside(&mut guard, target_ms);
             guard.set_scheduled_clicks(&self.playback_cues);
             guard.seek_ms(landed_ms);
         }
@@ -360,10 +357,12 @@ impl PlaybackSession {
             return Ok(None);
         };
         let target_ms = u64::try_from(transport.effective_position_ms()).unwrap_or(0);
-        disarm_loop_if_outside(&mut guard, target_ms);
         let merged = merge_clicks(transport.active_count_in(), &self.playback_cues);
         guard.set_scheduled_clicks(&merged);
         guard.seek_ms(landing_ms);
+        // Evaluate sticky loop policy against the destination checkpoint timestamp (not pre-roll
+        // landing_ms) so a count-in before a checkpoint past B plays freely past B without wrapping.
+        guard.apply_loop_seek_policy(target_ms);
         let dsp = guard.playback_dsp();
         Ok(Some(TransportSnapshot {
             track_id: self.active_track_id.clone(),
@@ -390,15 +389,6 @@ fn lock_renderer_mutex(
     renderer
         .lock()
         .map_err(|_| AudioError::Output("audio renderer lock poisoned".to_string()))
-}
-
-fn disarm_loop_if_outside(guard: &mut PlaybackRenderer, target_ms: u64) {
-    if guard.loop_enabled()
-        && let Some(bounds) = guard.loop_bounds()
-        && !bounds.contains_ms(target_ms)
-    {
-        guard.disarm_loop_preserve_bounds();
-    }
 }
 
 fn merge_clicks(count_in: &[ScheduledClick], cues: &[ScheduledClick]) -> Vec<ScheduledClick> {
