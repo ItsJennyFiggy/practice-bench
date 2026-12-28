@@ -776,17 +776,19 @@
 
   /**
    * Sets loop bounds from any caller (waveform badge drag, checkpoint Loop
-   * section, I/O keys). Never starts playback and never changes the enabled
-   * flag; the session applies the new bounds to the current enabled state.
+   * section, I/O keys). Never starts playback and only enables Loop A–B when
+   * explicitly requested via `options.enable` (checkpoint Loop section).
    */
   async function handleSetLoopBounds(
     startMs: number,
     endMs: number,
+    options?: { enable?: boolean },
   ): Promise<void> {
     const clamped = clampLoopBounds(startMs, endMs, durationMs);
     if (!clamped) {
       return;
     }
+    const enable = options?.enable ?? false;
     const targetTrackId = activeTrack?.id ?? null;
     const next: LoopState = {
       bounds: clamped,
@@ -794,6 +796,9 @@
     };
     if (preview) {
       preview.setLoopBounds(clamped.start_ms, clamped.end_ms);
+      if (enable && !preview.loopEnabled) {
+        preview.setLoopEnabled(true);
+      }
       if (targetTrackId !== null) {
         await workspace.handleUpdateTrackLoop(
           toPersistedTrackLoop(targetTrackId, next),
@@ -801,14 +806,43 @@
       }
       return;
     }
-    loopSyncSeq += 1;
+    const seq = ++loopSyncSeq;
+    const persistPromise =
+      targetTrackId !== null ? persistTrackLoop(targetTrackId, next) : null;
+    if (enable) {
+      // Rust rejects set_loop_config(true) when loop_bounds is None, so wait
+      // for the bounds update to succeed before enabling. Re-check seq so a
+      // track switch, toggle, or clear during the await cannot be overridden.
+      // Pass both promises to Promise.all synchronously so a persistence
+      // rejection while setLoopBounds is still pending cannot go unhandled.
+      const applyBoundsAndEnable = async (): Promise<void> => {
+        await transport.setLoopBounds(clamped.start_ms, clamped.end_ms);
+        if (seq === loopSyncSeq && !transport.loopEnabled) {
+          await transport.setLoopConfig(true);
+        }
+      };
+      const ops: Promise<unknown>[] = [applyBoundsAndEnable()];
+      if (persistPromise) {
+        ops.push(persistPromise);
+      }
+      await Promise.all(ops);
+      return;
+    }
     const ops: Promise<unknown>[] = [
       transport.setLoopBounds(clamped.start_ms, clamped.end_ms),
     ];
-    if (targetTrackId !== null) {
-      ops.push(persistTrackLoop(targetTrackId, next));
+    if (persistPromise) {
+      ops.push(persistPromise);
     }
     await Promise.all(ops);
+  }
+
+  /**
+   * Loops a checkpoint section: sets A–B bounds and enables Loop A–B if off,
+   * without auto-starting playback.
+   */
+  function handleLoopSection(startMs: number, endMs: number): Promise<void> {
+    return handleSetLoopBounds(startMs, endMs, { enable: true });
   }
 
   async function handleClearLoopBounds(): Promise<void> {
@@ -1786,7 +1820,7 @@
             onToggleBeatGrid={handleToggleBeatGrid}
             onLoopSection={isTrackReady
               ? (startMs, endMs) =>
-                  void handleSetLoopBounds(startMs, endMs).catch(() => {})
+                  void handleLoopSection(startMs, endMs).catch(() => {})
               : undefined}
           />
           {#if speedRamp.enabled}
