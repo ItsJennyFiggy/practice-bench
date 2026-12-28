@@ -104,6 +104,42 @@ fn relink_track_updates_path_preserves_checkpoints_and_bumps_timestamps() {
 }
 
 #[test]
+fn relink_track_preserves_saved_dsp_overrides() {
+    let mut env = TestEnv::new();
+    let old_path = env.audio("dsp_old.wav", b"identical-dsp-audio");
+    let (_, track) = env
+        .store
+        .import_track_as_song(&old_path, Some("Etude"), None, None)
+        .expect("import");
+    env.store
+        .update_track_dsp(&track.id, Some(0.75), Some(-3), Some(20))
+        .expect("save dsp overrides");
+
+    let new_dir = TempDir::new().expect("moved dir");
+    let new_path = new_dir.path().join("dsp_moved.wav");
+    fs::rename(&old_path, &new_path).expect("move audio");
+
+    let offline = env.store.list_offline_tracks().expect("list offline");
+    assert_eq!(offline.len(), 1);
+    assert_eq!(offline[0].tempo_ratio, Some(0.75));
+    assert_eq!(offline[0].pitch_semitones, Some(-3));
+    assert_eq!(offline[0].fine_tune_cents, Some(20));
+
+    let relinked = env
+        .store
+        .relink_track(&track.id, &new_path, false)
+        .expect("relink");
+    assert_eq!(relinked.tempo_ratio, Some(0.75));
+    assert_eq!(relinked.pitch_semitones, Some(-3));
+    assert_eq!(relinked.fine_tune_cents, Some(20));
+
+    let persisted = env.store.get_track(&track.id).expect("persisted track");
+    assert_eq!(persisted.tempo_ratio, Some(0.75));
+    assert_eq!(persisted.pitch_semitones, Some(-3));
+    assert_eq!(persisted.fine_tune_cents, Some(20));
+}
+
+#[test]
 fn relink_track_rejects_mismatched_fingerprint_without_confirmation() {
     let mut env = TestEnv::new();
     let orig = env.audio("orig.wav", b"original-audio");

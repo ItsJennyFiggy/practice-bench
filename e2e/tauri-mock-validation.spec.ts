@@ -57,6 +57,9 @@ function seedSongWithTrack(): { song: Song; track: Track } {
     fingerprint: 'fp-seed-1',
     default_bpm: 120,
     volume_override: null,
+    tempo_ratio: null,
+    pitch_semitones: null,
+    fine_tune_cents: null,
     sort_order: 0,
     created_at: now,
     updated_at: now,
@@ -94,6 +97,74 @@ test('set_track_volume_override accepts boundary values and rejects out-of-range
     expect(result.ok, `expected ${rejected} to be rejected`).toBe(false);
     expect(result.error?.code).toBe('invalid_input');
   }
+});
+
+test('update_track_dsp accepts boundary values and rejects out-of-range, non-integer, or non-finite input', async ({
+  page,
+}) => {
+  const { track } = await installSeededMock(page);
+
+  for (const accepted of [
+    { tempoRatio: 0.3, pitchSemitones: -12, fineTuneCents: -50 },
+    { tempoRatio: 1.0, pitchSemitones: 0, fineTuneCents: 0 },
+    { tempoRatio: 1.5, pitchSemitones: 12, fineTuneCents: 50 },
+    { tempoRatio: null, pitchSemitones: null, fineTuneCents: null },
+  ]) {
+    const result = await invokeMock(page, 'update_track_dsp', {
+      trackId: track.id,
+      ...accepted,
+    });
+    expect(
+      result.ok,
+      `expected ${JSON.stringify(accepted)} to be accepted`,
+    ).toBe(true);
+    const updated = result.value as Track;
+    expect(updated.tempo_ratio).toBe(accepted.tempoRatio);
+    expect(updated.pitch_semitones).toBe(accepted.pitchSemitones);
+    expect(updated.fine_tune_cents).toBe(accepted.fineTuneCents);
+  }
+
+  const seeded = await invokeMock(page, 'update_track_dsp', {
+    trackId: track.id,
+    tempoRatio: 0.8,
+    pitchSemitones: -2,
+    fineTuneCents: 15,
+  });
+  expect(seeded.ok).toBe(true);
+
+  for (const rejected of [
+    { tempoRatio: 0.29, pitchSemitones: null, fineTuneCents: null },
+    { tempoRatio: 1.51, pitchSemitones: null, fineTuneCents: null },
+    { tempoRatio: Number.NaN, pitchSemitones: null, fineTuneCents: null },
+    {
+      tempoRatio: Number.POSITIVE_INFINITY,
+      pitchSemitones: null,
+      fineTuneCents: null,
+    },
+    { tempoRatio: null, pitchSemitones: -13, fineTuneCents: null },
+    { tempoRatio: null, pitchSemitones: 13, fineTuneCents: null },
+    { tempoRatio: null, pitchSemitones: 1.5, fineTuneCents: null },
+    { tempoRatio: null, pitchSemitones: null, fineTuneCents: -51 },
+    { tempoRatio: null, pitchSemitones: null, fineTuneCents: 51 },
+    { tempoRatio: null, pitchSemitones: null, fineTuneCents: 0.5 },
+  ]) {
+    const result = await invokeMock(page, 'update_track_dsp', {
+      trackId: track.id,
+      ...rejected,
+    });
+    expect(
+      result.ok,
+      `expected ${JSON.stringify(rejected)} to be rejected`,
+    ).toBe(false);
+    expect(result.error?.code).toBe('invalid_input');
+  }
+
+  const persisted = await invokeMock(page, 'get_track', { trackId: track.id });
+  expect(persisted.ok).toBe(true);
+  const current = persisted.value as Track;
+  expect(current.tempo_ratio).toBe(0.8);
+  expect(current.pitch_semitones).toBe(-2);
+  expect(current.fine_tune_cents).toBe(15);
 });
 
 test('set_track_default_bpm accepts positive finite values and rejects zero, negative, and non-finite input', async ({

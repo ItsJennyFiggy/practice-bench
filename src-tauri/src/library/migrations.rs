@@ -74,6 +74,14 @@ pub fn apply(conn: &mut Connection) -> Result<(), LibraryError> {
             "ALTER TABLE tracks ADD COLUMN volume_override REAL; PRAGMA user_version = 2;",
         )?;
     }
+    if version < 3 {
+        tx.execute_batch(
+            "ALTER TABLE tracks ADD COLUMN tempo_ratio REAL;
+             ALTER TABLE tracks ADD COLUMN pitch_semitones INTEGER;
+             ALTER TABLE tracks ADD COLUMN fine_tune_cents INTEGER;
+             PRAGMA user_version = 3;",
+        )?;
+    }
     tx.commit()?;
     Ok(())
 }

@@ -46,6 +46,9 @@ export interface Track {
   fingerprint: string;
   default_bpm: number | null;
   volume_override: number | null;
+  tempo_ratio: number | null;
+  pitch_semitones: number | null;
+  fine_tune_cents: number | null;
   sort_order: number;
   created_at: number;
   updated_at: number;
@@ -222,7 +225,7 @@ export function toAppError(error: unknown): AppError {
   return { code: 'internal', message: 'Unexpected error' };
 }
 
-// Library commands (25)
+// Library commands (26)
 
 export async function pickAudioFiles(
   options: { multiple?: boolean; title?: string } = {},
@@ -337,6 +340,20 @@ export function setTrackVolumeOverride(
   volumeOverride: number | null,
 ): Promise<Track> {
   return invoke('set_track_volume_override', { trackId, volumeOverride });
+}
+
+export function updateTrackDsp(params: {
+  trackId: string;
+  tempoRatio?: number | null;
+  pitchSemitones?: number | null;
+  fineTuneCents?: number | null;
+}): Promise<Track> {
+  return invoke('update_track_dsp', {
+    trackId: params.trackId,
+    tempoRatio: params.tempoRatio ?? null,
+    pitchSemitones: params.pitchSemitones ?? null,
+    fineTuneCents: params.fineTuneCents ?? null,
+  });
 }
 
 export function setActiveTrack(songId: string, trackId: string): Promise<Song> {

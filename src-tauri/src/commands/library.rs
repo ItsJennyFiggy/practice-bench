@@ -112,6 +112,19 @@ pub fn set_track_volume_override(
 }
 
 #[tauri::command(async)]
+pub fn update_track_dsp(
+    state: State<'_, AppState>,
+    track_id: String,
+    tempo_ratio: Option<f64>,
+    pitch_semitones: Option<i32>,
+    fine_tune_cents: Option<i32>,
+) -> Result<Track, AppError> {
+    state.with_library(|store| {
+        store.update_track_dsp(&track_id, tempo_ratio, pitch_semitones, fine_tune_cents)
+    })
+}
+
+#[tauri::command(async)]
 pub fn set_active_track(
     state: State<'_, AppState>,
     song_id: String,

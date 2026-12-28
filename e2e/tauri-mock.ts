@@ -216,6 +216,12 @@ export async function installTauriMock(
     const MAX_COUNT_IN_BEATS = 64;
     const MIN_CHORD_WINDOW_MS = 0;
     const MAX_CHORD_WINDOW_MS = 500;
+    const MIN_TEMPO_RATIO = 0.3;
+    const MAX_TEMPO_RATIO = 1.5;
+    const MIN_PITCH_SEMITONES = -12;
+    const MAX_PITCH_SEMITONES = 12;
+    const MIN_FINE_TUNE_CENTS = -50;
+    const MAX_FINE_TUNE_CENTS = 50;
 
     const invalidInput = (message: string): never => {
       throw { code: 'invalid_input', message };
@@ -263,6 +269,53 @@ export async function installTauriMock(
         return invalidInput('volume override must be between 0.0 and 1.0');
       }
       return Object.is(raw, -0) ? 0 : raw;
+    };
+
+    const validateOptionalTempoRatio = (raw: unknown): number | null => {
+      if (raw === null || raw === undefined) {
+        return null;
+      }
+      if (
+        typeof raw !== 'number' ||
+        !Number.isFinite(raw) ||
+        raw < MIN_TEMPO_RATIO ||
+        raw > MAX_TEMPO_RATIO
+      ) {
+        return invalidInput(
+          'tempo ratio must be finite and between 0.3 and 1.5',
+        );
+      }
+      return raw;
+    };
+
+    const validateOptionalPitchSemitones = (raw: unknown): number | null => {
+      if (raw === null || raw === undefined) {
+        return null;
+      }
+      if (
+        typeof raw !== 'number' ||
+        !Number.isInteger(raw) ||
+        raw < MIN_PITCH_SEMITONES ||
+        raw > MAX_PITCH_SEMITONES
+      ) {
+        return invalidInput('pitch semitones must be between -12 and 12');
+      }
+      return raw;
+    };
+
+    const validateOptionalFineTuneCents = (raw: unknown): number | null => {
+      if (raw === null || raw === undefined) {
+        return null;
+      }
+      if (
+        typeof raw !== 'number' ||
+        !Number.isInteger(raw) ||
+        raw < MIN_FINE_TUNE_CENTS ||
+        raw > MAX_FINE_TUNE_CENTS
+      ) {
+        return invalidInput('fine tune cents must be between -50 and 50');
+      }
+      return raw;
     };
 
     const validateCountInBeats = (raw: unknown): number => {
@@ -478,6 +531,9 @@ export async function installTauriMock(
             fingerprint: `fp-${trackId}`,
             default_bpm: defaultBpm,
             volume_override: null,
+            tempo_ratio: null,
+            pitch_semitones: null,
+            fine_tune_cents: null,
             sort_order: 0,
             created_at: now,
             updated_at: now,
@@ -507,6 +563,9 @@ export async function installTauriMock(
             fingerprint: `fp-${trackId}`,
             default_bpm: defaultBpm,
             volume_override: null,
+            tempo_ratio: null,
+            pitch_semitones: null,
+            fine_tune_cents: null,
             sort_order: existing.length,
             created_at: now,
             updated_at: now,
@@ -543,6 +602,21 @@ export async function installTauriMock(
           const normalized = validateVolumeOverride(args.volumeOverride);
           const track = requireTrack(String(args.trackId));
           track.volume_override = normalized;
+          track.updated_at = Date.now();
+          return { ...track };
+        }
+        case 'update_track_dsp': {
+          const tempoRatioVal = validateOptionalTempoRatio(args.tempoRatio);
+          const pitchSemitonesVal = validateOptionalPitchSemitones(
+            args.pitchSemitones,
+          );
+          const fineTuneCentsVal = validateOptionalFineTuneCents(
+            args.fineTuneCents,
+          );
+          const track = requireTrack(String(args.trackId));
+          track.tempo_ratio = tempoRatioVal;
+          track.pitch_semitones = pitchSemitonesVal;
+          track.fine_tune_cents = fineTuneCentsVal;
           track.updated_at = Date.now();
           return { ...track };
         }

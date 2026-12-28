@@ -68,6 +68,7 @@ pub fn run() {
             commands::library::rename_track,
             commands::library::set_track_default_bpm,
             commands::library::set_track_volume_override,
+            commands::library::update_track_dsp,
             commands::library::set_active_track,
             commands::library::move_track,
             commands::library::delete_track,
