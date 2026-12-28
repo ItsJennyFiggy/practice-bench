@@ -235,12 +235,6 @@ test('update_track_loop accepts boundary values, clears fields, and rejects inva
     { startMs: 1_000, endMs: 1_499, settings: null },
     { startMs: 2_000, endMs: 2_000, settings: null },
     { startMs: 2_000, endMs: 1_000, settings: null },
-    { startMs: -1, endMs: 1_000, settings: null },
-    {
-      startMs: null,
-      endMs: null,
-      settings: { repeat_mode: 'bogus', gap_ms: 1500, count_in_beats: 4 },
-    },
     {
       startMs: null,
       endMs: null,
@@ -271,6 +265,26 @@ test('update_track_loop accepts boundary values, clears fields, and rejects inva
       `expected ${JSON.stringify(rejected)} to be rejected`,
     ).toBe(false);
     expect(result.error?.code).toBe('invalid_input');
+  }
+
+  // Serde arg-deserialization rejections (negative u64, unknown enum string)
+  // surface as `internal` over real Tauri IPC, so assert rejection only.
+  for (const rejected of [
+    { startMs: -1, endMs: 1_000, settings: null },
+    {
+      startMs: null,
+      endMs: null,
+      settings: { repeat_mode: 'bogus', gap_ms: 1500, count_in_beats: 4 },
+    },
+  ]) {
+    const result = await invokeMock(page, 'update_track_loop', {
+      trackId: track.id,
+      ...rejected,
+    });
+    expect(
+      result.ok,
+      `expected ${JSON.stringify(rejected)} to be rejected`,
+    ).toBe(false);
   }
 
   const persisted = await invokeMock(page, 'get_track', { trackId: track.id });
@@ -347,12 +361,28 @@ test('update_track_speed_ramp accepts boundary configs, clears fields, and rejec
     { ...validSeed, target_ratio: 1.51 },
     { ...validSeed, start_ratio: 1.0, target_ratio: 1.0 },
     { ...validSeed, start_ratio: 1.1, target_ratio: 1.0 },
-    { ...validSeed, start_ratio: Number.NaN },
-    { ...validSeed, target_ratio: Number.POSITIVE_INFINITY },
     { ...validSeed, step_ratio: 0.009 },
     { ...validSeed, step_ratio: 0.51 },
     { ...validSeed, repeats_per_step: 0 },
     { ...validSeed, repeats_per_step: 21 },
+  ]) {
+    const result = await invokeMock(page, 'update_track_speed_ramp', {
+      trackId: track.id,
+      config: rejected,
+    });
+    expect(
+      result.ok,
+      `expected ${JSON.stringify(rejected)} to be rejected`,
+    ).toBe(false);
+    expect(result.error?.code).toBe('invalid_input');
+  }
+
+  // Serde arg-deserialization rejections (non-finite f64, fractional u32,
+  // unknown enum strings) surface as `internal` over real Tauri IPC, so
+  // assert rejection only.
+  for (const rejected of [
+    { ...validSeed, start_ratio: Number.NaN },
+    { ...validSeed, target_ratio: Number.POSITIVE_INFINITY },
     { ...validSeed, repeats_per_step: 2.5 },
     { ...validSeed, bump_mode: 'bogus' },
     { ...validSeed, completion_mode: 'bogus' },
@@ -365,7 +395,6 @@ test('update_track_speed_ramp accepts boundary configs, clears fields, and rejec
       result.ok,
       `expected ${JSON.stringify(rejected)} to be rejected`,
     ).toBe(false);
-    expect(result.error?.code).toBe('invalid_input');
   }
 
   const persisted = await invokeMock(page, 'get_track', { trackId: track.id });
