@@ -59,6 +59,7 @@ pub struct PlaybackRenderer {
     source_frame_pos: f64,
     stretcher_input_frame: i64,
     stretcher_primed: bool,
+    stretcher_prime_count: u64,
     stretcher: AudioStretcher,
     mixer: MixerSettings,
     click_sound: ClickSound,
@@ -91,6 +92,7 @@ impl PlaybackRenderer {
             source_frame_pos: 0.0,
             stretcher_input_frame: 0,
             stretcher_primed: false,
+            stretcher_prime_count: 0,
             stretcher,
             mixer: MixerSettings::default(),
             click_sound,
@@ -308,6 +310,7 @@ impl PlaybackRenderer {
         self.playback_epoch = self.playback_epoch.wrapping_add(1);
         if playing {
             if !self.is_playing {
+                self.preprime_stretcher_if_ready();
                 self.is_playing = true;
                 self.fading_out = false;
             }
@@ -334,6 +337,7 @@ impl PlaybackRenderer {
     /// Resumes playback after a device switch only if no state transition superseded `epoch`.
     pub fn finish_device_switch(&mut self, epoch: u64) {
         if self.playback_epoch == epoch && self.track.is_some() {
+            self.preprime_stretcher_if_ready();
             self.is_playing = true;
             self.fading_out = false;
         }
@@ -341,6 +345,10 @@ impl PlaybackRenderer {
 
     pub fn is_playing(&self) -> bool {
         self.is_playing
+    }
+
+    pub fn stretcher_prime_count(&self) -> u64 {
+        self.stretcher_prime_count
     }
 
     /// Seeks playback cursor in milliseconds (negative values represent pre-`0:00` count-in).
@@ -773,6 +781,17 @@ impl PlaybackRenderer {
         }
     }
 
+    fn preprime_stretcher_if_ready(&mut self) {
+        if !self.stretcher.is_bypass()
+            && !self.stretcher_primed
+            && self.track.is_some()
+            && self.source_frame_pos >= -POSITION_EPSILON
+            && self.loop_transition == LoopTransition::None
+        {
+            self.prime_stretcher_at_current_pos();
+        }
+    }
+
     fn prime_stretcher_at_current_pos(&mut self) {
         let target_pos = self.source_frame_pos.max(0.0);
         let tempo_ratio = self.stretcher.params().tempo_ratio;
@@ -789,6 +808,7 @@ impl PlaybackRenderer {
             self.stretcher_input_frame = 0;
         }
         self.stretcher_primed = true;
+        self.stretcher_prime_count = self.stretcher_prime_count.wrapping_add(1);
     }
 
     fn step_declick_gain(&mut self, ramp_step: f32) -> f32 {
@@ -1509,6 +1529,16 @@ fn open_output_stream_with_error_callback(
     })
 }
 
+/// Returns `true` when a CPAL stream error means the active stream can no longer deliver
+/// audio and must be invalidated. Transient or advisory notifications (`Xrun`,
+/// `DeviceChanged`, `RealtimeDenied`) leave the stream running and must not tear it down.
+pub fn is_fatal_stream_error(kind: cpal::ErrorKind) -> bool {
+    !matches!(
+        kind,
+        cpal::ErrorKind::Xrun | cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::RealtimeDenied
+    )
+}
+
 fn build_typed_stream<T>(
     device: &Device,
     config: &StreamConfig,
@@ -1539,8 +1569,10 @@ where
                     data.fill(T::EQUILIBRIUM);
                 }
             },
-            move |_err| {
-                on_error();
+            move |err| {
+                if is_fatal_stream_error(err.kind()) {
+                    on_error();
+                }
             },
             None,
         )

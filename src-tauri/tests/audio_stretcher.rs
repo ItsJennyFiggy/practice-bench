@@ -1,4 +1,5 @@
 use std::f32::consts::TAU;
+use std::time::{Duration, Instant};
 
 use practice_bench_lib::audio::{
     AudioStretcher, ClickSound, DEFAULT_FINE_TUNE_CENTS, DEFAULT_PITCH_SEMITONES,
@@ -871,4 +872,201 @@ fn bypass_dsp_transitions_apply_declick_ramp_and_live_dsp_updates_stay_continuou
     renderer.render_interleaved(&mut back_to_bypass);
     assert!(back_to_bypass[0].abs() < 1e-4);
     assert!(rms(&back_to_bypass[240..]) > 0.2);
+}
+
+fn channel_samples(interleaved: &[f32], channels: usize, ch: usize) -> Vec<f32> {
+    interleaved
+        .iter()
+        .skip(ch)
+        .step_by(channels)
+        .copied()
+        .collect()
+}
+
+#[test]
+fn stereo_48khz_tempo_70_and_pitch_plus_2st_advance_monotonically_with_expected_pitch() {
+    let sr = 48_000_u32;
+    let ch = 2_usize;
+    let chunk_frames = 512_usize;
+    let chunks = 64_usize; // ~682 ms wall-clock
+
+    let cases = [
+        (
+            "0.70x tempo",
+            PlaybackDspParams {
+                tempo_ratio: 0.70,
+                pitch_semitones: 0,
+                fine_tune_cents: 0,
+            },
+            440.0_f32,
+        ),
+        (
+            "+2 st pitch",
+            PlaybackDspParams {
+                tempo_ratio: 1.0,
+                pitch_semitones: 2,
+                fine_tune_cents: 0,
+            },
+            440.0 * 2.0_f32.powf(2.0 / 12.0),
+        ),
+    ];
+
+    for (label, params, expected_hz) in cases {
+        let mut renderer = PlaybackRenderer::new(sr, ch as u16).expect("renderer");
+        renderer.load_track(sine_track(sr, ch as u16, (sr * 4) as usize, 440.0, 0.6));
+        renderer.set_playback_dsp(params).expect("set dsp");
+        renderer.set_playing(true);
+
+        let mut all_output = Vec::with_capacity(chunks * chunk_frames * ch);
+        let mut prev_pos_ms = renderer.position_ms();
+        let mut buf = vec![0.0_f32; chunk_frames * ch];
+
+        for chunk_idx in 0..chunks {
+            renderer.render_interleaved(&mut buf);
+            assert!(
+                buf.iter().all(|s| s.is_finite() && s.abs() <= 1.0),
+                "{label}: non-finite or clipped sample in chunk {chunk_idx}"
+            );
+            let next_pos_ms = renderer.position_ms();
+            assert!(
+                next_pos_ms > prev_pos_ms,
+                "{label}: position_ms stalled at chunk {chunk_idx} ({prev_pos_ms} -> {next_pos_ms})"
+            );
+            prev_pos_ms = next_pos_ms;
+            all_output.extend_from_slice(&buf);
+        }
+
+        let expected_ms =
+            ((chunks * chunk_frames) as f64 * params.tempo_ratio * 1_000.0) / f64::from(sr);
+        assert!(
+            (prev_pos_ms as f64 - expected_ms).abs() <= 2.0,
+            "{label}: expected ~{expected_ms:.1} ms, got {prev_pos_ms} ms"
+        );
+
+        for c in 0..ch {
+            let chan = channel_samples(&all_output, ch, c);
+            // Confirm latency-aligned stretcher priming so the first 512-frame buffer past the
+            // 5 ms declick ramp (240 frames) is already audible.
+            let onset_rms = rms(&chan[240..512]);
+            assert!(
+                onset_rms > 0.2,
+                "{label} ch {c}: expected audible audio in first 512-frame buffer, got RMS {onset_rms:.4}"
+            );
+            let steady = &chan[8_000..24_000];
+            let steady_rms = rms(steady);
+            assert!(
+                steady_rms > 0.2,
+                "{label} ch {c}: expected steady RMS > 0.2, got {steady_rms:.4}"
+            );
+            let measured_hz = estimate_frequency_hz(steady, sr);
+            assert!(
+                (measured_hz - expected_hz).abs() < 15.0,
+                "{label} ch {c}: expected ~{expected_hz:.2} Hz, measured {measured_hz:.2} Hz"
+            );
+        }
+    }
+}
+
+#[test]
+fn stereo_48khz_512_frame_render_stays_within_real_time_audio_buffer_budget() {
+    let sr = 48_000_u32;
+    let ch = 2_usize;
+    let chunk_frames = 512_usize;
+    // 512 frames @ 48 kHz = 10.67 ms buffer period. Keep a generous 5.0 ms ceiling so busy CI
+    // runners never flake while still catching unoptimized debug-mode DSP regressions.
+    let budget_ceiling = Duration::from_millis(5);
+
+    let mut renderer = PlaybackRenderer::new(sr, ch as u16).expect("renderer");
+    renderer.load_track(sine_track(sr, ch as u16, (sr * 4) as usize, 440.0, 0.6));
+    renderer
+        .set_playback_dsp(PlaybackDspParams {
+            tempo_ratio: 0.70,
+            pitch_semitones: 0,
+            fine_tune_cents: 0,
+        })
+        .expect("set 0.70x");
+    let mut buf = vec![0.0_f32; chunk_frames * ch];
+    let mut first_samples = Vec::with_capacity(5);
+    for cycle in 0..5_i64 {
+        renderer.set_playing(false);
+        renderer.seek_ms(cycle * 200);
+        renderer.set_playing(true);
+        let first_start = Instant::now();
+        renderer.render_interleaved(&mut buf);
+        first_samples.push(first_start.elapsed());
+    }
+    first_samples.sort();
+    let median_first = first_samples[first_samples.len() / 2];
+    assert!(
+        median_first < budget_ceiling,
+        "median first 512-frame stereo 48 kHz callback after set_playing(true) took {:.2} ms (ceiling {:.2} ms)",
+        median_first.as_secs_f64() * 1_000.0,
+        budget_ceiling.as_secs_f64() * 1_000.0,
+    );
+
+    renderer.set_playing(false);
+    renderer.seek_ms(0);
+    renderer.set_playing(true);
+    let steady_chunks = 64_u32;
+    let steady_start = Instant::now();
+    for _ in 0..steady_chunks {
+        renderer.render_interleaved(&mut buf);
+    }
+    let avg_steady = steady_start.elapsed() / steady_chunks;
+    assert!(
+        avg_steady < budget_ceiling,
+        "average steady-state 512-frame stereo 48 kHz callback took {:.2} ms (ceiling {:.2} ms)",
+        avg_steady.as_secs_f64() * 1_000.0,
+        budget_ceiling.as_secs_f64() * 1_000.0,
+    );
+    assert!(renderer.position_ms() > 400);
+    assert!(buf.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+    assert!(rms(&buf) > 0.2);
+}
+
+#[test]
+fn set_playing_and_finish_device_switch_preprime_stretcher_off_rt_thread() {
+    let sr = 48_000_u32;
+    let ch = 2_u16;
+    let mut renderer = PlaybackRenderer::new(sr, ch).expect("renderer");
+    renderer.load_track(sine_track(sr, ch, (sr * 2) as usize, 440.0, 0.6));
+    renderer
+        .set_playback_dsp(PlaybackDspParams {
+            tempo_ratio: 0.70,
+            pitch_semitones: 0,
+            fine_tune_cents: 0,
+        })
+        .expect("set 0.70x");
+    assert_eq!(renderer.stretcher_prime_count(), 0);
+
+    // Paused -> playing pre-primes off the RT thread so the first audio callback does not prime.
+    renderer.set_playing(true);
+    assert_eq!(renderer.stretcher_prime_count(), 1);
+
+    let mut buf = vec![0.0_f32; 512 * usize::from(ch)];
+    renderer.render_interleaved(&mut buf);
+    assert_eq!(renderer.stretcher_prime_count(), 1);
+    assert!(rms(&buf[240 * usize::from(ch)..]) > 0.2);
+
+    // Device switch resets DSP on format reconfiguration; finish_device_switch pre-primes off RT.
+    let epoch = renderer
+        .begin_device_switch_fade_out()
+        .expect("playing renderer should produce device-switch epoch");
+    renderer
+        .set_output_format(44_100, ch)
+        .expect("reconfigure output format");
+    assert_eq!(renderer.stretcher_prime_count(), 1);
+
+    // A stale epoch must neither resume playback nor prime the stretcher.
+    renderer.finish_device_switch(epoch.wrapping_add(1));
+    assert!(!renderer.is_playing());
+    assert_eq!(renderer.stretcher_prime_count(), 1);
+
+    // Matching epoch pre-primes off RT before the next audio callback runs.
+    renderer.finish_device_switch(epoch);
+    assert!(renderer.is_playing());
+    assert_eq!(renderer.stretcher_prime_count(), 2);
+
+    renderer.render_interleaved(&mut buf);
+    assert_eq!(renderer.stretcher_prime_count(), 2);
 }
