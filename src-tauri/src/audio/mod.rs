@@ -21,7 +21,7 @@ pub use loop_ramp::{
 pub use metronome::{ClickSound, MixerSettings, mix_sample, synthesize_click};
 pub use output::{
     AudioOutputDeviceInfo, AudioOutputHost, AudioStreamInfo, LiveAudioStream, OpenedAudioStream,
-    PlaybackRenderer, list_output_devices, open_output_stream,
+    PlaybackRenderer, is_fatal_stream_error, list_output_devices, open_output_stream,
 };
 pub use session::{LoadedTrackAudio, PlaybackSession, TransportSnapshot};
 pub use stretcher::{

@@ -308,6 +308,7 @@ impl PlaybackRenderer {
         self.playback_epoch = self.playback_epoch.wrapping_add(1);
         if playing {
             if !self.is_playing {
+                self.preprime_stretcher_if_ready();
                 self.is_playing = true;
                 self.fading_out = false;
             }
@@ -334,6 +335,7 @@ impl PlaybackRenderer {
     /// Resumes playback after a device switch only if no state transition superseded `epoch`.
     pub fn finish_device_switch(&mut self, epoch: u64) {
         if self.playback_epoch == epoch && self.track.is_some() {
+            self.preprime_stretcher_if_ready();
             self.is_playing = true;
             self.fading_out = false;
         }
@@ -770,6 +772,18 @@ impl PlaybackRenderer {
                 }
                 false
             }
+        }
+    }
+
+    fn preprime_stretcher_if_ready(&mut self) {
+        if !self.fading_out
+            && !self.stretcher.is_bypass()
+            && !self.stretcher_primed
+            && self.track.is_some()
+            && self.source_frame_pos >= -POSITION_EPSILON
+            && self.loop_transition == LoopTransition::None
+        {
+            self.prime_stretcher_at_current_pos();
         }
     }
 
@@ -1509,6 +1523,16 @@ fn open_output_stream_with_error_callback(
     })
 }
 
+/// Returns `true` when a CPAL stream error means the active stream can no longer deliver
+/// audio and must be invalidated. Transient or advisory notifications (`Xrun`,
+/// `DeviceChanged`, `RealtimeDenied`) leave the stream running and must not tear it down.
+pub fn is_fatal_stream_error(kind: cpal::ErrorKind) -> bool {
+    !matches!(
+        kind,
+        cpal::ErrorKind::Xrun | cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::RealtimeDenied
+    )
+}
+
 fn build_typed_stream<T>(
     device: &Device,
     config: &StreamConfig,
@@ -1539,8 +1563,10 @@ where
                     data.fill(T::EQUILIBRIUM);
                 }
             },
-            move |_err| {
-                on_error();
+            move |err| {
+                if is_fatal_stream_error(err.kind()) {
+                    on_error();
+                }
             },
             None,
         )

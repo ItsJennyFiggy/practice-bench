@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use practice_bench_lib::audio::{
     AudioChangeCoalescer, AudioDeviceChange, AudioError, AudioOutputHost, AudioStreamInfo,
     DecodedAudio, DefaultOutputAction, OpenedAudioStream, PlaybackRenderer,
-    decide_default_output_action,
+    decide_default_output_action, is_fatal_stream_error,
 };
 use practice_bench_lib::commands::AppState;
 use practice_bench_lib::commands::audio::handle_audio_device_change_with;
@@ -438,4 +438,39 @@ fn handle_audio_device_change_reopens_only_on_default_output_change_and_not_devi
             channels: 2,
         }))
     );
+}
+
+#[test]
+fn stream_error_classification_treats_transient_and_advisory_errors_as_non_fatal() {
+    use cpal::ErrorKind;
+
+    for non_fatal in [
+        ErrorKind::Xrun,
+        ErrorKind::DeviceChanged,
+        ErrorKind::RealtimeDenied,
+    ] {
+        assert!(
+            !is_fatal_stream_error(non_fatal),
+            "{non_fatal:?} must not tear down an active audio stream"
+        );
+    }
+
+    for fatal in [
+        ErrorKind::DeviceNotAvailable,
+        ErrorKind::StreamInvalidated,
+        ErrorKind::HostUnavailable,
+        ErrorKind::DeviceBusy,
+        ErrorKind::PermissionDenied,
+        ErrorKind::ResourceExhausted,
+        ErrorKind::UnsupportedConfig,
+        ErrorKind::UnsupportedOperation,
+        ErrorKind::InvalidInput,
+        ErrorKind::BackendError,
+        ErrorKind::Other,
+    ] {
+        assert!(
+            is_fatal_stream_error(fatal),
+            "{fatal:?} must invalidate the broken audio stream"
+        );
+    }
 }

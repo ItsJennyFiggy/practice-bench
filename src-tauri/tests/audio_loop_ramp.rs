@@ -1162,3 +1162,151 @@ fn full_track_loop_wraps_before_track_end_and_count_in_uses_checkpoint_bpm_overr
         assert!((actual - expected).abs() < 1e-6);
     }
 }
+
+fn stereo_sine_track(sample_rate: u32, duration_ms: u64, freq_hz: f32, amp: f32) -> DecodedAudio {
+    let frames = ((u128::from(sample_rate) * u128::from(duration_ms)) / 1_000) as usize;
+    let mut samples = Vec::with_capacity(frames * 2);
+    for frame in 0..frames {
+        let t = frame as f32 / sample_rate as f32;
+        samples.push(amp * (TAU * freq_hz * t).sin());
+        samples.push(amp * (TAU * freq_hz * t + 0.7).sin());
+    }
+    DecodedAudio {
+        sample_rate,
+        channels: 2,
+        duration_ms,
+        samples,
+    }
+}
+
+fn assert_stereo_tone(interleaved: &[f32], sample_rate: u32, expected_hz: f32, label: &str) {
+    for ch in 0..2 {
+        let chan: Vec<f32> = interleaved.iter().skip(ch).step_by(2).copied().collect();
+        let steady = &chan[4_000..chan.len().min(20_000)];
+        assert!(rms(steady) > 0.2, "{label} ch {ch} silent");
+        let crossings = steady
+            .windows(2)
+            .filter(|w| w[0] <= 0.0 && w[1] > 0.0)
+            .count();
+        let measured_hz = crossings as f32 / (steady.len() as f32 / sample_rate as f32);
+        assert!(
+            (measured_hz - expected_hz).abs() < 15.0,
+            "{label} ch {ch}: expected ~{expected_hz:.1} Hz, got {measured_hz:.1} Hz"
+        );
+    }
+}
+
+#[test]
+fn stereo_48khz_speed_ramp_on_and_disarmed_advance_monotonically_with_preserved_pitch() {
+    let sr = 48_000_u32;
+    let mut buf = vec![0.0_f32; 512 * 2];
+
+    // Sequence 1: Speed Ramp ON -> Play across a seamless loop wrap and tempo bump (0.70x -> 0.80x).
+    let mut armed = PlaybackSession::new(sr, 2).expect("session");
+    armed
+        .load_decoded_track(
+            "track-ramp-on".to_string(),
+            stereo_sine_track(sr, 4_000, 440.0, 0.6),
+            Some(120.0),
+            vec![],
+            32,
+        )
+        .expect("load");
+    armed.set_loop_bounds(500, 1_500).expect("bounds");
+    armed
+        .set_loop_config(
+            true,
+            Some(LoopSettings {
+                repeat_mode: LoopRepeatMode::Seamless,
+                ..LoopSettings::default()
+            }),
+        )
+        .expect("loop config");
+    armed
+        .set_speed_ramp(
+            true,
+            Some(SpeedRampConfig {
+                start_ratio: 0.70,
+                target_ratio: 1.0,
+                step_ratio: 0.10,
+                repeats_per_step: 1,
+                bump_mode: LoopRepeatMode::Seamless,
+                completion_mode: RampCompletionMode::HoldTempo,
+            }),
+        )
+        .expect("arm speed ramp");
+    armed.seek_ms(1_100).expect("seek near wrap");
+    armed.set_playing(true).expect("play");
+
+    let (mut pre_wrap, mut post_wrap, mut wrapped) = (Vec::new(), Vec::new(), false);
+    let mut prev_pos_ms = armed.snapshot().expect("snap").position_ms;
+    for chunk_idx in 0..100 {
+        armed
+            .renderer()
+            .lock()
+            .expect("lock")
+            .render_interleaved(&mut buf);
+        assert!(buf.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+        let snap = armed.snapshot().expect("snap");
+        assert!(snap.is_playing);
+        if !wrapped && snap.speed_ramp.current_pass == 2 {
+            wrapped = true;
+            assert!((snap.tempo_ratio - 0.80).abs() < 1e-6);
+            assert!((500..700).contains(&snap.position_ms));
+        } else {
+            assert!(
+                snap.position_ms > prev_pos_ms,
+                "Speed Ramp ON stalled at chunk {chunk_idx} ({prev_pos_ms} -> {})",
+                snap.position_ms
+            );
+        }
+        prev_pos_ms = snap.position_ms;
+        if wrapped {
+            post_wrap.extend_from_slice(&buf);
+        } else {
+            pre_wrap.extend_from_slice(&buf);
+        }
+    }
+    assert!(wrapped, "expected Speed Ramp ON to wrap into pass 2");
+    assert_stereo_tone(&pre_wrap, sr, 440.0, "Speed Ramp ON pre-wrap 0.70x");
+    assert_stereo_tone(&post_wrap, sr, 440.0, "Speed Ramp ON post-wrap 0.80x");
+
+    // Sequence 2: Speed Ramp ON -> OFF -> Play (leaves 0.70x tempo active in non-bypass mode).
+    let mut disarmed = PlaybackSession::new(sr, 2).expect("session");
+    disarmed
+        .load_decoded_track(
+            "track-ramp-off".to_string(),
+            stereo_sine_track(sr, 4_000, 440.0, 0.6),
+            Some(120.0),
+            vec![],
+            32,
+        )
+        .expect("load");
+    disarmed.set_speed_ramp(true, None).expect("arm");
+    let snap_off = disarmed.set_speed_ramp(false, None).expect("disarm");
+    assert!(!snap_off.speed_ramp.enabled && snap_off.loop_state.enabled);
+    assert!((snap_off.tempo_ratio - DEFAULT_RAMP_START_RATIO).abs() < 1e-6);
+
+    disarmed.set_playing(true).expect("play");
+    let mut disarmed_audio = Vec::with_capacity(64 * buf.len());
+    let mut prev_ms = disarmed.snapshot().expect("snap").position_ms;
+    for chunk_idx in 0..64 {
+        disarmed
+            .renderer()
+            .lock()
+            .expect("lock")
+            .render_interleaved(&mut buf);
+        assert!(buf.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+        let snap = disarmed.snapshot().expect("snap");
+        assert!(snap.is_playing);
+        assert!(
+            snap.position_ms > prev_ms,
+            "Speed Ramp ON->OFF stalled at chunk {chunk_idx} ({prev_ms} -> {})",
+            snap.position_ms
+        );
+        prev_ms = snap.position_ms;
+        disarmed_audio.extend_from_slice(&buf);
+    }
+    assert!(prev_ms > 450, "expected >450 ms progression, got {prev_ms}");
+    assert_stereo_tone(&disarmed_audio, sr, 440.0, "Speed Ramp ON->OFF 0.70x");
+}

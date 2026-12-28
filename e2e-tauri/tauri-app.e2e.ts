@@ -22,14 +22,15 @@ function getRunDir(): string {
 }
 
 /**
- * Invokes a real Tauri backend command inside the live WebView. Used only for
+ * Invokes a real Tauri backend command inside the live WebView. Used for
  * file-path commands (`import_track_as_song`, `export_library_to_file`,
  * `import_library_from_file`) whose UI buttons open OS-native file pickers
- * that WebDriver cannot interact with.
+ * that WebDriver cannot interact with, and for reading live backend
+ * `get_transport_snapshot` timestamps during playback progression checks.
  */
 async function invokeTauriCommand<T>(
   cmd: string,
-  args: Record<string, unknown>,
+  args: Record<string, unknown> = {},
 ): Promise<T> {
   const result = (await browser.execute(
     async (command: string, commandArgs: Record<string, unknown>) => {
@@ -87,6 +88,98 @@ async function editExpandedCheckpointTimestamp(
       new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
     );
   }, timecode);
+}
+
+interface TransportSnapshot {
+  is_playing: boolean;
+  position_ms: number;
+  tempo_ratio: number;
+  loop_state: { enabled: boolean };
+  speed_ramp: { enabled: boolean };
+}
+
+function getTransportSnapshot(): Promise<TransportSnapshot> {
+  return invokeTauriCommand<TransportSnapshot>('get_transport_snapshot');
+}
+
+async function waitForSnapshot(
+  predicate: (snap: TransportSnapshot) => boolean,
+  timeoutMsg: string,
+): Promise<void> {
+  await browser.waitUntil(async () => predicate(await getTransportSnapshot()), {
+    timeout: 10_000,
+    timeoutMsg,
+  });
+}
+
+async function setTempoPercentViaScrubber(percent: string): Promise<void> {
+  const tempoSpin = await $(
+    'button[role="spinbutton"][aria-label="Tempo percentage"]',
+  );
+  await tempoSpin.waitForClickable();
+  await tempoSpin.click();
+  await $('input[aria-label="Tempo percentage"]').waitForDisplayed();
+  await browser.execute((nextValue: string) => {
+    const input = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Tempo percentage"]',
+    );
+    if (!input) {
+      throw new Error('input[aria-label="Tempo percentage"] not found');
+    }
+    input.value = nextValue;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    );
+  }, percent);
+}
+
+async function assertWallClockPlaybackAdvances(
+  label: string,
+  expectedTempoRatio: number,
+): Promise<void> {
+  const playBtn = await $('button[aria-label="Play"]');
+  await playBtn.waitForClickable();
+  const mainTimecode = await $('#main-timecode');
+  const startTimecode = await mainTimecode.getText();
+
+  await playBtn.click();
+  const pauseBtn = await $('button[aria-label="Pause playback"]');
+  await pauseBtn.waitForDisplayed({ timeout: 10_000 });
+
+  try {
+    const t0 = await getTransportSnapshot();
+    await browser.pause(350);
+    const t1 = await getTransportSnapshot();
+    await browser.pause(350);
+    const t2 = await getTransportSnapshot();
+    const endTimecode = await mainTimecode.getText();
+
+    assert.ok(
+      t0.is_playing && t1.is_playing && t2.is_playing,
+      `${label}: expected is_playing=true across samples`,
+    );
+    assert.ok(
+      Math.abs(t2.tempo_ratio - expectedTempoRatio) < 0.01,
+      `${label}: expected tempo_ratio ~${expectedTempoRatio}, got ${t2.tempo_ratio}`,
+    );
+    assert.ok(
+      t1.position_ms > t0.position_ms + 80 &&
+        t2.position_ms > t1.position_ms + 80 &&
+        t2.position_ms - t0.position_ms >= 250,
+      `${label}: backend position_ms stalled or oscillated: ${t0.position_ms} -> ${t1.position_ms} -> ${t2.position_ms}`,
+    );
+    assert.notEqual(
+      endTimecode,
+      startTimecode,
+      `${label}: expected #main-timecode to advance beyond ${startTimecode}`,
+    );
+  } finally {
+    if (await pauseBtn.isDisplayed()) {
+      await pauseBtn.click();
+      await playBtn.waitForDisplayed({ timeout: 10_000 });
+    }
+  }
 }
 
 // Sequential end-to-end session against a single launched app instance and
@@ -200,6 +293,70 @@ describe('PracticeBench real Tauri desktop E2E', () => {
         timeout: 10_000,
         timeoutMsg: 'Expected playhead to jump to 00:02.0 checkpoint',
       },
+    );
+  });
+
+  it('advances live playback clock across 100%, 70% tempo, Speed Ramp on->off, and Speed Ramp on', async () => {
+    // 1. 100% bypass playback from 00:02.0.
+    await assertWallClockPlaybackAdvances('100% bypass', 1.0);
+
+    // 2. Plain Tempo 70% playback.
+    await setTempoPercentViaScrubber('70');
+    await waitForSnapshot(
+      (snap) => Math.abs(snap.tempo_ratio - 0.7) < 0.01,
+      'Expected Tempo 70% to apply to backend snapshot',
+    );
+    await assertWallClockPlaybackAdvances('Tempo 70%', 0.7);
+
+    // Reset back to 100% before driving Speed Ramp toggles.
+    const tempoResetBtn = await $('#tempo-reset');
+    await tempoResetBtn.waitForClickable();
+    await tempoResetBtn.click();
+    await waitForSnapshot(
+      (snap) => Math.abs(snap.tempo_ratio - 1.0) < 0.01,
+      'Expected Tempo reset to restore 100%',
+    );
+
+    // 3. Speed Ramp on -> off -> Play (retains 70% start ratio, non-bypass).
+    const speedRampBtn = await $('#trainer-toggle-btn');
+    await speedRampBtn.waitForClickable();
+    await speedRampBtn.click();
+    await waitForSnapshot(
+      (snap) =>
+        snap.speed_ramp.enabled && Math.abs(snap.tempo_ratio - 0.7) < 0.01,
+      'Expected Speed Ramp to arm at 70%',
+    );
+    await speedRampBtn.click();
+    await waitForSnapshot(
+      (snap) =>
+        !snap.speed_ramp.enabled && Math.abs(snap.tempo_ratio - 0.7) < 0.01,
+      'Expected Speed Ramp to disarm while retaining 70% tempo',
+    );
+    await assertWallClockPlaybackAdvances('Speed Ramp on->off', 0.7);
+
+    // 4. Speed Ramp on -> Play.
+    await speedRampBtn.click();
+    await waitForSnapshot(
+      (snap) =>
+        snap.speed_ramp.enabled && Math.abs(snap.tempo_ratio - 0.7) < 0.01,
+      'Expected Speed Ramp to re-arm',
+    );
+    await assertWallClockPlaybackAdvances('Speed Ramp on', 0.7);
+
+    // Disarm Speed Ramp and Loop A-B before continuing to later tests.
+    await speedRampBtn.click();
+    await waitForSnapshot(
+      (snap) => !snap.speed_ramp.enabled,
+      'Expected Speed Ramp to disarm during cleanup',
+    );
+    const loopToggleBtn = await $('#loop-toggle-btn');
+    await loopToggleBtn.waitForClickable();
+    if ((await loopToggleBtn.getAttribute('aria-pressed')) === 'true') {
+      await loopToggleBtn.click();
+    }
+    await waitForSnapshot(
+      (snap) => !snap.speed_ramp.enabled && !snap.loop_state.enabled,
+      'Expected Speed Ramp and Loop A-B to be disabled after cleanup',
     );
   });
 
