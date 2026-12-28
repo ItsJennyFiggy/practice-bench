@@ -1,6 +1,7 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  deferred,
   makeCheckpoint,
   makeSong,
   makeTrack,
@@ -328,6 +329,12 @@ describe('App loop A–B keyboard shortcuts and hydration', () => {
     return loopBtn!;
   }
 
+  async function flushAsyncWork(): Promise<void> {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+
   it('clicking Loop section sets bounds before enabling Loop A–B without starting playback', async () => {
     const cp1 = { ...makeCheckpoint('cp1', 't1', 15_000), name: 'Verse' };
     const cp2 = {
@@ -342,26 +349,10 @@ describe('App loop A–B keyboard shortcuts and hydration', () => {
     apiMocks.updateTrackLoop.mockClear();
     apiMocks.setPlaying.mockClear();
 
-    const callOrder: string[] = [];
-    apiMocks.setLoopBounds.mockImplementationOnce(async (startMs, endMs) => {
-      callOrder.push('setLoopBounds');
-      return makeTransportSnapshot({
-        track_id: 't1',
-        duration_ms: 120_000,
-        loop_state: {
-          bounds: { start_ms: startMs, end_ms: endMs },
-          enabled: false,
-          settings: {
-            repeat_mode: 'seamless',
-            gap_ms: 1500,
-            count_in_beats: 4,
-          },
-        },
-      });
-    });
-    apiMocks.setLoopConfig.mockImplementationOnce(async () => {
-      callOrder.push('setLoopConfig');
-      return makeTransportSnapshot({
+    const boundsDeferred = deferred<ReturnType<typeof makeTransportSnapshot>>();
+    apiMocks.setLoopBounds.mockImplementationOnce(() => boundsDeferred.promise);
+    apiMocks.setLoopConfig.mockImplementationOnce(async () =>
+      makeTransportSnapshot({
         track_id: 't1',
         duration_ms: 120_000,
         loop_state: {
@@ -373,14 +364,35 @@ describe('App loop A–B keyboard shortcuts and hydration', () => {
             count_in_beats: 4,
           },
         },
-      });
-    });
+      }),
+    );
 
     loopBtn.click();
     flushSync();
 
     await vi.waitFor(() => {
       expect(apiMocks.setLoopBounds).toHaveBeenCalledWith(15_000, 42_000);
+    });
+    await flushAsyncWork();
+    expect(apiMocks.setLoopConfig).not.toHaveBeenCalled();
+
+    boundsDeferred.resolve(
+      makeTransportSnapshot({
+        track_id: 't1',
+        duration_ms: 120_000,
+        loop_state: {
+          bounds: { start_ms: 15_000, end_ms: 42_000 },
+          enabled: false,
+          settings: {
+            repeat_mode: 'seamless',
+            gap_ms: 1500,
+            count_in_beats: 4,
+          },
+        },
+      }),
+    );
+
+    await vi.waitFor(() => {
       expect(apiMocks.setLoopConfig).toHaveBeenCalledWith({
         enabled: true,
         settings: null,
@@ -398,7 +410,6 @@ describe('App loop A–B keyboard shortcuts and hydration', () => {
           ?.getAttribute('aria-pressed'),
       ).toBe('true');
     });
-    expect(callOrder).toEqual(['setLoopBounds', 'setLoopConfig']);
     expect(apiMocks.setPlaying).not.toHaveBeenCalled();
   });
 
@@ -430,39 +441,48 @@ describe('App loop A–B keyboard shortcuts and hydration', () => {
     const loopBtn = await expandFirstCheckpoint();
     apiMocks.setLoopBounds.mockClear();
     apiMocks.setLoopConfig.mockClear();
+    apiMocks.updateTrackLoop.mockClear();
 
     loopBtn.click();
     flushSync();
 
     await vi.waitFor(() => {
       expect(apiMocks.setLoopBounds).toHaveBeenCalledWith(15_000, 42_000);
+      expect(apiMocks.updateTrackLoop).toHaveBeenCalledWith(
+        expect.objectContaining({
+          trackId: 't1',
+          startMs: 15_000,
+          endMs: 42_000,
+        }),
+      );
     });
-    await vi.waitFor(() => {
-      expect(apiMocks.setLoopConfig).not.toHaveBeenCalled();
-    });
+    await flushAsyncWork();
+    expect(apiMocks.setLoopConfig).not.toHaveBeenCalled();
   });
 
   it('pressing I or O sets loop bounds without enabling Loop A–B', async () => {
     await mountWithTrack({ positionMs: 24_500 });
     apiMocks.setLoopBounds.mockClear();
     apiMocks.setLoopConfig.mockClear();
+    apiMocks.updateTrackLoop.mockClear();
 
     pressKey('i');
     await vi.waitFor(() => {
       expect(apiMocks.setLoopBounds).toHaveBeenCalledWith(24_500, 120_000);
+      expect(apiMocks.updateTrackLoop).toHaveBeenCalledTimes(1);
     });
     pressKey('o');
     await vi.waitFor(() => {
       expect(apiMocks.setLoopBounds).toHaveBeenCalledTimes(2);
+      expect(apiMocks.updateTrackLoop).toHaveBeenCalledTimes(2);
     });
-    await vi.waitFor(() => {
-      expect(apiMocks.setLoopConfig).not.toHaveBeenCalled();
-      expect(
-        target
-          .querySelector<HTMLButtonElement>('#loop-toggle-btn')
-          ?.getAttribute('aria-pressed'),
-      ).toBe('false');
-    });
+    await flushAsyncWork();
+    expect(apiMocks.setLoopConfig).not.toHaveBeenCalled();
+    expect(
+      target
+        .querySelector<HTMLButtonElement>('#loop-toggle-btn')
+        ?.getAttribute('aria-pressed'),
+    ).toBe('false');
 
     // Positive control: pressing L still enables Loop A–B once bounds exist.
     pressKey('l');
@@ -480,6 +500,7 @@ describe('App loop A–B keyboard shortcuts and hydration', () => {
     const loopBtn = await expandFirstCheckpoint();
     apiMocks.setLoopBounds.mockClear();
     apiMocks.setLoopConfig.mockClear();
+    apiMocks.updateTrackLoop.mockClear();
     apiMocks.setLoopBounds.mockRejectedValueOnce(new Error('bounds rejected'));
 
     loopBtn.click();
@@ -487,13 +508,22 @@ describe('App loop A–B keyboard shortcuts and hydration', () => {
 
     await vi.waitFor(() => {
       expect(apiMocks.setLoopBounds).toHaveBeenCalledWith(15_000, 120_000);
-      expect(apiMocks.setLoopConfig).not.toHaveBeenCalled();
-      expect(
-        target
-          .querySelector<HTMLButtonElement>('#loop-toggle-btn')
-          ?.getAttribute('aria-pressed'),
-      ).toBe('false');
+      expect(apiMocks.updateTrackLoop).toHaveBeenCalledWith(
+        expect.objectContaining({
+          trackId: 't1',
+          startMs: 15_000,
+          endMs: 120_000,
+        }),
+      );
+      expect(target.textContent).toContain('bounds rejected');
     });
+    await flushAsyncWork();
+    expect(apiMocks.setLoopConfig).not.toHaveBeenCalled();
+    expect(
+      target
+        .querySelector<HTMLButtonElement>('#loop-toggle-btn')
+        ?.getAttribute('aria-pressed'),
+    ).toBe('false');
 
     // Positive control: retrying when setLoopBounds succeeds enables Loop A–B.
     loopBtn.click();

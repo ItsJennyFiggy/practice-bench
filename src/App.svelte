@@ -815,12 +815,12 @@
       // track switch, toggle, or clear during the await cannot be overridden.
       try {
         await transport.setLoopBounds(clamped.start_ms, clamped.end_ms);
+        if (seq === loopSyncSeq && !transport.loopEnabled) {
+          await transport.setLoopConfig(true);
+        }
       } catch (err) {
         await persistPromise?.catch(() => {});
         throw err;
-      }
-      if (seq === loopSyncSeq && !transport.loopEnabled) {
-        await transport.setLoopConfig(true);
       }
       await persistPromise;
       return;
