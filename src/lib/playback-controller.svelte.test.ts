@@ -337,12 +337,9 @@ describe('PlaybackController', () => {
     expect(ctrl.isTrackReady).toBe(false);
   });
 
-  it('keeps the later seek position even when an earlier seek resolves last', async () => {
-    const firstSeek = deferred<TransportSnapshot>();
-    const secondSeek = deferred<TransportSnapshot>();
-    transportMocks.seekMs
-      .mockImplementationOnce(() => firstSeek.promise)
-      .mockImplementationOnce(() => secondSeek.promise);
+  it('immediately updates displayPositionMs optimistically and clamps seek targets before seekMs resolves', async () => {
+    const pendingSeek = deferred<TransportSnapshot>();
+    transportMocks.seekMs.mockReturnValueOnce(pendingSeek.promise);
 
     const { controller: ctrl } = setupHarness({
       track: makeTrack('t1'),
@@ -351,17 +348,221 @@ describe('PlaybackController', () => {
       expect(ctrl.isTrackReady).toBe(true);
     });
 
-    const pendingFirst = ctrl.handleSeek(10_000);
-    const pendingSecond = ctrl.handleSeek(55_000);
+    const promise = ctrl.handleSeek(42_345.7);
+    expect(ctrl.displayPositionMs).toBe(42_346);
 
-    secondSeek.resolve(makeSnapshot({ position_ms: 55_000 }));
-    await pendingSecond;
+    pendingSeek.resolve(makeSnapshot({ position_ms: 42_346 }));
+    await promise;
+    expect(ctrl.displayPositionMs).toBe(42_346);
+
+    const overMax = deferred<TransportSnapshot>();
+    transportMocks.seekMs.mockReturnValueOnce(overMax.promise);
+    const overPromise = ctrl.handleSeek(999_999);
+    expect(ctrl.displayPositionMs).toBe(120_000);
+    expect(transportMocks.seekMs).toHaveBeenLastCalledWith(120_000);
+    overMax.resolve(makeSnapshot({ position_ms: 120_000 }));
+    await overPromise;
+
+    const invalid = deferred<TransportSnapshot>();
+    transportMocks.seekMs.mockReturnValueOnce(invalid.promise);
+    const invalidPromise = ctrl.handleSeek(Number.NaN);
+    expect(ctrl.displayPositionMs).toBe(0);
+    expect(transportMocks.seekMs).toHaveBeenLastCalledWith(0);
+    invalid.resolve(makeSnapshot({ position_ms: 0 }));
+    await invalidPromise;
+  });
+
+  it('coalesces overlapping seeks into single-flight IPC calls without snapping backwards while paused', async () => {
+    const firstSeek = deferred<TransportSnapshot>();
+    const finalSeek = deferred<TransportSnapshot>();
+    transportMocks.seekMs
+      .mockImplementationOnce(() => firstSeek.promise)
+      .mockImplementationOnce(() => finalSeek.promise);
+
+    const { controller: ctrl } = setupHarness({
+      track: makeTrack('t1'),
+    });
+    await vi.waitFor(() => {
+      expect(ctrl.isTrackReady).toBe(true);
+    });
+
+    const p1 = ctrl.handleSeek(10_000);
+    expect(ctrl.displayPositionMs).toBe(10_000);
+    expect(transportMocks.seekMs).toHaveBeenCalledTimes(1);
+    expect(transportMocks.seekMs).toHaveBeenLastCalledWith(10_000);
+
+    const p2 = ctrl.handleSeek(25_000);
+    const p3 = ctrl.handleSeek(55_000);
     expect(ctrl.displayPositionMs).toBe(55_000);
+    expect(transportMocks.seekMs).toHaveBeenCalledTimes(1);
+    expect(p2).toBe(p1);
+    expect(p3).toBe(p1);
 
     firstSeek.resolve(makeSnapshot({ position_ms: 10_000 }));
-    await pendingFirst;
-
+    await vi.waitFor(() => {
+      expect(transportMocks.seekMs).toHaveBeenCalledTimes(2);
+    });
+    flushSync();
+    expect(transportMocks.seekMs).toHaveBeenLastCalledWith(55_000);
     expect(ctrl.displayPositionMs).toBe(55_000);
+
+    finalSeek.resolve(makeSnapshot({ position_ms: 55_000 }));
+    await p1;
+    flushSync();
+    expect(ctrl.displayPositionMs).toBe(55_000);
+  });
+
+  it('discards queued seeks and ignores the in-flight seek response when superseded by a checkpoint jump', async () => {
+    const firstSeek = deferred<TransportSnapshot>();
+    const checkpointJump = deferred<TransportSnapshot>();
+    transportMocks.seekMs.mockReturnValueOnce(firstSeek.promise);
+    transportMocks.jumpToCheckpoint.mockReturnValueOnce(checkpointJump.promise);
+
+    const cp = makeCheckpoint('c1', 't1', 80_000);
+    const { controller: ctrl } = setupHarness({
+      track: makeTrack('t1'),
+      checkpoints: [cp],
+    });
+    await vi.waitFor(() => {
+      expect(ctrl.isTrackReady).toBe(true);
+    });
+
+    const seekPromise = ctrl.handleSeek(10_000);
+    void ctrl.handleSeek(55_000);
+    const jumpPromise = ctrl.handleSelectCheckpoint(cp);
+
+    checkpointJump.resolve(makeSnapshot({ position_ms: 80_000 }));
+    await jumpPromise;
+    expect(ctrl.displayPositionMs).toBe(80_000);
+
+    firstSeek.resolve(makeSnapshot({ position_ms: 10_000 }));
+    await seekPromise;
+    await tick();
+
+    expect(transportMocks.seekMs).toHaveBeenCalledTimes(1);
+    expect(transportMocks.seekMs).toHaveBeenCalledWith(10_000);
+    expect(ctrl.displayPositionMs).toBe(80_000);
+  });
+
+  it('discards queued seeks when superseded by toggling play/pause and still accepts subsequent seeks', async () => {
+    const firstSeek = deferred<TransportSnapshot>();
+    const nextSeek = deferred<TransportSnapshot>();
+    transportMocks.seekMs
+      .mockReturnValueOnce(firstSeek.promise)
+      .mockReturnValueOnce(nextSeek.promise);
+
+    const { controller: ctrl } = setupHarness({
+      track: makeTrack('t1'),
+    });
+    await vi.waitFor(() => {
+      expect(ctrl.isTrackReady).toBe(true);
+    });
+
+    const seekPromise = ctrl.handleSeek(10_000);
+    void ctrl.handleSeek(55_000);
+
+    const togglePromise = ctrl.handleTogglePlayPause();
+    await togglePromise;
+
+    const freshSeekPromise = ctrl.handleSeek(30_000);
+    expect(transportMocks.seekMs).toHaveBeenCalledTimes(2);
+    expect(transportMocks.seekMs).toHaveBeenLastCalledWith(30_000);
+
+    firstSeek.resolve(makeSnapshot({ position_ms: 10_000 }));
+    await seekPromise;
+    expect(ctrl.displayPositionMs).toBe(30_000);
+
+    nextSeek.resolve(makeSnapshot({ position_ms: 30_000 }));
+    await freshSeekPromise;
+    expect(ctrl.displayPositionMs).toBe(30_000);
+  });
+
+  it('rolls back displayPositionMs, clears queued seeks, and records an error when a seek rejects', async () => {
+    const failingSeek = deferred<TransportSnapshot>();
+    const recoverySeek = deferred<TransportSnapshot>();
+    transportMocks.seekMs
+      .mockImplementationOnce(async (pos) => makeSnapshot({ position_ms: pos }))
+      .mockReturnValueOnce(failingSeek.promise)
+      .mockReturnValueOnce(recoverySeek.promise);
+
+    const { controller: ctrl, unexpectedErrors } = setupHarness({
+      track: makeTrack('t1'),
+    });
+    await vi.waitFor(() => {
+      expect(ctrl.isTrackReady).toBe(true);
+    });
+
+    await ctrl.handleSeek(20_000);
+    expect(ctrl.displayPositionMs).toBe(20_000);
+
+    const seekPromise = ctrl.handleSeek(40_000);
+    void ctrl.handleSeek(65_000);
+    expect(ctrl.displayPositionMs).toBe(65_000);
+
+    failingSeek.reject({ code: 'audio_decode', message: 'seek failed' });
+    await seekPromise;
+    flushSync();
+
+    expect(transportMocks.seekMs).toHaveBeenCalledTimes(2);
+    expect(ctrl.displayPositionMs).toBe(20_000);
+    expect(unexpectedErrors).toHaveLength(1);
+
+    const recoveryPromise = ctrl.handleSeek(35_000);
+    expect(ctrl.displayPositionMs).toBe(35_000);
+    recoverySeek.resolve(makeSnapshot({ position_ms: 35_000 }));
+    await recoveryPromise;
+    expect(ctrl.displayPositionMs).toBe(35_000);
+  });
+
+  it('ignores a background snapshot poll resolving while a seek is in flight', async () => {
+    let now = 1_000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+
+    const rafCallbacks = new Map<number, FrameRequestCallback>();
+    let nextRafId = 1;
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      rafCallbacks.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+      rafCallbacks.delete(id);
+    });
+
+    const pollSnapshot = deferred<TransportSnapshot>();
+    const pendingSeek = deferred<TransportSnapshot>();
+    transportMocks.getTransportSnapshot.mockReturnValue(pollSnapshot.promise);
+    transportMocks.seekMs.mockReturnValueOnce(pendingSeek.promise);
+
+    const { controller: ctrl } = setupHarness({
+      track: makeTrack('t1'),
+    });
+    await vi.waitFor(() => {
+      expect(ctrl.isTrackReady).toBe(true);
+    });
+
+    await ctrl.handleTogglePlayPause();
+    flushSync();
+
+    const [id, cb] = rafCallbacks.entries().next().value!;
+    rafCallbacks.delete(id);
+    now = 1_250;
+    cb(now);
+    expect(transportMocks.getTransportSnapshot).toHaveBeenCalledTimes(1);
+
+    const seekPromise = ctrl.handleSeek(70_000);
+    expect(ctrl.displayPositionMs).toBe(70_000);
+
+    pollSnapshot.resolve(makeSnapshot({ is_playing: true, position_ms: 250 }));
+    await pollSnapshot.promise;
+    await tick();
+    expect(ctrl.displayPositionMs).toBe(70_000);
+
+    pendingSeek.resolve(
+      makeSnapshot({ is_playing: true, position_ms: 70_000 }),
+    );
+    await seekPromise;
+    expect(ctrl.displayPositionMs).toBe(70_000);
   });
 
   it('when playback is active, advances the playhead across animation frames and reconciles with backend snapshots', async () => {

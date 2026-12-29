@@ -573,4 +573,177 @@ describe('OverviewScrubber', () => {
 
     expect(onSeek).not.toHaveBeenCalled();
   });
+
+  it.each([
+    {
+      label: 'pointerup',
+      end: (slider: HTMLElement) => {
+        dispatchPointer(slider, 'pointerup', {
+          clientX: 400,
+          buttons: 0,
+          pointerId: 1,
+        });
+      },
+    },
+    {
+      label: 'pointercancel',
+      end: (slider: HTMLElement) => {
+        dispatchPointer(slider, 'pointercancel', {
+          buttons: 0,
+          pointerId: 1,
+        });
+      },
+    },
+    {
+      label: 'lostpointercapture',
+      end: (slider: HTMLElement) => {
+        dispatchPointer(slider, 'lostpointercapture', {
+          buttons: 1,
+          pointerId: 1,
+        });
+      },
+    },
+    {
+      label: 'released primary button during move',
+      end: (slider: HTMLElement) => {
+        dispatchPointer(slider, 'pointermove', {
+          clientX: 400,
+          buttons: 0,
+          pointerId: 1,
+        });
+      },
+    },
+  ])(
+    'notifies scrub state once on start and once on $label without duplicates',
+    ({ end }) => {
+      const onScrubStateChange = vi.fn();
+      const { slider } = mountScrubber({ onScrubStateChange });
+
+      dispatchPointer(slider, 'pointerdown', {
+        clientX: 250,
+        buttons: 1,
+        pointerId: 1,
+      });
+      dispatchPointer(slider, 'pointermove', {
+        clientX: 450,
+        buttons: 1,
+        pointerId: 1,
+      });
+      expect(onScrubStateChange.mock.calls).toEqual([[true]]);
+
+      end(slider);
+      dispatchPointer(slider, 'pointerup', {
+        clientX: 450,
+        buttons: 0,
+        pointerId: 1,
+      });
+      expect(onScrubStateChange.mock.calls).toEqual([[true], [false]]);
+    },
+  );
+
+  it('notifies scrub end once when going offline mid-scrub and does not repeat on unmount', () => {
+    const onScrubStateChange = vi.fn();
+    const reactiveProps = $state({
+      waveform: sampleWaveform,
+      durationMs: 100_000,
+      positionMs: 25_000,
+      zoomStartMs: 0,
+      zoomEndMs: 100_000,
+      checkpoints: [],
+      isOffline: false,
+      theme: 'dark' as const,
+      onSeek: vi.fn(),
+      onScrubStateChange,
+    });
+    mounted = mount(OverviewScrubber, { target, props: reactiveProps });
+    flushSync();
+    const slider = target.querySelector<HTMLElement>(
+      '.overview-scrubber',
+    ) as HTMLElement;
+    vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 44,
+      width: 1000,
+      height: 44,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    dispatchPointer(slider, 'pointerdown', {
+      clientX: 250,
+      buttons: 1,
+      pointerId: 1,
+    });
+    expect(onScrubStateChange.mock.calls).toEqual([[true]]);
+
+    reactiveProps.isOffline = true;
+    flushSync();
+    expect(onScrubStateChange.mock.calls).toEqual([[true], [false]]);
+
+    unmount(mounted);
+    mounted = null;
+    expect(onScrubStateChange.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it('notifies scrub end when unmounted while a scrub gesture is active', () => {
+    const onScrubStateChange = vi.fn();
+    const { slider } = mountScrubber({ onScrubStateChange });
+
+    dispatchPointer(slider, 'pointerdown', {
+      clientX: 250,
+      buttons: 1,
+      pointerId: 1,
+    });
+    expect(onScrubStateChange.mock.calls).toEqual([[true]]);
+
+    unmount(mounted!);
+    mounted = null;
+    expect(onScrubStateChange.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it('notifies scrub end when track duration changes mid-scrub', () => {
+    const onScrubStateChange = vi.fn();
+    const reactiveProps = $state({
+      waveform: sampleWaveform,
+      durationMs: 100_000,
+      positionMs: 25_000,
+      zoomStartMs: 0,
+      zoomEndMs: 100_000,
+      checkpoints: [],
+      isOffline: false,
+      theme: 'dark' as const,
+      onSeek: vi.fn(),
+      onScrubStateChange,
+    });
+    mounted = mount(OverviewScrubber, { target, props: reactiveProps });
+    flushSync();
+    const slider = target.querySelector<HTMLElement>(
+      '.overview-scrubber',
+    ) as HTMLElement;
+    vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 44,
+      width: 1000,
+      height: 44,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    dispatchPointer(slider, 'pointerdown', {
+      clientX: 250,
+      buttons: 1,
+      pointerId: 1,
+    });
+    expect(onScrubStateChange.mock.calls).toEqual([[true]]);
+
+    reactiveProps.durationMs = 150_000;
+    flushSync();
+    expect(onScrubStateChange.mock.calls).toEqual([[true], [false]]);
+  });
 });

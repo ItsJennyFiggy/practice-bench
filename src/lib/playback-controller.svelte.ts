@@ -37,6 +37,10 @@ export class PlaybackController {
 
   #audioLoadSeq = 0;
   #transportActionSeq = 0;
+  #nonSeekActionSeq = 0;
+  #seekInFlight = false;
+  #pendingSeekMs: number | null = null;
+  #seekDrainPromise: Promise<void> | null = null;
   #lastLoadedAudioKey: string | null = null;
   #rafId: number | null = null;
   #lastFrameAt = 0;
@@ -162,7 +166,11 @@ export class PlaybackController {
           return;
         }
         const snapshotPosition = this.#transport.positionMs;
-        if (!this.isPlaying) {
+        if (
+          !this.isPlaying &&
+          !this.#seekInFlight &&
+          this.#pendingSeekMs === null
+        ) {
           this.displayPositionMs = snapshotPosition;
         }
       });
@@ -197,7 +205,13 @@ export class PlaybackController {
             void this.#transport
               .syncSnapshot()
               .then((snapshot) => {
-                if (!cancelled && !this.#disposed && snapshot) {
+                if (
+                  !cancelled &&
+                  !this.#disposed &&
+                  snapshot &&
+                  !this.#seekInFlight &&
+                  this.#pendingSeekMs === null
+                ) {
                   this.displayPositionMs = snapshot.position_ms;
                 }
               })
@@ -219,10 +233,18 @@ export class PlaybackController {
     return () => this.dispose();
   }
 
+  #invalidatePendingSeek(): void {
+    this.#nonSeekActionSeq += 1;
+    this.#pendingSeekMs = null;
+    this.#seekInFlight = false;
+    this.#seekDrainPromise = null;
+  }
+
   dispose(): void {
     this.#disposed = true;
     this.#audioLoadSeq += 1;
     this.#transportActionSeq += 1;
+    this.#invalidatePendingSeek();
     if (this.#rafId !== null) {
       cancelAnimationFrame(this.#rafId);
       this.#rafId = null;
@@ -239,6 +261,7 @@ export class PlaybackController {
     }
     const seq = ++this.#audioLoadSeq;
     this.#transportActionSeq += 1;
+    this.#invalidatePendingSeek();
     if (!track) {
       await this.#transport.unloadTrack().catch(() => {});
       if (!this.#disposed && seq === this.#audioLoadSeq) {
@@ -296,6 +319,7 @@ export class PlaybackController {
       return;
     }
     const seq = ++this.#transportActionSeq;
+    this.#invalidatePendingSeek();
     try {
       const snap = await this.#transport.jumpToCheckpoint(cp.id);
       if (!this.#disposed && snap && seq === this.#transportActionSeq) {
@@ -315,6 +339,7 @@ export class PlaybackController {
       return;
     }
     const seq = ++this.#transportActionSeq;
+    this.#invalidatePendingSeek();
     try {
       const snap =
         kind === 'prev'
@@ -339,6 +364,7 @@ export class PlaybackController {
       return;
     }
     const seq = ++this.#transportActionSeq;
+    this.#invalidatePendingSeek();
     try {
       const snap = await this.#transport.togglePlayPause();
       if (!this.#disposed && snap && seq === this.#transportActionSeq) {
@@ -349,23 +375,67 @@ export class PlaybackController {
     }
   }
 
-  async handleSeek(targetMs: number): Promise<void> {
+  handleSeek(targetMs: number): Promise<void> {
     if (!this.isTrackReady) {
-      return;
+      return Promise.resolve();
     }
     if (this.#preview) {
       this.#preview.seek(targetMs);
-      return;
+      return Promise.resolve();
     }
-    const seq = ++this.#transportActionSeq;
-    try {
-      const snap = await this.#transport.seekMs(targetMs);
-      if (!this.#disposed && snap && seq === this.#transportActionSeq) {
-        this.displayPositionMs = snap.position_ms;
+    const clampedMs = Number.isFinite(targetMs)
+      ? Math.max(
+          0,
+          Math.min(
+            this.durationMs > 0 ? this.durationMs : targetMs,
+            Math.round(targetMs),
+          ),
+        )
+      : 0;
+    this.displayPositionMs = clampedMs;
+    this.#lastFrameAt = performance.now();
+    this.#pendingSeekMs = clampedMs;
+    if (this.#seekDrainPromise) {
+      return this.#seekDrainPromise;
+    }
+
+    this.#seekInFlight = true;
+    const startNonSeekSeq = this.#nonSeekActionSeq;
+    const drain = (async () => {
+      try {
+        while (
+          this.#pendingSeekMs !== null &&
+          !this.#disposed &&
+          this.#nonSeekActionSeq === startNonSeekSeq
+        ) {
+          const nextMs = this.#pendingSeekMs;
+          this.#pendingSeekMs = null;
+          const snap = await this.#transport.seekMs(nextMs);
+          if (this.#disposed || this.#nonSeekActionSeq !== startNonSeekSeq) {
+            break;
+          }
+          if (this.#pendingSeekMs === null) {
+            this.displayPositionMs = snap.position_ms;
+            this.#lastFrameAt = performance.now();
+          }
+        }
+      } catch (error) {
+        if (this.#nonSeekActionSeq === startNonSeekSeq) {
+          this.#pendingSeekMs = null;
+          if (!this.#disposed) {
+            this.displayPositionMs = this.#transport.positionMs;
+            this.#recordUnexpectedError(error);
+          }
+        }
+      } finally {
+        if (this.#nonSeekActionSeq === startNonSeekSeq) {
+          this.#seekInFlight = false;
+          this.#seekDrainPromise = null;
+        }
       }
-    } catch (error) {
-      this.#recordUnexpectedError(error);
-    }
+    })();
+    this.#seekDrainPromise = drain;
+    return drain;
   }
 }
 

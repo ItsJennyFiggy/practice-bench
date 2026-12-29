@@ -2013,10 +2013,109 @@ describe('WaveformTimeline', () => {
     expect(target.querySelectorAll('.ruler-tick')).toHaveLength(6);
     const playhead = target.querySelector<HTMLElement>('#playhead-needle');
     expect(playhead).not.toBeNull();
-    expect(playhead?.style.left).toBe('0%');
+    expect(playhead?.style.transform).toBe('translate3d(0%, 0, 0)');
 
     expect(target.querySelector('.preroll-badge')).toBeNull();
     expect(target.querySelector('[role="status"]')).toBeNull();
     expect(target.textContent).not.toContain('Count-in');
+  });
+
+  it('does not auto-follow the zoomed viewport while dragging the overview scrubber and resumes after release', () => {
+    const props = $state({
+      trackId: 't1',
+      waveform: sampleWaveform,
+      positionMs: 100_000,
+      durationMs: 200_000,
+      checkpoints: [
+        makeCheckpoint('cp1', 'Intro', 0),
+        makeCheckpoint('cp2', 'Bridge', 100_000),
+      ],
+      activeCheckpointId: 'cp1',
+      trackDefaultBpm: 120,
+      isOffline: false,
+      theme: 'dark' as const,
+      onSeek: vi.fn(),
+      onSelectCheckpoint: vi.fn(),
+    });
+    mounted = mount(WaveformTimeline, { target, props });
+    flushSync();
+
+    const stage = target.querySelector<HTMLElement>(
+      '#waveform-stage',
+    ) as HTMLElement;
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 360,
+      width: 1000,
+      height: 360,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    const overview = target.querySelector<HTMLElement>(
+      '.overview-scrubber',
+    ) as HTMLElement;
+    vi.spyOn(overview, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 44,
+      width: 1000,
+      height: 44,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    const zoomInBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Zoom in waveform"]',
+    ) as HTMLButtonElement;
+    zoomInBtn.click();
+    zoomInBtn.click();
+    flushSync();
+
+    const readTicks = () =>
+      Array.from(target.querySelectorAll<HTMLElement>('.ruler-tick')).map(
+        (el) => el.textContent?.trim(),
+      );
+    const zoomedTicks = readTicks();
+    expect(zoomedTicks[0]).not.toBe('00:00.0');
+
+    overview.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        buttons: 1,
+        pointerId: 1,
+        clientX: 500,
+      }),
+    );
+    flushSync();
+
+    // Move playhead far outside the zoomed viewport while scrubbing is active.
+    props.positionMs = 190_000;
+    flushSync();
+    expect(readTicks()).toEqual(zoomedTicks);
+
+    // Release the overview scrub; subsequent out-of-window playhead movement auto-follows.
+    overview.dispatchEvent(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        buttons: 0,
+        pointerId: 1,
+        clientX: 500,
+      }),
+    );
+    flushSync();
+
+    props.positionMs = 195_000;
+    flushSync();
+    expect(readTicks()).not.toEqual(zoomedTicks);
+    expect(readTicks()[readTicks().length - 1]).toBe(formatTimecode(200_000));
   });
 });
