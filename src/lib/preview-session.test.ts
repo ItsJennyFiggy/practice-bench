@@ -342,4 +342,40 @@ describe('PreviewSession', () => {
     expect(session.speedRamp.enabled).toBe(false);
     expect(session.loopBounds).toBeNull();
   });
+
+  it('tracks live tempoRatio across Speed Ramp enable, config update, disable, manual DSP edit, and track switch without mutating persisted tempo_ratio', () => {
+    const { session } = setupLoopPreviewSession();
+    const initialTrackId = session.activeTrack!.id;
+    const initialPersistedTempo = session.activeTrack!.tempo_ratio;
+
+    expect(session.speedRamp.enabled).toBe(true);
+    expect(session.tempoRatio).toBe(session.speedRamp.config.start_ratio);
+    expect(session.activeTrack!.tempo_ratio).toBe(initialPersistedTempo);
+
+    session.updateSpeedRampConfig({
+      ...session.speedRamp.config,
+      start_ratio: 0.8,
+    });
+    expect(session.tempoRatio).toBe(0.8);
+    expect(session.activeTrack!.tempo_ratio).toBe(initialPersistedTempo);
+
+    session.setSpeedRampEnabled(false);
+    expect(session.tempoRatio).toBe(0.8);
+
+    session.setTrackDsp(initialTrackId, {
+      tempo_ratio: 0.95,
+      pitch_semitones: 0,
+      fine_tune_cents: 0,
+    });
+    expect(session.tempoRatio).toBe(0.95);
+
+    session.setSpeedRampEnabled(true);
+    expect(session.tempoRatio).toBe(0.8);
+
+    const otherTrack = Object.values(session.tracksBySongId)
+      .flat()
+      .find((t) => t.id !== initialTrackId)!;
+    session.selectTrack(otherTrack.id);
+    expect(session.tempoRatio).toBe(otherTrack.tempo_ratio ?? 1);
+  });
 });

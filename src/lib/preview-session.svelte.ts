@@ -19,6 +19,7 @@ import {
   buildSpeedRampSnapshot,
   clampSpeedRampConfig,
 } from './loop-contract';
+import { DEFAULT_TEMPO_RATIO } from './playback-dsp';
 import type { MidiLearnTarget, MidiMapScope } from './midi-learn';
 import {
   createEmptyPreviewMidiMapState,
@@ -53,6 +54,11 @@ export interface PreviewMountOptions {
 export class PreviewSession {
   readonly #mode: PreviewMode;
   #state: PreviewFixture;
+  /**
+   * Session-only live tempo ratio driven by Speed Ramp so preview mode mirrors
+   * the audio engine without mutating the persisted track `tempo_ratio`.
+   */
+  #liveTempoRatio = $state<number | null>(null);
   /**
    * Map Mode state preserved when a preview exits Map Mode, so re-entering
    * restores the fixture's bindings, scope, and ports instead of rebuilding
@@ -123,6 +129,13 @@ export class PreviewSession {
   }
   get speedRamp(): SpeedRampSnapshot {
     return this.#state.speedRamp;
+  }
+  get tempoRatio(): number {
+    return (
+      this.#liveTempoRatio ??
+      this.activeTrack?.tempo_ratio ??
+      DEFAULT_TEMPO_RATIO
+    );
   }
   get mixer(): MixerSettings {
     return this.#state.mixer;
@@ -374,6 +387,9 @@ export class PreviewSession {
     const nextTrackId = song?.active_track_id ?? tracks[0]?.id ?? null;
     const nextTrack = tracks.find((t) => t.id === nextTrackId) ?? null;
     const songChanged = songId !== this.#state.activeSongId;
+    if (nextTrackId !== this.#state.activeTrackId) {
+      this.#liveTempoRatio = null;
+    }
     this.#state = {
       ...this.#state,
       activeSongId: songId,
@@ -399,6 +415,9 @@ export class PreviewSession {
         nextTrack = found;
         break;
       }
+    }
+    if (trackId !== this.#state.activeTrackId) {
+      this.#liveTempoRatio = null;
     }
     this.#state = {
       ...this.#state,
@@ -432,6 +451,9 @@ export class PreviewSession {
       nextMap[songId] = list.map((track) =>
         track.id === trackId ? { ...track, ...dsp } : track,
       );
+    }
+    if (trackId === this.#state.activeTrackId) {
+      this.#liveTempoRatio = null;
     }
     this.#state = { ...this.#state, tracksBySongId: nextMap };
   }
@@ -492,6 +514,7 @@ export class PreviewSession {
       }
       nextBounds = snapped;
     }
+    this.#liveTempoRatio = config.start_ratio;
     this.#state = {
       ...this.#state,
       loopBounds: nextBounds,
@@ -502,6 +525,9 @@ export class PreviewSession {
 
   updateSpeedRampConfig(config: SpeedRampConfig): void {
     const clamped = clampSpeedRampConfig(config);
+    if (this.#state.speedRamp.enabled) {
+      this.#liveTempoRatio = clamped.start_ratio;
+    }
     this.#state = {
       ...this.#state,
       speedRamp: buildSpeedRampSnapshot(clamped, {
