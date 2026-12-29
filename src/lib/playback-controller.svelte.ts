@@ -383,15 +383,15 @@ export class PlaybackController {
       this.#preview.seek(targetMs);
       return Promise.resolve();
     }
-    const clampedMs = Number.isFinite(targetMs)
-      ? Math.max(
-          0,
-          Math.min(
-            this.durationMs > 0 ? this.durationMs : targetMs,
-            Math.round(targetMs),
-          ),
-        )
-      : 0;
+    this.#transportActionSeq += 1;
+    const roundedMs = Number.isFinite(targetMs) ? Math.round(targetMs) : 0;
+    const clampedMs = Math.max(
+      0,
+      Math.min(
+        this.durationMs > 0 ? Math.round(this.durationMs) : roundedMs,
+        roundedMs,
+      ),
+    );
     this.displayPositionMs = clampedMs;
     this.#lastFrameAt = performance.now();
     this.#pendingSeekMs = clampedMs;

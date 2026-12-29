@@ -660,6 +660,11 @@ describe('OverviewScrubber', () => {
     const slider = target.querySelector<HTMLElement>(
       '.overview-scrubber',
     ) as HTMLElement;
+    const releasePointerCapture = vi.fn();
+    Object.defineProperty(slider, 'releasePointerCapture', {
+      configurable: true,
+      value: releasePointerCapture,
+    });
     vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue({
       left: 0,
       top: 0,
@@ -682,10 +687,12 @@ describe('OverviewScrubber', () => {
     reactiveProps.isOffline = true;
     flushSync();
     expect(onScrubStateChange.mock.calls).toEqual([[true], [false]]);
+    expect(releasePointerCapture).toHaveBeenCalledWith(1);
 
     unmount(mounted);
     mounted = null;
     expect(onScrubStateChange.mock.calls).toEqual([[true], [false]]);
+    expect(releasePointerCapture).toHaveBeenCalledTimes(1);
   });
 
   it('notifies scrub end when unmounted while a scrub gesture is active', () => {

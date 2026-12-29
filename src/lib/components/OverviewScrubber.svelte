@@ -205,7 +205,18 @@
   }
 
   function stopScrub(): void {
+    const pointerId = scrubbingPointerId;
     scrubbingPointerId = null;
+    if (
+      pointerId !== null &&
+      typeof containerEl?.releasePointerCapture === 'function'
+    ) {
+      try {
+        containerEl.releasePointerCapture(pointerId);
+      } catch {
+        // Ignore in synthetic test environments or when capture already ended.
+      }
+    }
     notifyScrubbing(false);
   }
 

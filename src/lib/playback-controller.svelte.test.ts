@@ -372,6 +372,58 @@ describe('PlaybackController', () => {
     await invalidPromise;
   });
 
+  it('rounds fractional seek targets to non-negative integers even when duration is zero', async () => {
+    transportMocks.loadTrackAudio.mockResolvedValueOnce(
+      makeLoadedAudio('t1', 0, 0),
+    );
+    const pendingSeek = deferred<TransportSnapshot>();
+    transportMocks.seekMs.mockReturnValueOnce(pendingSeek.promise);
+
+    const { controller: ctrl } = setupHarness({
+      track: makeTrack('t1'),
+    });
+    await vi.waitFor(() => {
+      expect(ctrl.isTrackReady).toBe(true);
+    });
+    expect(ctrl.durationMs).toBe(0);
+
+    const seekPromise = ctrl.handleSeek(1_234.6);
+    expect(ctrl.displayPositionMs).toBe(1_235);
+    expect(transportMocks.seekMs).toHaveBeenLastCalledWith(1_235);
+    pendingSeek.resolve(makeSnapshot({ position_ms: 1_235, duration_ms: 0 }));
+    await seekPromise;
+    expect(ctrl.displayPositionMs).toBe(1_235);
+  });
+
+  it('ignores an in-flight checkpoint jump response that resolves after a subsequent seek', async () => {
+    const checkpointJump = deferred<TransportSnapshot>();
+    const pendingSeek = deferred<TransportSnapshot>();
+    transportMocks.jumpToCheckpoint.mockReturnValueOnce(checkpointJump.promise);
+    transportMocks.seekMs.mockReturnValueOnce(pendingSeek.promise);
+
+    const cp = makeCheckpoint('c1', 't1', 80_000);
+    const { controller: ctrl } = setupHarness({
+      track: makeTrack('t1'),
+      checkpoints: [cp],
+    });
+    await vi.waitFor(() => {
+      expect(ctrl.isTrackReady).toBe(true);
+    });
+
+    const jumpPromise = ctrl.handleSelectCheckpoint(cp);
+    const seekPromise = ctrl.handleSeek(45_000);
+    expect(ctrl.displayPositionMs).toBe(45_000);
+
+    pendingSeek.resolve(makeSnapshot({ position_ms: 45_000 }));
+    await seekPromise;
+    expect(ctrl.displayPositionMs).toBe(45_000);
+
+    checkpointJump.resolve(makeSnapshot({ position_ms: 80_000 }));
+    await jumpPromise;
+    await tick();
+    expect(ctrl.displayPositionMs).toBe(45_000);
+  });
+
   it('coalesces overlapping seeks into single-flight IPC calls without snapping backwards while paused', async () => {
     const firstSeek = deferred<TransportSnapshot>();
     const finalSeek = deferred<TransportSnapshot>();
@@ -534,7 +586,7 @@ describe('PlaybackController', () => {
     transportMocks.getTransportSnapshot.mockReturnValue(pollSnapshot.promise);
     transportMocks.seekMs.mockReturnValueOnce(pendingSeek.promise);
 
-    const { controller: ctrl } = setupHarness({
+    const { transport, controller: ctrl } = setupHarness({
       track: makeTrack('t1'),
     });
     await vi.waitFor(() => {
@@ -544,19 +596,26 @@ describe('PlaybackController', () => {
     await ctrl.handleTogglePlayPause();
     flushSync();
 
+    // Start the seek first so the subsequent 200ms poll shares its transportToken
+    // and returns a non-null stale snapshot while the seek is still in flight.
+    const seekPromise = ctrl.handleSeek(70_000);
+    expect(ctrl.displayPositionMs).toBe(70_000);
+
     const [id, cb] = rafCallbacks.entries().next().value!;
     rafCallbacks.delete(id);
     now = 1_250;
     cb(now);
     expect(transportMocks.getTransportSnapshot).toHaveBeenCalledTimes(1);
-
-    const seekPromise = ctrl.handleSeek(70_000);
-    expect(ctrl.displayPositionMs).toBe(70_000);
+    // The 250ms rAF step interpolates forward by MAX_INTERPOLATION_DELTA_MS (100ms).
+    const positionAfterFrame = ctrl.displayPositionMs;
+    expect(positionAfterFrame).toBe(70_100);
 
     pollSnapshot.resolve(makeSnapshot({ is_playing: true, position_ms: 250 }));
     await pollSnapshot.promise;
-    await tick();
-    expect(ctrl.displayPositionMs).toBe(70_000);
+    await vi.waitFor(() => {
+      expect(transport.positionMs).toBe(250);
+    });
+    expect(ctrl.displayPositionMs).toBe(positionAfterFrame);
 
     pendingSeek.resolve(
       makeSnapshot({ is_playing: true, position_ms: 70_000 }),
