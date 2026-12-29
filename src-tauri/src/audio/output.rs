@@ -20,9 +20,29 @@ use super::watcher::{DefaultOutputAction, decide_default_output_action};
 use super::waveform::AudioError;
 
 const DECLICK_RAMP_MS: u32 = 5;
+const DSP_CROSSFADE_MS: u32 = 10;
 const DECLICK_FADE_WAIT_MS: u64 = 12;
 const MAX_CLICK_VOICES: usize = 8;
 const POSITION_EPSILON: f64 = 1e-9;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DspCrossfadeDirection {
+    ToDsp,
+    ToBypass,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct DspCrossfade {
+    direction: DspCrossfadeDirection,
+    /// Step index in `0..=total_steps`: `0` = 100% bypass, `total_steps` = 100% DSP stretcher.
+    mix_step: u32,
+    total_steps: u32,
+    /// Source-frame cursor for whichever branch is currently fading out:
+    /// - `ToDsp`: tracks the fading-out bypass cursor (advancing at `1.0` per output frame).
+    /// - `ToBypass`: tracks the fading-out stretcher cursor (advancing at the stretcher's
+    ///   previous `tempo_ratio` per output frame).
+    fading_branch_frame_pos: f64,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum LoopTransition {
@@ -60,6 +80,8 @@ pub struct PlaybackRenderer {
     stretcher_input_frame: i64,
     stretcher_primed: bool,
     stretcher_prime_count: u64,
+    dsp_params: PlaybackDspParams,
+    dsp_crossfade: Option<DspCrossfade>,
     stretcher: AudioStretcher,
     mixer: MixerSettings,
     click_sound: ClickSound,
@@ -94,6 +116,8 @@ impl PlaybackRenderer {
             stretcher_input_frame: 0,
             stretcher_primed: false,
             stretcher_prime_count: 0,
+            dsp_params: PlaybackDspParams::default(),
+            dsp_crossfade: None,
             stretcher,
             mixer: MixerSettings::default(),
             click_sound,
@@ -149,7 +173,7 @@ impl PlaybackRenderer {
     }
 
     pub fn playback_dsp(&self) -> PlaybackDspParams {
-        self.stretcher.params()
+        self.dsp_params
     }
 
     pub fn loop_state_snapshot(&self) -> LoopStateSnapshot {
@@ -310,7 +334,7 @@ impl PlaybackRenderer {
         let resolved_config = config.unwrap_or_else(|| self.speed_ramp.config());
         resolved_config.validate()?;
 
-        let mut dsp = self.stretcher.params();
+        let mut dsp = self.dsp_params;
         dsp.tempo_ratio = resolved_config.start_ratio;
         self.set_playback_dsp(dsp)?;
 
@@ -329,18 +353,105 @@ impl PlaybackRenderer {
         Ok(())
     }
 
-    /// Updates tempo/pitch DSP parameters live; resets stretcher and triggers declick only on bypass transitions.
+    /// Updates tempo/pitch DSP parameters live with click-free raised-cosine crossfades across
+    /// bypass boundaries and continuous STFT updates for live DSP-to-DSP changes.
     pub fn set_playback_dsp(&mut self, params: PlaybackDspParams) -> Result<(), AudioError> {
         params.validate()?;
-        if params == self.stretcher.params() {
+        if params == self.dsp_params {
             return Ok(());
         }
-        let was_bypass = self.stretcher.is_bypass();
-        self.stretcher.set_params(params)?;
-        if was_bypass != self.stretcher.is_bypass() {
-            self.reset_dsp_and_voices();
-            self.gain = 0.0;
-            self.fading_out = false;
+        let was_bypass = self.dsp_params.is_bypass();
+        let now_bypass = params.is_bypass();
+        self.dsp_params = params;
+
+        let track_actively_rendering = (self.is_playing || self.fading_out)
+            && self.gain > 0.0
+            && self.track.is_some()
+            && self.source_frame_pos >= -POSITION_EPSILON
+            && self.loop_transition == LoopTransition::None;
+
+        if !track_actively_rendering {
+            self.dsp_crossfade = None;
+            self.stretcher.set_params(params)?;
+            if was_bypass != now_bypass {
+                self.stretcher.reset();
+                self.stretcher_primed = false;
+                self.stretcher_input_frame = 0;
+                if self.is_playing && !now_bypass {
+                    self.preprime_stretcher_if_ready();
+                }
+            }
+            return Ok(());
+        }
+
+        match (was_bypass, now_bypass) {
+            (true, false) => {
+                // Entering DSP from bypass while track audio is actively playing.
+                self.stretcher.set_params(params)?;
+                if let Some(cf) = self.dsp_crossfade {
+                    // Reverse an in-flight DSP -> Bypass crossfade back to DSP seamlessly.
+                    let bypass_pos = self.source_frame_pos;
+                    self.source_frame_pos = cf.fading_branch_frame_pos;
+                    if cf.mix_step >= cf.total_steps {
+                        self.dsp_crossfade = None;
+                    } else {
+                        self.dsp_crossfade = Some(DspCrossfade {
+                            direction: DspCrossfadeDirection::ToDsp,
+                            mix_step: cf.mix_step,
+                            total_steps: cf.total_steps,
+                            fading_branch_frame_pos: bypass_pos,
+                        });
+                    }
+                } else {
+                    // Pre-prime off the RT audio thread and crossfade smoothly from bypass to DSP.
+                    self.source_frame_pos = self.source_frame_pos.max(0.0);
+                    self.stretcher.reset();
+                    self.stretcher_primed = false;
+                    self.stretcher_input_frame = 0;
+                    self.prime_stretcher_at_current_pos();
+                    let total_steps = crossfade_frames_for_rate(self.output_sample_rate);
+                    self.dsp_crossfade = Some(DspCrossfade {
+                        direction: DspCrossfadeDirection::ToDsp,
+                        mix_step: 0,
+                        total_steps,
+                        fading_branch_frame_pos: self.source_frame_pos,
+                    });
+                }
+            }
+            (false, true) => {
+                // Returning from DSP to bypass while track audio is actively playing.
+                // Keep the stretcher running at its previous parameters until the crossfade tail ends.
+                if let Some(cf) = self.dsp_crossfade {
+                    // Reverse an in-flight Bypass -> DSP crossfade back to bypass seamlessly.
+                    let stretcher_pos = self.source_frame_pos;
+                    self.source_frame_pos = cf.fading_branch_frame_pos;
+                    if cf.mix_step == 0 {
+                        self.finish_dsp_to_bypass_crossfade();
+                    } else {
+                        self.dsp_crossfade = Some(DspCrossfade {
+                            direction: DspCrossfadeDirection::ToBypass,
+                            mix_step: cf.mix_step,
+                            total_steps: cf.total_steps,
+                            fading_branch_frame_pos: stretcher_pos,
+                        });
+                    }
+                } else if self.stretcher_primed {
+                    let total_steps = crossfade_frames_for_rate(self.output_sample_rate);
+                    self.dsp_crossfade = Some(DspCrossfade {
+                        direction: DspCrossfadeDirection::ToBypass,
+                        mix_step: total_steps,
+                        total_steps,
+                        fading_branch_frame_pos: self.source_frame_pos,
+                    });
+                } else {
+                    self.finish_dsp_to_bypass_crossfade();
+                }
+            }
+            (false, false) => {
+                // Live DSP -> DSP parameter change: update STFT transpose/tempo in place without reset.
+                self.stretcher.set_params(params)?;
+            }
+            (true, true) => {}
         }
         Ok(())
     }
@@ -488,8 +599,25 @@ impl PlaybackRenderer {
                 return;
             }
 
-            let tempo_ratio = self.stretcher.params().tempo_ratio;
-            let bypass = self.stretcher.is_bypass();
+            if self.dsp_crossfade.is_some() {
+                let finished = self.render_dsp_crossfade_chunk(
+                    output,
+                    &mut frame_idx,
+                    total_frames,
+                    out_ch,
+                    full_len,
+                    ramp_step,
+                    loop_end_frame,
+                    total_out_frames,
+                );
+                if finished {
+                    return;
+                }
+                continue;
+            }
+
+            let tempo_ratio = self.dsp_params.tempo_ratio;
+            let bypass = self.dsp_params.is_bypass();
 
             if bypass || self.track.is_none() || self.source_frame_pos < -POSITION_EPSILON {
                 let frame_gain = self.step_declick_gain(ramp_step);
@@ -526,45 +654,13 @@ impl PlaybackRenderer {
                 self.prime_stretcher_at_current_pos();
             }
 
-            let mut chunk_frames =
-                (total_frames - frame_idx).min(AudioStretcher::max_out_chunk_frames());
-            let stop_boundary = match (loop_end_frame, total_out_frames) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (Some(a), None) => Some(a),
-                (None, Some(b)) => Some(b),
-                (None, None) => None,
-            };
-            if let Some(end_frame) = stop_boundary {
-                let remaining_src = ((end_frame as f64) - self.source_frame_pos).max(0.0);
-                let frames_until_end = (remaining_src / tempo_ratio).ceil() as usize;
-                chunk_frames = chunk_frames.min(frames_until_end.max(1));
-            }
-
-            let next_pos = self.source_frame_pos + (chunk_frames as f64) * tempo_ratio;
-            let in_lat = self.stretcher.input_latency() as i64;
-            let out_lat = self.stretcher.output_latency() as f64;
-            let target_in_frame = (next_pos + out_lat * tempo_ratio).round() as i64 + in_lat;
-            let max_in = ((chunk_frames as f64) * 2.0)
-                .ceil()
-                .min(AudioStretcher::max_in_chunk_frames() as f64) as i64;
-            let in_frames =
-                (target_in_frame - self.stretcher_input_frame).clamp(0, max_in) as usize;
-            let start_in_frame = self.stretcher_input_frame;
-            self.stretcher_input_frame += in_frames as i64;
-
-            let out_sr = self.output_sample_rate;
-            if let Some(track) = self.track.as_ref() {
-                self.stretcher
-                    .process_chunk(in_frames, chunk_frames, |in_offset, ch| {
-                        sample_decoded_track(
-                            track,
-                            out_sr,
-                            out_ch,
-                            (start_in_frame + in_offset as i64) as f64,
-                            ch,
-                        )
-                    });
-            }
+            let chunk_frames = self.bounded_dsp_chunk_frames(
+                total_frames - frame_idx,
+                tempo_ratio,
+                loop_end_frame,
+                total_out_frames,
+            );
+            self.process_stretcher_chunk(self.source_frame_pos, tempo_ratio, chunk_frames, out_ch);
 
             for local_frame in 0..chunk_frames {
                 if let Some(loop_end) = loop_end_frame
@@ -668,8 +764,9 @@ impl PlaybackRenderer {
         }
 
         if let Some(tempo_ratio) = next_tempo {
-            let mut dsp = self.stretcher.params();
+            let mut dsp = self.dsp_params;
             dsp.tempo_ratio = tempo_ratio;
+            self.dsp_params = dsp;
             let applied = self.stretcher.set_params(dsp);
             debug_assert!(
                 applied.is_ok(),
@@ -705,7 +802,7 @@ impl PlaybackRenderer {
                 }
             }
             LoopRepeatMode::CountIn => {
-                let effective_tempo = self.stretcher.params().tempo_ratio;
+                let effective_tempo = self.dsp_params.tempo_ratio;
                 let effective_bpm = self.loop_bpm * effective_tempo;
                 let beat_frames = (60.0 * f64::from(self.output_sample_rate)) / effective_bpm;
                 let total_beats = self.loop_settings.count_in_beats;
@@ -821,8 +918,211 @@ impl PlaybackRenderer {
         }
     }
 
+    /// Renders one bounded chunk of an active bypass <-> DSP raised-cosine crossfade without
+    /// heap allocation. Returns `true` when playback stopped or finished fading out.
+    #[allow(clippy::too_many_arguments)]
+    fn render_dsp_crossfade_chunk(
+        &mut self,
+        output: &mut [f32],
+        frame_idx: &mut usize,
+        total_frames: usize,
+        out_ch: usize,
+        full_len: usize,
+        ramp_step: f32,
+        loop_end_frame: Option<i64>,
+        total_out_frames: Option<i64>,
+    ) -> bool {
+        let Some(mut cf) = self.dsp_crossfade else {
+            return false;
+        };
+        if self.track.is_none() || self.source_frame_pos < -POSITION_EPSILON {
+            if cf.direction == DspCrossfadeDirection::ToBypass {
+                self.finish_dsp_to_bypass_crossfade();
+            } else {
+                self.dsp_crossfade = None;
+            }
+            return false;
+        }
+        if self.source_frame_pos < 0.0 {
+            self.source_frame_pos = 0.0;
+        }
+        if !self.stretcher_primed {
+            if cf.direction == DspCrossfadeDirection::ToBypass {
+                self.finish_dsp_to_bypass_crossfade();
+                return false;
+            }
+            self.prime_stretcher_at_current_pos();
+        }
+
+        let remaining_cf_frames = match cf.direction {
+            DspCrossfadeDirection::ToDsp => (cf.total_steps.saturating_sub(cf.mix_step)) as usize,
+            DspCrossfadeDirection::ToBypass => cf.mix_step as usize,
+        };
+        if remaining_cf_frames == 0 {
+            if cf.direction == DspCrossfadeDirection::ToBypass {
+                self.finish_dsp_to_bypass_crossfade();
+            } else {
+                self.dsp_crossfade = None;
+            }
+            return false;
+        }
+
+        let tempo_ratio = self.dsp_params.tempo_ratio;
+        let stretcher_tempo_ratio = self.stretcher.params().tempo_ratio;
+        let chunk_frames = self
+            .bounded_dsp_chunk_frames(
+                total_frames - *frame_idx,
+                tempo_ratio,
+                loop_end_frame,
+                total_out_frames,
+            )
+            .min(remaining_cf_frames);
+
+        let stretcher_start_pos = match cf.direction {
+            DspCrossfadeDirection::ToDsp => self.source_frame_pos,
+            DspCrossfadeDirection::ToBypass => cf.fading_branch_frame_pos,
+        };
+        self.process_stretcher_chunk(
+            stretcher_start_pos,
+            stretcher_tempo_ratio,
+            chunk_frames,
+            out_ch,
+        );
+        let out_sr = self.output_sample_rate;
+
+        let inv_total_steps = 1.0 / (cf.total_steps.max(1) as f32);
+        for local_frame in 0..chunk_frames {
+            if let Some(loop_end) = loop_end_frame
+                && self.source_frame_pos >= (loop_end as f64) - POSITION_EPSILON
+            {
+                break;
+            }
+            if let Some(end_frame) = total_out_frames
+                && self.source_frame_pos >= (end_frame as f64) - POSITION_EPSILON
+            {
+                output[*frame_idx * out_ch..full_len].fill(0.0);
+                self.stop_at_track_end(end_frame);
+                return true;
+            }
+
+            let dsp_weight = raised_cosine((cf.mix_step as f32) * inv_total_steps);
+            let bypass_weight = 1.0 - dsp_weight;
+            let frame_gain = self.step_declick_gain(ramp_step);
+            let cue_sample = self.step_click_voices();
+            let bypass_pos = match cf.direction {
+                DspCrossfadeDirection::ToDsp => cf.fading_branch_frame_pos,
+                DspCrossfadeDirection::ToBypass => self.source_frame_pos,
+            };
+            let base = *frame_idx * out_ch;
+            for ch_idx in 0..out_ch {
+                let bypass_sample = self.track.as_ref().map_or(0.0, |track| {
+                    sample_decoded_track(track, out_sr, out_ch, bypass_pos.max(0.0), ch_idx)
+                });
+                let dsp_sample = self.stretcher.output_sample(local_frame, ch_idx);
+                let track_sample = bypass_sample * bypass_weight + dsp_sample * dsp_weight;
+                output[base + ch_idx] =
+                    mix_sample(track_sample, cue_sample, self.mixer) * frame_gain;
+            }
+
+            self.source_frame_pos += tempo_ratio;
+            match cf.direction {
+                DspCrossfadeDirection::ToDsp => {
+                    cf.fading_branch_frame_pos += 1.0;
+                    cf.mix_step = (cf.mix_step + 1).min(cf.total_steps);
+                }
+                DspCrossfadeDirection::ToBypass => {
+                    cf.fading_branch_frame_pos += stretcher_tempo_ratio;
+                    cf.mix_step = cf.mix_step.saturating_sub(1);
+                }
+            }
+            *frame_idx += 1;
+
+            if self.fading_out && self.gain <= 0.0 {
+                self.finish_fade_out();
+                output[*frame_idx * out_ch..full_len].fill(0.0);
+                return true;
+            }
+        }
+
+        match cf.direction {
+            DspCrossfadeDirection::ToDsp if cf.mix_step >= cf.total_steps => {
+                self.dsp_crossfade = None;
+            }
+            DspCrossfadeDirection::ToBypass if cf.mix_step == 0 => {
+                self.finish_dsp_to_bypass_crossfade();
+            }
+            _ => {
+                self.dsp_crossfade = Some(cf);
+            }
+        }
+        false
+    }
+
+    fn finish_dsp_to_bypass_crossfade(&mut self) {
+        self.dsp_crossfade = None;
+        let _ = self.stretcher.set_params(self.dsp_params);
+        self.stretcher.reset();
+        self.stretcher_primed = false;
+        self.stretcher_input_frame = 0;
+    }
+
+    fn bounded_dsp_chunk_frames(
+        &self,
+        remaining_out: usize,
+        tempo_ratio: f64,
+        loop_end_frame: Option<i64>,
+        total_out_frames: Option<i64>,
+    ) -> usize {
+        let mut chunk_frames = remaining_out.min(AudioStretcher::max_out_chunk_frames());
+        let stop_boundary = match (loop_end_frame, total_out_frames) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+        if let Some(end_frame) = stop_boundary {
+            let remaining_src = ((end_frame as f64) - self.source_frame_pos).max(0.0);
+            let frames_until_end = (remaining_src / tempo_ratio).ceil() as usize;
+            chunk_frames = chunk_frames.min(frames_until_end.max(1));
+        }
+        chunk_frames
+    }
+
+    fn process_stretcher_chunk(
+        &mut self,
+        start_pos: f64,
+        tempo_ratio: f64,
+        chunk_frames: usize,
+        out_ch: usize,
+    ) {
+        let next_pos = start_pos + (chunk_frames as f64) * tempo_ratio;
+        let in_lat = self.stretcher.input_latency() as i64;
+        let out_lat = self.stretcher.output_latency() as f64;
+        let target_in_frame = (next_pos + out_lat * tempo_ratio).round() as i64 + in_lat;
+        let max_in = ((chunk_frames as f64) * 2.0)
+            .ceil()
+            .min(AudioStretcher::max_in_chunk_frames() as f64) as i64;
+        let in_frames = (target_in_frame - self.stretcher_input_frame).clamp(0, max_in) as usize;
+        let start_in_frame = self.stretcher_input_frame;
+        self.stretcher_input_frame += in_frames as i64;
+
+        let out_sr = self.output_sample_rate;
+        if let Some(track) = self.track.as_ref() {
+            self.stretcher
+                .process_chunk(in_frames, chunk_frames, |in_offset, ch| {
+                    sample_decoded_track(
+                        track,
+                        out_sr,
+                        out_ch,
+                        (start_in_frame + in_offset as i64) as f64,
+                        ch,
+                    )
+                });
+        }
+    }
+
     fn preprime_stretcher_if_ready(&mut self) {
-        if !self.stretcher.is_bypass()
+        if !self.dsp_params.is_bypass()
             && !self.stretcher_primed
             && self.track.is_some()
             && self.source_frame_pos >= -POSITION_EPSILON
@@ -881,6 +1181,8 @@ impl PlaybackRenderer {
     }
 
     fn reset_dsp_and_voices(&mut self) {
+        self.dsp_crossfade = None;
+        let _ = self.stretcher.set_params(self.dsp_params);
         self.stretcher.reset();
         self.stretcher_primed = false;
         self.stretcher_input_frame = 0;
@@ -1017,6 +1319,15 @@ fn validate_output_format(sample_rate: u32, channels: u16) -> Result<(), AudioEr
 
 fn ramp_frames_for_rate(sample_rate: u32) -> u32 {
     ((u64::from(sample_rate) * u64::from(DECLICK_RAMP_MS)) / 1_000).max(1) as u32
+}
+
+fn crossfade_frames_for_rate(sample_rate: u32) -> u32 {
+    ((u64::from(sample_rate) * u64::from(DSP_CROSSFADE_MS)) / 1_000).max(1) as u32
+}
+
+#[inline]
+fn raised_cosine(t: f32) -> f32 {
+    0.5 - 0.5 * (std::f32::consts::PI * t.clamp(0.0, 1.0)).cos()
 }
 
 fn ms_to_frame(position_ms: i64, sample_rate: u32) -> i64 {
@@ -1618,4 +1929,490 @@ where
             None,
         )
         .map_err(|err| AudioError::Output(err.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f32::consts::TAU;
+
+    use super::*;
+
+    fn stereo_sine_track(sr: u32, seconds: usize, freq_hz: f32, amp: f32) -> DecodedAudio {
+        let frames = sr as usize * seconds;
+        let mut samples = Vec::with_capacity(frames * 2);
+        for frame in 0..frames {
+            let t = frame as f32 / sr as f32;
+            samples.push(amp * (TAU * freq_hz * t).sin());
+            samples.push(amp * (TAU * freq_hz * t + 0.7).sin());
+        }
+        DecodedAudio {
+            sample_rate: sr,
+            channels: 2,
+            duration_ms: (seconds as u64) * 1_000,
+            samples,
+        }
+    }
+
+    fn stereo_multi_harmonic_track(sr: u32, seconds: usize) -> DecodedAudio {
+        let frames = sr as usize * seconds;
+        let mut samples = Vec::with_capacity(frames * 2);
+        for frame in 0..frames {
+            let t = frame as f32 / sr as f32;
+            let l = 0.45 * (TAU * 440.0 * t).sin()
+                + 0.20 * (TAU * 880.0 * t + 0.4).sin()
+                + 0.10 * (TAU * 1320.0 * t + 1.1).sin();
+            let r = 0.45 * (TAU * 440.0 * t + 0.7).sin()
+                + 0.20 * (TAU * 880.0 * t + 1.2).sin()
+                + 0.10 * (TAU * 1320.0 * t + 2.0).sin();
+            samples.push(l);
+            samples.push(r);
+        }
+        DecodedAudio {
+            sample_rate: sr,
+            channels: 2,
+            duration_ms: (seconds as u64) * 1_000,
+            samples,
+        }
+    }
+
+    fn max_stereo_sample_step(interleaved: &[f32]) -> f32 {
+        let frames = interleaved.len() / 2;
+        let mut max_delta = 0.0_f32;
+        for frame in 1..frames {
+            for ch in 0..2 {
+                let delta = (interleaved[frame * 2 + ch] - interleaved[(frame - 1) * 2 + ch]).abs();
+                max_delta = max_delta.max(delta);
+            }
+        }
+        max_delta
+    }
+
+    fn rms(samples: &[f32]) -> f32 {
+        if samples.is_empty() {
+            return 0.0;
+        }
+        let sum_sq: f64 = samples.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
+        (sum_sq / samples.len() as f64).sqrt() as f32
+    }
+
+    fn estimate_channel_freq_hz(interleaved: &[f32], ch: usize, sr: u32) -> f32 {
+        let channel: Vec<f32> = interleaved.iter().skip(ch).step_by(2).copied().collect();
+        let crossings = channel
+            .windows(2)
+            .filter(|w| w[0] <= 0.0 && w[1] > 0.0)
+            .count();
+        let secs = channel.len() as f32 / sr as f32;
+        crossings as f32 / secs
+    }
+
+    fn assert_continuous_rms(
+        interleaved: &[f32],
+        sr: u32,
+        min_5ms_rms: f32,
+        min_20ms_rms: f32,
+        label: &str,
+    ) {
+        let win_5ms = ((sr as usize * 5) / 1_000) * 2;
+        for (idx, window) in interleaved.chunks_exact(win_5ms).enumerate() {
+            let level = rms(window);
+            assert!(
+                level > min_5ms_rms,
+                "{label}: dropout in 5 ms window {idx}, rms={level:.4} (expected > {min_5ms_rms})"
+            );
+        }
+        let win_20ms = ((sr as usize * 20) / 1_000) * 2;
+        for (idx, window) in interleaved.chunks_exact(win_20ms).enumerate() {
+            let level = rms(window);
+            assert!(
+                level > min_20ms_rms,
+                "{label}: dropout in 20 ms window {idx}, rms={level:.4} (expected > {min_20ms_rms})"
+            );
+        }
+    }
+
+    fn pitch_params(semitones: i32) -> PlaybackDspParams {
+        PlaybackDspParams {
+            tempo_ratio: 1.0,
+            pitch_semitones: semitones,
+            fine_tune_cents: 0,
+        }
+    }
+
+    fn render_stitched_chunks(
+        renderer: &mut PlaybackRenderer,
+        prev_last_frame: [f32; 2],
+        chunks: usize,
+        chunk_frames: usize,
+        label: &str,
+    ) -> Vec<f32> {
+        let mut stitched = Vec::with_capacity((1 + chunks * chunk_frames) * 2);
+        stitched.extend_from_slice(&prev_last_frame);
+        let mut buf = vec![0.0_f32; chunk_frames * 2];
+        let mut prev_pos = renderer.position_ms();
+        for _ in 0..chunks {
+            renderer.render_interleaved(&mut buf);
+            assert!(buf.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+            let next_pos = renderer.position_ms();
+            assert!(next_pos > prev_pos, "{label}: playhead stalled");
+            prev_pos = next_pos;
+            stitched.extend_from_slice(&buf);
+        }
+        stitched
+    }
+
+    #[test]
+    fn entering_dsp_from_bypass_crossfades_smoothly_without_pop_or_rt_prime() {
+        let sr = 48_000_u32;
+        let chunk_frames = 512_usize;
+
+        for (label, track, check_pitch) in [
+            ("sine440", stereo_sine_track(sr, 4, 440.0, 0.7), true),
+            ("multiharm", stereo_multi_harmonic_track(sr, 4), false),
+        ] {
+            let mut renderer = PlaybackRenderer::new(sr, 2).expect("renderer");
+            renderer.load_track(track);
+            renderer.set_playing(true);
+
+            let mut pre = vec![0.0_f32; chunk_frames * 2];
+            for _ in 0..8 {
+                renderer.render_interleaved(&mut pre);
+            }
+            let steady_step = max_stereo_sample_step(&pre);
+            let pos_before = renderer.position_ms();
+            assert_eq!(renderer.stretcher_prime_count(), 0);
+
+            renderer
+                .set_playback_dsp(pitch_params(1))
+                .expect("enter +1 st");
+            assert_eq!(renderer.stretcher_prime_count(), 1);
+
+            let post_chunks = 20_usize;
+            let stitched = render_stitched_chunks(
+                &mut renderer,
+                [pre[pre.len() - 2], pre[pre.len() - 1]],
+                post_chunks,
+                chunk_frames,
+                label,
+            );
+            assert_eq!(renderer.stretcher_prime_count(), 1);
+
+            let max_step = max_stereo_sample_step(&stitched);
+            assert!(
+                max_step <= steady_step * 1.5,
+                "{label}: 0 -> +1 st step pop: max_step={max_step:.5}, steady={steady_step:.5}"
+            );
+            assert_continuous_rms(&stitched[2..], sr, 0.15, 0.20, label);
+
+            let expected_ms =
+                pos_before + (((post_chunks * chunk_frames) as i64 * 1_000) / i64::from(sr));
+            assert!((renderer.position_ms() - expected_ms).abs() <= 2);
+
+            if check_pitch {
+                let expected_hz = 440.0 * 2.0_f32.powf(1.0 / 12.0);
+                let tail = &stitched[2 + 4_800 * 2..];
+                for ch in 0..2 {
+                    let measured = estimate_channel_freq_hz(tail, ch, sr);
+                    assert!(
+                        (measured - expected_hz).abs() < 15.0,
+                        "{label} ch {ch}: expected ~{expected_hz:.1} Hz, got {measured:.1} Hz"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn returning_to_bypass_from_dsp_crossfades_smoothly_without_pop_or_dropout() {
+        let sr = 48_000_u32;
+        let chunk_frames = 512_usize;
+
+        for (label, track) in [
+            ("sine440", stereo_sine_track(sr, 4, 440.0, 0.7)),
+            ("multiharm", stereo_multi_harmonic_track(sr, 4)),
+        ] {
+            let source_samples = track.samples.clone();
+            let mut renderer = PlaybackRenderer::new(sr, 2).expect("renderer");
+            renderer.load_track(track);
+            renderer.set_playback_dsp(pitch_params(1)).expect("set +1");
+            renderer.set_playing(true);
+
+            let mut pre = vec![0.0_f32; chunk_frames * 2];
+            for _ in 0..10 {
+                renderer.render_interleaved(&mut pre);
+            }
+            let steady_step = max_stereo_sample_step(&pre);
+            let start_frame = 10 * chunk_frames;
+            let pos_before = renderer.position_ms();
+
+            renderer
+                .set_playback_dsp(PlaybackDspParams::default())
+                .expect("return to 0 st");
+            assert_eq!(renderer.playback_dsp(), PlaybackDspParams::default());
+
+            let post_chunks = 8_usize;
+            let stitched = render_stitched_chunks(
+                &mut renderer,
+                [pre[pre.len() - 2], pre[pre.len() - 1]],
+                post_chunks,
+                chunk_frames,
+                label,
+            );
+            let max_step = max_stereo_sample_step(&stitched);
+            assert!(
+                max_step <= steady_step * 1.5,
+                "{label}: +1 -> 0 st step pop: max_step={max_step:.5}, steady={steady_step:.5}"
+            );
+            assert_continuous_rms(&stitched[2..], sr, 0.15, 0.20, label);
+
+            let expected_ms =
+                pos_before + (((post_chunks * chunk_frames) as i64 * 1_000) / i64::from(sr));
+            assert!((renderer.position_ms() - expected_ms).abs() <= 2);
+
+            let bypass_offset_frames = 512_usize;
+            let rendered_bypass = &stitched[2 + bypass_offset_frames * 2..];
+            let expected_start = (start_frame + bypass_offset_frames) * 2;
+            let expected_bypass =
+                &source_samples[expected_start..expected_start + rendered_bypass.len()];
+            for (idx, (&actual, &expected)) in
+                rendered_bypass.iter().zip(expected_bypass).enumerate()
+            {
+                assert!(
+                    (actual - expected).abs() < 1e-6,
+                    "{label}: post-crossfade sample {idx} diverged: actual={actual}, expected={expected}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn live_dsp_semitone_steps_stay_continuous_without_pops() {
+        let sr = 48_000_u32;
+        let chunk_frames = 512_usize;
+        let mut renderer = PlaybackRenderer::new(sr, 2).expect("renderer");
+        renderer.load_track(stereo_multi_harmonic_track(sr, 5));
+        renderer.set_playback_dsp(pitch_params(1)).expect("set +1");
+        renderer.set_playing(true);
+
+        let mut warmup = vec![0.0_f32; chunk_frames * 2];
+        for _ in 0..8 {
+            renderer.render_interleaved(&mut warmup);
+        }
+        let steady_step = max_stereo_sample_step(&warmup);
+        let initial_primes = renderer.stretcher_prime_count();
+        let mut last_frame = [warmup[warmup.len() - 2], warmup[warmup.len() - 1]];
+
+        for (label, next_semitones) in [("+1 -> +2 st", 2), ("+2 -> -1 st", -1)] {
+            let pos_before = renderer.position_ms();
+            renderer
+                .set_playback_dsp(pitch_params(next_semitones))
+                .expect("step semitones");
+            assert_eq!(renderer.stretcher_prime_count(), initial_primes);
+
+            let chunks = 12_usize;
+            let stitched =
+                render_stitched_chunks(&mut renderer, last_frame, chunks, chunk_frames, label);
+            last_frame = [stitched[stitched.len() - 2], stitched[stitched.len() - 1]];
+
+            let max_step = max_stereo_sample_step(&stitched);
+            assert!(
+                max_step <= steady_step * 1.6,
+                "{label}: live DSP step pop: max_step={max_step:.5}, steady={steady_step:.5}"
+            );
+            assert_continuous_rms(&stitched[2..], sr, 0.08, 0.15, label);
+
+            let expected_ms =
+                pos_before + (((chunks * chunk_frames) as i64 * 1_000) / i64::from(sr));
+            assert!((renderer.position_ms() - expected_ms).abs() <= 2);
+        }
+    }
+
+    #[test]
+    fn rapid_consecutive_semitone_steps_across_bypass_boundary_stay_smooth_and_track_playhead() {
+        let sr = 48_000_u32;
+
+        for chunk_frames in [256_usize, 512_usize] {
+            let mut renderer = PlaybackRenderer::new(sr, 2).expect("renderer");
+            renderer.load_track(stereo_sine_track(sr, 5, 440.0, 0.7));
+            renderer.set_playing(true);
+
+            let mut pre = vec![0.0_f32; chunk_frames * 2];
+            for _ in 0..8 {
+                renderer.render_interleaved(&mut pre);
+            }
+            let steady_step = max_stereo_sample_step(&pre);
+            let pos_start = renderer.position_ms();
+
+            // Zero-frame round-trip before rendering must leave audio continuous.
+            renderer.set_playback_dsp(pitch_params(1)).expect("enter");
+            renderer
+                .set_playback_dsp(PlaybackDspParams::default())
+                .expect("cancel");
+
+            let sequence = [1, 2, 1, 0, -1, 0, 2, -1, 0, 3, 2, 0, -2, 1, 0];
+            let mut stitched = Vec::with_capacity((1 + sequence.len() * chunk_frames) * 2);
+            stitched.extend_from_slice(&pre[pre.len() - 2..]);
+            let mut buf = vec![0.0_f32; chunk_frames * 2];
+            let mut prev_pos = pos_start;
+            for &semi in &sequence {
+                renderer
+                    .set_playback_dsp(pitch_params(semi))
+                    .expect("rapid step");
+                renderer.render_interleaved(&mut buf);
+                assert!(buf.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+                let next_pos = renderer.position_ms();
+                assert!(next_pos > prev_pos);
+                prev_pos = next_pos;
+                assert!(rms(&buf) > 0.12);
+                stitched.extend_from_slice(&buf);
+            }
+
+            let max_step = max_stereo_sample_step(&stitched);
+            assert!(
+                max_step <= steady_step * 1.6,
+                "chunk={chunk_frames}: rapid step pop: max_step={max_step:.5}, steady={steady_step:.5}"
+            );
+            let expected_ms =
+                pos_start + (((sequence.len() * chunk_frames) as i64 * 1_000) / i64::from(sr));
+            assert!((renderer.position_ms() - expected_ms).abs() <= 2);
+        }
+    }
+
+    #[test]
+    fn bypass_crossfade_preserves_active_metronome_click_voices_without_interruption() {
+        let sr = 48_000_u32;
+        let mut renderer = PlaybackRenderer::new(sr, 2).expect("renderer");
+        renderer.load_track(DecodedAudio {
+            sample_rate: sr,
+            channels: 2,
+            duration_ms: 2_000,
+            samples: vec![0.0_f32; sr as usize * 2 * 2],
+        });
+        renderer.set_mixer(MixerSettings {
+            track_volume: 1.0,
+            cue_volume: 1.0,
+            track_muted: false,
+            cue_muted: false,
+        });
+        renderer.set_scheduled_clicks(&[ScheduledClick {
+            timestamp_ms: 20,
+            accent: true,
+        }]);
+        renderer.set_playing(true);
+
+        // Render past 5 ms declick ramp up to 22 ms so the accent click is actively sounding.
+        let click_start_frame = (sr as usize * 20) / 1_000;
+        let split_a = (sr as usize * 22) / 1_000;
+        let mut part_a = vec![0.0_f32; split_a * 2];
+        renderer.render_interleaved(&mut part_a);
+
+        // Cross Bypass -> DSP while the click is mid-waveform.
+        renderer
+            .set_playback_dsp(PlaybackDspParams {
+                tempo_ratio: 1.0,
+                pitch_semitones: 2,
+                fine_tune_cents: 0,
+            })
+            .expect("enter dsp mid-click");
+        let split_b = 256_usize;
+        let mut part_b = vec![0.0_f32; split_b * 2];
+        renderer.render_interleaved(&mut part_b);
+
+        // Cross DSP -> Bypass while the click is still sounding.
+        renderer
+            .set_playback_dsp(PlaybackDspParams::default())
+            .expect("return bypass mid-click");
+        let accent_pcm = synthesize_click(ClickSound::Woodblock, sr, true);
+        let remaining_frames = accent_pcm.len() + 64;
+        let mut part_c = vec![0.0_f32; remaining_frames * 2];
+        renderer.render_interleaved(&mut part_c);
+
+        let mut combined = Vec::with_capacity(part_a.len() + part_b.len() + part_c.len());
+        combined.extend_from_slice(&part_a);
+        combined.extend_from_slice(&part_b);
+        combined.extend_from_slice(&part_c);
+
+        for (offset, &expected) in accent_pcm.iter().enumerate() {
+            let frame = click_start_frame + offset;
+            for ch in 0..2 {
+                let actual = combined[frame * 2 + ch];
+                assert!(
+                    (actual - expected).abs() < 1e-6,
+                    "click frame {offset} ch {ch} disrupted during DSP crossfade: actual={actual}, expected={expected}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn in_flight_dsp_to_bypass_crossfade_resets_cleanly_on_seek_and_pause() {
+        let sr = 48_000_u32;
+        let mut samples = stereo_sine_track(sr, 1, 440.0, 0.7).samples;
+        samples.extend(vec![0.0_f32; sr as usize * 2]);
+        let mut renderer = PlaybackRenderer::new(sr, 2).expect("renderer");
+        renderer.load_track(DecodedAudio {
+            sample_rate: sr,
+            channels: 2,
+            duration_ms: 2_000,
+            samples,
+        });
+        renderer
+            .set_playback_dsp(PlaybackDspParams {
+                tempo_ratio: 0.75,
+                pitch_semitones: 3,
+                fine_tune_cents: 0,
+            })
+            .expect("enter dsp");
+        renderer.set_playing(true);
+
+        let mut warmup = vec![0.0_f32; 4_800 * 2];
+        renderer.render_interleaved(&mut warmup);
+        assert!(rms(&warmup[warmup.len() - 480 * 2..]) > 0.2);
+
+        // Start DSP -> Bypass crossfade, render half of it (240 frames = 5 ms), then seek to silence.
+        renderer
+            .set_playback_dsp(PlaybackDspParams::default())
+            .expect("start return to bypass");
+        let mut mid_fade = vec![0.0_f32; 240 * 2];
+        renderer.render_interleaved(&mut mid_fade);
+        assert!(rms(&mid_fade) > 0.15);
+
+        renderer.seek_ms(1_300);
+        let mut after_seek = vec![1.0_f32; 2_048 * 2];
+        renderer.render_interleaved(&mut after_seek);
+        assert!(
+            after_seek.iter().all(|&s| s == 0.0),
+            "expected zero stale stretcher tail after seeking during DSP -> Bypass crossfade"
+        );
+        assert_eq!(renderer.playback_dsp(), PlaybackDspParams::default());
+
+        // Start another DSP -> Bypass crossfade mid-flight, then pause and verify smooth fade to silence.
+        renderer.seek_ms(100);
+        renderer
+            .set_playback_dsp(PlaybackDspParams {
+                tempo_ratio: 1.0,
+                pitch_semitones: 2,
+                fine_tune_cents: 0,
+            })
+            .expect("re-enter dsp");
+        renderer.render_interleaved(&mut warmup);
+        let last_before_pause = [warmup[warmup.len() - 2], warmup[warmup.len() - 1]];
+
+        renderer
+            .set_playback_dsp(PlaybackDspParams::default())
+            .expect("start second return to bypass");
+        renderer.set_playing(false);
+        let mut fade_out = vec![0.0_f32; 512 * 2];
+        renderer.render_interleaved(&mut fade_out);
+        let mut stitched = Vec::with_capacity(fade_out.len() + 2);
+        stitched.extend_from_slice(&last_before_pause);
+        stitched.extend_from_slice(&fade_out);
+        assert!(
+            max_stereo_sample_step(&stitched) < 0.08,
+            "pause during in-flight crossfade must fade smoothly without popping"
+        );
+        assert!(
+            fade_out[240 * 2..].iter().all(|&s| s == 0.0),
+            "pause fade-out should reach exact silence after 5 ms"
+        );
+    }
 }
