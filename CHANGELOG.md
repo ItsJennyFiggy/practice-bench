@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.3.0](https://github.com/ItsJennyFiggy/practice-bench/compare/v0.2.0...v0.3.0) (2026-12-29)
+
+
+### Features
+
+* **e2e:** add visual verification workflow, feature map, and mock validation alignment ([#158](https://github.com/ItsJennyFiggy/practice-bench/issues/158)) ([3679160](https://github.com/ItsJennyFiggy/practice-bench/commit/36791601fe78af9cc8cac4555b4703a1b51b7592))
+* **midi:** capture pedal + key combos in MIDI Map Mode ([#166](https://github.com/ItsJennyFiggy/practice-bench/issues/166)) ([b497d79](https://github.com/ItsJennyFiggy/practice-bench/commit/b497d798e791eef393bfe920a3a8d24f3e45e2e4))
+* **midi:** support PedalCombo triggers in Rust MIDI matcher ([#165](https://github.com/ItsJennyFiggy/practice-bench/issues/165)) ([4a1b032](https://github.com/ItsJennyFiggy/practice-bench/commit/4a1b0324865e1e22f64acbec8c3216482ba7b077))
+* **ui:** add beat-grid overlay toggle and checkpoint dragging on timeline ([#161](https://github.com/ItsJennyFiggy/practice-bench/issues/161)) ([2721acb](https://github.com/ItsJennyFiggy/practice-bench/commit/2721acb34609cb137f66e4b4a60da8da5fac247d))
+
+
+### Bug Fixes
+
+* popover dialog roles and targeted visual polish ([#187](https://github.com/ItsJennyFiggy/practice-bench/issues/187)) ([07d7aeb](https://github.com/ItsJennyFiggy/practice-bench/commit/07d7aebfed9e6c04190f0bbeac128e7a4f0a15b7))
+* **waveform:** remove floating count-in pre-roll badge ([#204](https://github.com/ItsJennyFiggy/practice-bench/issues/204)) ([9e37517](https://github.com/ItsJennyFiggy/practice-bench/commit/9e37517669e7649902cb3511e70aef827de92bf9))
+* **waveform:** separate Cmd/Ctrl+scroll from trackpad pinch routing ([#203](https://github.com/ItsJennyFiggy/practice-bench/issues/203)) ([dd2c4e5](https://github.com/ItsJennyFiggy/practice-bench/commit/dd2c4e5aa2eee4d5e7d855ad1df8ef8c09ab252d))
+
 ## [0.2.0](https://github.com/ItsJennyFiggy/practice-bench/compare/v0.1.2...v0.2.0) (2026-12-27)
 
 
