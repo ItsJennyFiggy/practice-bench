@@ -2005,4 +2005,18 @@ describe('WaveformTimeline', () => {
     expect(target.querySelectorAll('.loop-dim')).toHaveLength(2);
     expect(target.querySelector('.overview-loop-span.is-ghosted')).toBeNull();
   });
+
+  it('omits any floating count-in badge on the waveform stage during negative pre-roll while holding the playhead armed at 0:00', () => {
+    mountTimeline({ positionMs: -1_500 });
+
+    expect(target.querySelector('#waveform-stage')).not.toBeNull();
+    expect(target.querySelectorAll('.ruler-tick')).toHaveLength(6);
+    const playhead = target.querySelector<HTMLElement>('#playhead-needle');
+    expect(playhead).not.toBeNull();
+    expect(playhead?.style.left).toBe('0%');
+
+    expect(target.querySelector('.preroll-badge')).toBeNull();
+    expect(target.querySelector('[role="status"]')).toBeNull();
+    expect(target.textContent).not.toContain('Count-in');
+  });
 });

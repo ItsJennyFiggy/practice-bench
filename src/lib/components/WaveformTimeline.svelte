@@ -1273,12 +1273,6 @@
       </div>
     {/if}
 
-    {#if positionMs < 0}
-      <div class="preroll-badge tabular-nums" role="status">
-        Count-in {formatTimecode(positionMs)}
-      </div>
-    {/if}
-
     <div
       class="zoom-cluster"
       role="group"
@@ -1609,19 +1603,6 @@
     height: 100%;
     background: var(--color-accent-playhead);
     transform: translateX(-50%);
-  }
-
-  .preroll-badge {
-    position: absolute;
-    top: var(--space-sm);
-    left: var(--space-sm);
-    z-index: 4;
-    padding: 3px var(--space-sm);
-    border-radius: var(--radius-sm);
-    background: var(--color-accent-primary);
-    color: var(--color-accent-on-primary);
-    font-size: var(--text-keycap-size);
-    font-weight: 700;
   }
 
   .zoom-cluster {
