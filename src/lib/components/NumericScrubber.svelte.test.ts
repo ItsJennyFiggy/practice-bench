@@ -395,6 +395,10 @@ describe('NumericScrubber', () => {
     const secondButton = target.querySelector<HTMLButtonElement>(
       '[role="spinbutton"]',
     )!;
+    // Start a pointer click window first so we also prove detail-0 opens
+    // immediately instead of waiting for the pending double-click timer.
+    dispatchPointer(secondButton, 'pointerdown', { detail: 1 });
+    dispatchPointer(window, 'pointerup', { detail: 1 });
     secondButton.dispatchEvent(
       new MouseEvent('click', { bubbles: true, detail: 0 }),
     );
@@ -410,10 +414,18 @@ describe('NumericScrubber', () => {
 
     dispatchPointer(button, 'pointerdown', { detail: 1 });
     dispatchPointer(window, 'pointerup', { detail: 1 });
+    flushSync();
+
+    const input = target.querySelector<HTMLInputElement>('input')!;
+    expect(input).not.toBeNull();
+    input.value = '142';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+
+    // A trailing pointer click after editing opens must not reopen or reset the draft.
     button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     flushSync();
 
-    expect(target.querySelector('input')).not.toBeNull();
+    expect(target.querySelector<HTMLInputElement>('input')?.value).toBe('142');
     expect(onCommit).not.toHaveBeenCalled();
   });
 

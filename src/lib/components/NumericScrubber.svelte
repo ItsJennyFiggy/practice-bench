@@ -278,8 +278,10 @@
     // Pointer clicks (detail >= 1) are already handled by handlePointerDown's
     // onUp (immediately when defaultValue is undefined, or after the 180 ms
     // double-click window when defaultValue is set). Opening synchronously
-    // here would unmount the button before dblclick can fire.
-    if (event.detail > 0 || pendingEditTimer !== null) {
+    // here would unmount the button before dblclick can fire. Keyboard and
+    // assistive activations (detail === 0) proceed immediately, and openEdit()
+    // cancels any pending timer.
+    if (event.detail > 0) {
       return;
     }
     openEdit();
