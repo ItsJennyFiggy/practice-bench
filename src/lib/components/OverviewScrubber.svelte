@@ -159,12 +159,32 @@
     if (typeof document === 'undefined' || typeof window === 'undefined') {
       return;
     }
-    const repaint = () => drawOverview();
-    document.addEventListener('selectionchange', repaint);
-    window.addEventListener('focus', repaint);
+    let rafId: number | null = null;
+    const scheduleRepaint = () => {
+      if (rafId !== null) {
+        return;
+      }
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        drawOverview();
+      });
+    };
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        scheduleRepaint();
+      }
+    };
+    document.addEventListener('selectionchange', scheduleRepaint);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', scheduleRepaint);
     return () => {
-      document.removeEventListener('selectionchange', repaint);
-      window.removeEventListener('focus', repaint);
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      document.removeEventListener('selectionchange', scheduleRepaint);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', scheduleRepaint);
     };
   });
 

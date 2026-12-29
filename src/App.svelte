@@ -2311,6 +2311,8 @@
     margin-left: var(--space-xs);
     font-size: var(--text-keycap-size);
     color: var(--color-ink-primary);
+    user-select: text;
+    -webkit-user-select: text;
   }
 
   .offline-banner-actions {

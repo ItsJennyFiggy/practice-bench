@@ -1,6 +1,7 @@
 import { flushSync, mount, unmount, type ComponentProps } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WaveformOverview } from '../api';
+import * as waveformMath from '../waveform-math';
 import OverviewScrubber from './OverviewScrubber.svelte';
 
 const sampleWaveform: WaveformOverview = {
@@ -752,5 +753,99 @@ describe('OverviewScrubber', () => {
     reactiveProps.durationMs = 150_000;
     flushSync();
     expect(onScrubStateChange.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it('repaints via requestAnimationFrame on selectionchange, focus, and visible visibilitychange, skips hidden, and coalesces duplicates', () => {
+    const queued = new Map<number, FrameRequestCallback>();
+    let nextId = 0;
+    const rafSpy = vi.fn((cb: FrameRequestCallback) => {
+      const id = nextId++;
+      queued.set(id, cb);
+      return id;
+    });
+    const cancelSpy = vi.fn((id: number) => {
+      queued.delete(id);
+    });
+    vi.stubGlobal('requestAnimationFrame', rafSpy);
+    vi.stubGlobal('cancelAnimationFrame', cancelSpy);
+    const hiddenSpy = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    const paintSpy = vi.spyOn(waveformMath, 'paintWaveformCanvas');
+
+    const flushFrames = (timestamp: number) => {
+      const batch = Array.from(queued.values());
+      queued.clear();
+      for (const cb of batch) {
+        cb(timestamp);
+      }
+    };
+
+    try {
+      mountScrubber();
+      const canvas =
+        target.querySelector<HTMLCanvasElement>('.overview-canvas');
+      paintSpy.mockClear();
+
+      // Hidden visibilitychange must not schedule a repaint.
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(rafSpy).not.toHaveBeenCalled();
+      expect(paintSpy).not.toHaveBeenCalled();
+
+      // Positive control: visible visibilitychange schedules independently (frame ID 0).
+      hiddenSpy.mockReturnValue(false);
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(rafSpy).toHaveBeenCalledTimes(1);
+      expect(paintSpy).not.toHaveBeenCalled();
+      flushFrames(16);
+      expect(paintSpy).toHaveBeenCalledTimes(1);
+      expect(paintSpy.mock.calls[0]?.[0]).toBe(canvas);
+
+      // Positive control: window focus schedules independently.
+      window.dispatchEvent(new Event('focus'));
+      expect(rafSpy).toHaveBeenCalledTimes(2);
+      expect(paintSpy).toHaveBeenCalledTimes(1);
+      flushFrames(32);
+      expect(paintSpy).toHaveBeenCalledTimes(2);
+
+      // Coalescing: duplicate events before the frame runs queue only one repaint.
+      document.dispatchEvent(new Event('selectionchange'));
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(rafSpy).toHaveBeenCalledTimes(3);
+      expect(paintSpy).toHaveBeenCalledTimes(2);
+      flushFrames(48);
+      expect(paintSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('cancels a queued canvas repaint animation frame on unmount', () => {
+    const queued = new Map<number, FrameRequestCallback>();
+    const rafSpy = vi.fn((cb: FrameRequestCallback) => {
+      queued.set(0, cb);
+      return 0;
+    });
+    const cancelSpy = vi.fn((id: number) => {
+      queued.delete(id);
+    });
+    vi.stubGlobal('requestAnimationFrame', rafSpy);
+    vi.stubGlobal('cancelAnimationFrame', cancelSpy);
+
+    try {
+      mountScrubber();
+      document.dispatchEvent(new Event('selectionchange'));
+      expect(rafSpy).toHaveBeenCalledTimes(1);
+      expect(cancelSpy).not.toHaveBeenCalled();
+
+      unmount(mounted!);
+      mounted = null;
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+      expect(cancelSpy).toHaveBeenCalledWith(0);
+
+      window.dispatchEvent(new Event('focus'));
+      expect(rafSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

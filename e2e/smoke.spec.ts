@@ -606,3 +606,104 @@ test('with fine-tune cents and contract-max Speed Ramp pass counts, controls fit
   expect(open1330.encLabelWidth).toBeGreaterThan(20);
   expect(open1330.rampLabelWidth).toBeLessThanOrEqual(1);
 });
+
+test('dragging across desktop chrome selects no text, leaves waveform canvases painted, and keeps text inputs selectable', async ({
+  page,
+}) => {
+  const { song, track } = seedSongWithTrack();
+  await installTauriMock(page, {
+    songs: [song],
+    tracks: [track],
+  });
+  await page.goto('/');
+
+  const overviewCanvas = page.locator('.overview-canvas');
+  const mainCanvas = page.locator('.waveform-canvas');
+  await expect(overviewCanvas).toBeVisible();
+  await expect(mainCanvas).toBeVisible();
+
+  const countPaintedPixels = async (selector: string) =>
+    page.evaluate((sel) => {
+      const canvas = document.querySelector(sel) as HTMLCanvasElement | null;
+      if (!canvas || canvas.width === 0 || canvas.height === 0) {
+        return 0;
+      }
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        return 0;
+      }
+      const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      let nonZeroAlpha = 0;
+      for (let i = 3; i < data.length; i += 4) {
+        if (data[i] > 0) {
+          nonZeroAlpha += 1;
+        }
+      }
+      return nonZeroAlpha;
+    }, selector);
+
+  await expect
+    .poll(() => countPaintedPixels('.overview-canvas'))
+    .toBeGreaterThan(0);
+  await expect
+    .poll(() => countPaintedPixels('.waveform-canvas'))
+    .toBeGreaterThan(0);
+
+  const checkpointsHeading = page.getByText('CHECKPOINTS', { exact: true });
+  const mainTimecode = page.locator('#main-timecode');
+  const headingUserSelect = await checkpointsHeading.evaluate(
+    (el) => getComputedStyle(el).userSelect,
+  );
+  expect(headingUserSelect).toBe('none');
+
+  const startBox = await checkpointsHeading.boundingBox();
+  const endBox = await mainTimecode.boundingBox();
+  expect(startBox).not.toBeNull();
+  expect(endBox).not.toBeNull();
+
+  await page.mouse.move(
+    startBox!.x + startBox!.width / 2,
+    startBox!.y + startBox!.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    endBox!.x + endBox!.width / 2,
+    endBox!.y + endBox!.height / 2,
+    { steps: 10 },
+  );
+  await page.mouse.up();
+
+  const selectedChromeText = await page.evaluate(
+    () => window.getSelection()?.toString() ?? '',
+  );
+  expect(selectedChromeText).toBe('');
+
+  expect(await countPaintedPixels('.overview-canvas')).toBeGreaterThan(0);
+  expect(await countPaintedPixels('.waveform-canvas')).toBeGreaterThan(0);
+
+  const filterInput = page.getByRole('searchbox', { name: 'Filter songs' });
+  const inputUserSelect = await filterInput.evaluate(
+    (el) => getComputedStyle(el).userSelect,
+  );
+  expect(inputUserSelect).toBe('text');
+
+  await filterInput.focus();
+  await filterInput.fill('Test');
+  await filterInput.dblclick();
+  const inputSelection = await filterInput.evaluate((el) => {
+    const input = el as HTMLInputElement;
+    return {
+      start: input.selectionStart,
+      end: input.selectionEnd,
+      selectedText: input.value.slice(
+        input.selectionStart ?? 0,
+        input.selectionEnd ?? 0,
+      ),
+    };
+  });
+  expect(inputSelection).toEqual({
+    start: 0,
+    end: 4,
+    selectedText: 'Test',
+  });
+});

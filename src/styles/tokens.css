@@ -179,6 +179,15 @@ body,
   font-size: var(--text-body-md-size);
   line-height: var(--text-body-md-line);
   -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+input,
+textarea,
+[contenteditable='true'] {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 :focus-visible {
