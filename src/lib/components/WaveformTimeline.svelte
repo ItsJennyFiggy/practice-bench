@@ -14,6 +14,7 @@
     msToX,
     normalizeWheelDelta,
     paintWaveformCanvas,
+    PINCH_ZOOM_SENSITIVITY,
     xToMs,
     zoomStep,
   } from '../waveform-math';
@@ -294,7 +295,12 @@
       if (normY !== 0) {
         const focalMs = clientXToStageMs(event.clientX);
         applyZoomFactor(
-          applyContinuousZoom(zoomFactor, normY, maxZoom),
+          applyContinuousZoom(
+            zoomFactor,
+            normY,
+            maxZoom,
+            PINCH_ZOOM_SENSITIVITY,
+          ),
           focalMs,
         );
       }
