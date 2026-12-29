@@ -550,17 +550,18 @@ describe('App Speed Ramp trainer and status bar loop readout', () => {
         }),
       });
 
-    apiMocks.getTransportSnapshot.mockResolvedValueOnce(
-      makePollSnapshot(0.75, 1),
+    let currentPollSnapshot = makePollSnapshot(0.7, 0);
+    apiMocks.getTransportSnapshot.mockImplementation(
+      async () => currentPollSnapshot,
     );
+
+    currentPollSnapshot = makePollSnapshot(0.75, 1);
     await vi.advanceTimersByTimeAsync(200);
     await vi.waitFor(() => {
       expect(tempoReadout()).toBe('75% · 84 BPM');
     });
 
-    apiMocks.getTransportSnapshot.mockResolvedValueOnce(
-      makePollSnapshot(0.8, 2),
-    );
+    currentPollSnapshot = makePollSnapshot(0.8, 2);
     await vi.advanceTimersByTimeAsync(200);
     await vi.waitFor(() => {
       expect(tempoReadout()).toBe('80% · 90 BPM');
@@ -737,5 +738,53 @@ describe('App Speed Ramp trainer and status bar loop readout', () => {
       expect(tempoReadout()).toBe('70% · 78 BPM');
       expect(target.querySelector('#tempo-reset')).not.toBeNull();
     });
+  });
+
+  it('persists track tempo_ratio without overwriting it with live Speed Ramp tempo when adjusting pitch', async () => {
+    const t1 = await mountWithTrack({
+      loopBounds: { start_ms: 10_000, end_ms: 40_000 },
+    });
+    apiMocks.updateTrackDsp.mockImplementation(
+      async (input: {
+        tempoRatio: number | null;
+        pitchSemitones: number | null;
+        fineTuneCents: number | null;
+      }) => ({
+        ...t1,
+        tempo_ratio: input.tempoRatio,
+        pitch_semitones: input.pitchSemitones,
+        fine_tune_cents: input.fineTuneCents,
+      }),
+    );
+    const tempoReadout = () =>
+      target
+        .querySelector<HTMLButtonElement>(
+          'button[role="spinbutton"][aria-label="Tempo percentage"]',
+        )
+        ?.textContent?.trim();
+
+    target.querySelector<HTMLButtonElement>('#trainer-toggle-btn')!.click();
+    await vi.waitFor(() => {
+      expect(tempoReadout()).toBe('70% · 78 BPM');
+    });
+    apiMocks.setPlaybackDsp.mockClear();
+
+    target.querySelector<HTMLButtonElement>('#pitch-up')!.click();
+    flushSync();
+
+    await vi.waitFor(() => {
+      expect(apiMocks.setPlaybackDsp).toHaveBeenCalledWith({
+        tempo_ratio: 0.7,
+        pitch_semitones: 1,
+        fine_tune_cents: 0,
+      });
+      expect(apiMocks.updateTrackDsp).toHaveBeenCalledWith({
+        trackId: 't1',
+        tempoRatio: 1,
+        pitchSemitones: 1,
+        fineTuneCents: 0,
+      });
+    });
+    expect(tempoReadout()).toBe('70% · 78 BPM');
   });
 });

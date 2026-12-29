@@ -322,9 +322,13 @@ describe('PracticeBench real Tauri desktop E2E', () => {
         snap.speed_ramp.enabled && Math.abs(snap.tempo_ratio - 0.7) < 0.01,
       'Expected Speed Ramp to arm at 70%',
     );
-    assert.ok(
-      (await tempoReadout.getText()).startsWith('70%'),
-      `Expected Tempo readout to show 70% when Speed Ramp is armed, got: ${await tempoReadout.getText()}`,
+    await browser.waitUntil(
+      async () => (await tempoReadout.getText()).startsWith('70%'),
+      {
+        timeout: 10_000,
+        timeoutMsg:
+          'Expected Tempo readout to show 70% when Speed Ramp is armed',
+      },
     );
     await speedRampBtn.click();
     await waitForSnapshot(
@@ -332,9 +336,13 @@ describe('PracticeBench real Tauri desktop E2E', () => {
         !snap.speed_ramp.enabled && Math.abs(snap.tempo_ratio - 0.7) < 0.01,
       'Expected Speed Ramp to disarm while retaining 70% tempo',
     );
-    assert.ok(
-      (await tempoReadout.getText()).startsWith('70%'),
-      `Expected Tempo readout to remain 70% after Speed Ramp disarms, got: ${await tempoReadout.getText()}`,
+    await browser.waitUntil(
+      async () => (await tempoReadout.getText()).startsWith('70%'),
+      {
+        timeout: 10_000,
+        timeoutMsg:
+          'Expected Tempo readout to remain 70% after Speed Ramp disarms',
+      },
     );
     await assertWallClockPlaybackAdvances('Speed Ramp on->off', 0.7);
 

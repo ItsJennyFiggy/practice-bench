@@ -87,6 +87,10 @@
     onResetTrackVolumeOverride?: () => Promise<void> | void;
     onResetToDefaults?: () => Promise<void> | void;
     onUpdatePlaybackDsp?: (params: PlaybackDspParams) => Promise<void> | void;
+    onUpdatePitch?: (
+      pitchSemitones: number,
+      fineTuneCents: number,
+    ) => Promise<void> | void;
     onToggleLoop?: () => void;
     onUpdateLoopSettings?: (settings: LoopSettings) => Promise<void> | void;
     onClearLoopBounds?: () => Promise<void> | void;
@@ -142,6 +146,7 @@
     onResetTrackVolumeOverride,
     onResetToDefaults,
     onUpdatePlaybackDsp,
+    onUpdatePitch,
     onToggleLoop,
     onUpdateLoopSettings,
     onClearLoopBounds,
@@ -247,12 +252,27 @@
   }
 
   function commitPitch(nextSemitones: number, nextCents: number): void {
+    const clampedSemitones = Math.max(
+      MIN_PITCH_SEMITONES,
+      Math.min(MAX_PITCH_SEMITONES, Math.round(nextSemitones)),
+    );
+    if (onUpdatePitch) {
+      if (!hasTrack) {
+        return;
+      }
+      try {
+        const result = onUpdatePitch(clampedSemitones, nextCents);
+        if (result && typeof (result as Promise<void>).catch === 'function') {
+          void (result as Promise<void>).catch(() => {});
+        }
+      } catch {
+        // Errors are surfaced by the store/caller.
+      }
+      return;
+    }
     emitPlaybackDsp({
       tempo_ratio: effectiveTempoRatio,
-      pitch_semitones: Math.max(
-        MIN_PITCH_SEMITONES,
-        Math.min(MAX_PITCH_SEMITONES, Math.round(nextSemitones)),
-      ),
+      pitch_semitones: clampedSemitones,
       fine_tune_cents: nextCents,
     });
   }

@@ -402,4 +402,19 @@ describe('PreviewSession', () => {
     });
     expect(session.tempoRatio).toBe(heldLiveTempo);
   });
+
+  it('preserves live tempoRatio and persisted tempo_ratio when adjusting pitch via setTrackPitch', () => {
+    const { session } = setupLoopPreviewSession();
+    const activeTrackId = session.activeTrack!.id;
+    const initialPersistedTempo = session.activeTrack!.tempo_ratio;
+
+    expect(session.tempoRatio).toBe(session.speedRamp.config.start_ratio);
+
+    session.setTrackPitch(activeTrackId, 2, -5);
+
+    expect(session.tempoRatio).toBe(session.speedRamp.config.start_ratio);
+    expect(session.activeTrack!.tempo_ratio).toBe(initialPersistedTempo);
+    expect(session.activeTrack!.pitch_semitones).toBe(2);
+    expect(session.activeTrack!.fine_tune_cents).toBe(-5);
+  });
 });

@@ -458,6 +458,26 @@ export class PreviewSession {
     this.#state = { ...this.#state, tracksBySongId: nextMap };
   }
 
+  setTrackPitch(
+    trackId: string,
+    pitchSemitones: number,
+    fineTuneCents: number,
+  ): void {
+    const nextMap: Record<string, Track[]> = {};
+    for (const [songId, list] of Object.entries(this.#state.tracksBySongId)) {
+      nextMap[songId] = list.map((track) =>
+        track.id === trackId
+          ? {
+              ...track,
+              pitch_semitones: pitchSemitones,
+              fine_tune_cents: fineTuneCents,
+            }
+          : track,
+      );
+    }
+    this.#state = { ...this.#state, tracksBySongId: nextMap };
+  }
+
   setLoopBounds(startMs: number, endMs: number): void {
     this.#state = {
       ...this.#state,
