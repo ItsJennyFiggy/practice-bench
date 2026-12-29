@@ -401,7 +401,7 @@ Any numeric value that ticks during playback or aligns vertically in lists—tim
 
 ## Layout (Implemented `v0.1.0+`)
 
-PracticeBench organizes its desktop viewport on a strict **4px base grid** (`4, 8, 12, 16, 24, 32px`) inside a persistent **inverted-L studio frame** (`height: 100%; width: 100%; overflow: hidden`) so the Top Transport Dock (`52px`) and Bottom Action Bar (`28px`) remain pinned at every supported window size down to `960×640px`. Rather than constraining content to a fixed-width column, the workstation fills 100% of the window and allocates every extra horizontal pixel directly to the audio waveform stage.
+PracticeBench organizes its desktop viewport on a strict **4px base grid** (`4, 8, 12, 16, 24, 32px`) inside a persistent **inverted-L studio frame** (`height: 100%; width: 100%; overflow: hidden`) so the Top Transport Dock (`52px`) and Bottom Action Bar (`28px`) remain pinned at every supported window size down to `1120×640px`. Rather than constraining content to a fixed-width column, the workstation fills 100% of the window and allocates every extra horizontal pixel directly to the audio waveform stage.
 
 | Workspace Region | Implemented Dimensions & Behavior | Functional Contents |
 | :--- | :--- | :--- |

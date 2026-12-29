@@ -1,6 +1,15 @@
+import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
 import type { Song, Track } from '../src/lib/api';
 import { installTauriMock } from './tauri-mock';
+
+const TAURI_CONFIG = JSON.parse(
+  fs.readFileSync(
+    new URL('../src-tauri/tauri.conf.json', import.meta.url),
+    'utf8',
+  ),
+) as { app: { windows: Array<{ minWidth: number }> } };
+const MIN_WINDOW_WIDTH = TAURI_CONFIG.app.windows[0].minWidth;
 
 function seedSongWithTrack(overrides?: {
   song?: Partial<Song>;
@@ -310,4 +319,290 @@ test('when clicking tempo increment twice at a fixed cursor position, steps temp
   await expect(tempoReadout).toHaveText('110% · 132 BPM');
   const afterSecondBox = await tempoUp.boundingBox();
   expect(afterSecondBox?.x).toBe(initialBox!.x);
+});
+
+test('at minimum window width with worst-case transport readouts, controls fit without clipping with sidebar open or closed', async ({
+  page,
+}) => {
+  const { song, track } = seedSongWithTrack({
+    track: {
+      default_bpm: 120,
+      tempo_ratio: 1,
+      pitch_semitones: 12,
+      fine_tune_cents: -50,
+      loop_start_ms: 10_000,
+      loop_end_ms: 30_000,
+      loop_repeat_mode: 'seamless',
+      loop_gap_ms: 1500,
+      loop_count_in_beats: 4,
+      ramp_start_ratio: 0.7,
+      ramp_target_ratio: 1.0,
+      ramp_step_ratio: 0.05,
+      ramp_repeats_per_step: 2,
+      ramp_bump_mode: 'count_in',
+      ramp_completion_mode: 'hold_tempo',
+    },
+  });
+  await installTauriMock(page, {
+    songs: [song],
+    tracks: [track],
+  });
+  await page.setViewportSize({ width: MIN_WINDOW_WIDTH, height: 640 });
+  await page.goto('/');
+  await page.evaluate(() => document.fonts.ready);
+
+  await page.locator('#trainer-toggle-btn').click();
+  await expect(page.locator('.ramp-toggle-btn.is-active')).toBeVisible();
+  await expect(page.locator('#pitch-readout')).toHaveText('+12 st · -50¢');
+  await expect(
+    page.getByRole('spinbutton', { name: 'Tempo percentage' }),
+  ).toHaveText('70% · 84 BPM');
+  await expect(page.locator('#trainer-toggle-btn')).toContainText('1/14');
+
+  const sidebarToggle = page.getByRole('button', { name: 'Toggle sidebar' });
+  await expect(sidebarToggle).toHaveAttribute('aria-pressed', 'true');
+
+  const measureBar = () =>
+    page.evaluate(() => {
+      const bar = document.querySelector('.transport-bar') as HTMLElement;
+      const settings = document.querySelector('#settings-btn') as HTMLElement;
+      const encLabel = document.querySelector('.encoder-label') as HTMLElement;
+      const rampLabel = document.querySelector(
+        '.ramp-toggle-label',
+      ) as HTMLElement;
+      return {
+        scrollWidth: bar.scrollWidth,
+        clientWidth: bar.clientWidth,
+        settingsRight: settings.getBoundingClientRect().right,
+        encLabelWidth: encLabel.getBoundingClientRect().width,
+        rampLabelWidth: rampLabel.getBoundingClientRect().width,
+      };
+    });
+
+  // Sidebar open at minWidth: labels compact cleanly and right edge stays inside viewport.
+  const openMetrics = await measureBar();
+  expect(openMetrics.scrollWidth).toBeLessThanOrEqual(openMetrics.clientWidth);
+  expect(openMetrics.settingsRight).toBeLessThanOrEqual(MIN_WINDOW_WIDTH);
+  expect(openMetrics.rampLabelWidth).toBeLessThanOrEqual(1);
+
+  // Sidebar closed at minWidth: still no overflow (Speed Ramp stays compacted while fine-tune cents are active).
+  await sidebarToggle.click();
+  await expect(sidebarToggle).toHaveAttribute('aria-pressed', 'false');
+  const closedMetrics = await measureBar();
+  expect(closedMetrics.scrollWidth).toBeLessThanOrEqual(
+    closedMetrics.clientWidth,
+  );
+  expect(closedMetrics.settingsRight).toBeLessThanOrEqual(MIN_WINDOW_WIDTH);
+  expect(closedMetrics.rampLabelWidth).toBeLessThanOrEqual(1);
+
+  // Default 1280×800 with sidebar open and wide readouts: encoder labels remain visible while ramp label compacts to prevent overflow.
+  await sidebarToggle.click();
+  await expect(sidebarToggle).toHaveAttribute('aria-pressed', 'true');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect
+    .poll(async () => (await measureBar()).encLabelWidth)
+    .toBeGreaterThan(20);
+  const wideOpenMetrics = await measureBar();
+  expect(wideOpenMetrics.scrollWidth).toBeLessThanOrEqual(
+    wideOpenMetrics.clientWidth,
+  );
+  expect(wideOpenMetrics.settingsRight).toBeLessThanOrEqual(1280);
+  expect(wideOpenMetrics.rampLabelWidth).toBeLessThanOrEqual(1);
+});
+
+test('at minimum window width without fine-tune cents, collapsing the sidebar reveals the Speed Ramp label without overflow', async ({
+  page,
+}) => {
+  const { song, track } = seedSongWithTrack({
+    track: {
+      default_bpm: 120,
+      tempo_ratio: 1,
+      pitch_semitones: 12,
+      fine_tune_cents: 0,
+      loop_start_ms: 10_000,
+      loop_end_ms: 30_000,
+      loop_repeat_mode: 'seamless',
+      loop_gap_ms: 1500,
+      loop_count_in_beats: 4,
+      ramp_start_ratio: 0.7,
+      ramp_target_ratio: 1.0,
+      ramp_step_ratio: 0.05,
+      ramp_repeats_per_step: 2,
+      ramp_bump_mode: 'count_in',
+      ramp_completion_mode: 'hold_tempo',
+    },
+  });
+  await installTauriMock(page, {
+    songs: [song],
+    tracks: [track],
+  });
+  await page.setViewportSize({ width: MIN_WINDOW_WIDTH, height: 640 });
+  await page.goto('/');
+  await page.evaluate(() => document.fonts.ready);
+
+  await page.locator('#trainer-toggle-btn').click();
+  await expect(page.locator('.ramp-toggle-btn.is-active')).toBeVisible();
+
+  const measureBar = () =>
+    page.evaluate(() => {
+      const bar = document.querySelector('.transport-bar') as HTMLElement;
+      const settings = document.querySelector('#settings-btn') as HTMLElement;
+      const rampLabel = document.querySelector(
+        '.ramp-toggle-label',
+      ) as HTMLElement;
+      return {
+        scrollWidth: bar.scrollWidth,
+        clientWidth: bar.clientWidth,
+        settingsRight: settings.getBoundingClientRect().right,
+        rampLabelWidth: rampLabel.getBoundingClientRect().width,
+      };
+    });
+
+  const openMetrics = await measureBar();
+  expect(openMetrics.scrollWidth).toBeLessThanOrEqual(openMetrics.clientWidth);
+  expect(openMetrics.settingsRight).toBeLessThanOrEqual(MIN_WINDOW_WIDTH);
+  expect(openMetrics.rampLabelWidth).toBeLessThanOrEqual(1);
+
+  await page.getByRole('button', { name: 'Toggle sidebar' }).click();
+  await expect
+    .poll(async () => (await measureBar()).rampLabelWidth)
+    .toBeGreaterThan(20);
+  const closedMetrics = await measureBar();
+  expect(closedMetrics.scrollWidth).toBeLessThanOrEqual(
+    closedMetrics.clientWidth,
+  );
+  expect(closedMetrics.settingsRight).toBeLessThanOrEqual(MIN_WINDOW_WIDTH);
+});
+
+test('with contract-max Speed Ramp pass counts, controls fit without overflow at default and narrow widths', async ({
+  page,
+}) => {
+  const { song, track } = seedSongWithTrack({
+    track: {
+      default_bpm: 120,
+      tempo_ratio: 1,
+      pitch_semitones: 12,
+      fine_tune_cents: 0,
+      loop_start_ms: 10_000,
+      loop_end_ms: 30_000,
+      loop_repeat_mode: 'seamless',
+      loop_gap_ms: 1500,
+      loop_count_in_beats: 4,
+      ramp_start_ratio: 0.3,
+      ramp_target_ratio: 1.5,
+      ramp_step_ratio: 0.01,
+      ramp_repeats_per_step: 20,
+      ramp_bump_mode: 'count_in',
+      ramp_completion_mode: 'hold_tempo',
+    },
+  });
+  await installTauriMock(page, {
+    songs: [song],
+    tracks: [track],
+  });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+  await page.evaluate(() => document.fonts.ready);
+
+  await page.locator('#trainer-toggle-btn').click();
+  await expect(page.locator('#trainer-toggle-btn')).toContainText('1/2420');
+  await page.evaluate(() => {
+    const pass = document.querySelector('.ramp-toggle-pass');
+    if (pass) {
+      pass.textContent = ' · 2420/2420';
+    }
+  });
+
+  const measureBar = () =>
+    page.evaluate(() => {
+      const bar = document.querySelector('.transport-bar') as HTMLElement;
+      const settings = document.querySelector('#settings-btn') as HTMLElement;
+      const encLabel = document.querySelector('.encoder-label') as HTMLElement;
+      const rampLabel = document.querySelector(
+        '.ramp-toggle-label',
+      ) as HTMLElement;
+      return {
+        scrollWidth: bar.scrollWidth,
+        clientWidth: bar.clientWidth,
+        settingsRight: settings.getBoundingClientRect().right,
+        encLabelWidth: encLabel.getBoundingClientRect().width,
+        rampLabelWidth: rampLabel.getBoundingClientRect().width,
+      };
+    });
+
+  // Default 1280×800 open with 0¢ and 2420/2420: ramp label compacts, encoder labels stay visible, zero overflow.
+  const open1280 = await measureBar();
+  expect(open1280.scrollWidth).toBeLessThanOrEqual(open1280.clientWidth);
+  expect(open1280.settingsRight).toBeLessThanOrEqual(1280);
+  expect(open1280.encLabelWidth).toBeGreaterThan(20);
+  expect(open1280.rampLabelWidth).toBeLessThanOrEqual(1);
+
+  // Collapsing the sidebar at 1280×800 restores the full 2420/2420 pass label with zero overflow.
+  await page.getByRole('button', { name: 'Toggle sidebar' }).click();
+  await expect
+    .poll(async () => (await measureBar()).rampLabelWidth)
+    .toBeGreaterThan(20);
+  const closed1280 = await measureBar();
+  expect(closed1280.scrollWidth).toBeLessThanOrEqual(closed1280.clientWidth);
+  expect(closed1280.settingsRight).toBeLessThanOrEqual(1280);
+});
+
+test('with fine-tune cents and contract-max Speed Ramp pass counts, controls fit across the 1330px open band', async ({
+  page,
+}) => {
+  const { song, track } = seedSongWithTrack({
+    track: {
+      default_bpm: 120,
+      tempo_ratio: 1,
+      pitch_semitones: 12,
+      fine_tune_cents: -50,
+      loop_start_ms: 10_000,
+      loop_end_ms: 30_000,
+      loop_repeat_mode: 'seamless',
+      loop_gap_ms: 1500,
+      loop_count_in_beats: 4,
+      ramp_start_ratio: 0.3,
+      ramp_target_ratio: 1.5,
+      ramp_step_ratio: 0.01,
+      ramp_repeats_per_step: 20,
+      ramp_bump_mode: 'count_in',
+      ramp_completion_mode: 'hold_tempo',
+    },
+  });
+  await installTauriMock(page, {
+    songs: [song],
+    tracks: [track],
+  });
+  await page.setViewportSize({ width: 1330, height: 800 });
+  await page.goto('/');
+  await page.evaluate(() => document.fonts.ready);
+
+  await page.locator('#trainer-toggle-btn').click();
+  await expect(page.locator('#trainer-toggle-btn')).toContainText('1/2420');
+  await page.evaluate(() => {
+    const pass = document.querySelector('.ramp-toggle-pass');
+    if (pass) {
+      pass.textContent = ' · 2420/2420';
+    }
+  });
+
+  const open1330 = await page.evaluate(() => {
+    const bar = document.querySelector('.transport-bar') as HTMLElement;
+    const settings = document.querySelector('#settings-btn') as HTMLElement;
+    const encLabel = document.querySelector('.encoder-label') as HTMLElement;
+    const rampLabel = document.querySelector(
+      '.ramp-toggle-label',
+    ) as HTMLElement;
+    return {
+      scrollWidth: bar.scrollWidth,
+      clientWidth: bar.clientWidth,
+      settingsRight: settings.getBoundingClientRect().right,
+      encLabelWidth: encLabel.getBoundingClientRect().width,
+      rampLabelWidth: rampLabel.getBoundingClientRect().width,
+    };
+  });
+  expect(open1330.scrollWidth).toBeLessThanOrEqual(open1330.clientWidth);
+  expect(open1330.settingsRight).toBeLessThanOrEqual(1330);
+  expect(open1330.encLabelWidth).toBeGreaterThan(20);
+  expect(open1330.rampLabelWidth).toBeLessThanOrEqual(1);
 });

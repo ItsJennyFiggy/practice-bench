@@ -199,6 +199,12 @@
   );
   let tempoModified = $derived(!isDefaultTempoRatio(effectiveTempoRatio));
   let hasTempoBpm = $derived(hasTrack && validBpm(baseBpm) !== null);
+  let hasWideReadouts = $derived(
+    hasTrack && hasTempoBpm && effectiveFineTuneCents !== 0 && speedRampActive,
+  );
+  let hasLongRampPass = $derived(
+    hasTrack && hasTempoBpm && speedRampActive && speedRampTotalPasses >= 100,
+  );
   let pitchModified = $derived(
     !isDefaultPitch(effectivePitchSemitones, effectiveFineTuneCents),
   );
@@ -505,6 +511,8 @@
 
   <header
     class="transport-bar"
+    class:has-wide-readouts={hasWideReadouts}
+    class:has-long-ramp-pass={hasLongRampPass}
     data-tauri-drag-region
     aria-label="Transport controls"
   >
@@ -1005,6 +1013,8 @@
   }
 
   .transport-bar {
+    container-type: inline-size;
+    container-name: transport-bar;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1446,7 +1456,7 @@
     opacity: 1;
   }
 
-  @media (max-width: 1180px) {
+  @container transport-bar (max-width: 1010px) {
     .encoder-label {
       position: absolute;
       width: 1px;
@@ -1691,12 +1701,51 @@
     font-size: var(--text-keycap-size);
   }
 
-  @media (max-width: 1060px) {
+  @container transport-bar (max-width: 976px) {
     .ramp-toggle-btn {
       padding: 0 6px;
     }
 
     .ramp-toggle-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
+  }
+
+  /* Compact the right-side ramp label when Tempo BPM and a 3+ digit Speed Ramp
+   * pass total (or non-zero fine-tune cents with Speed Ramp) are shown so encoder
+   * controls and the pitch popover caret stay stationary. */
+  @container transport-bar (max-width: 1028px) {
+    .transport-bar.has-long-ramp-pass .ramp-toggle-btn {
+      padding: 0 6px;
+    }
+
+    .transport-bar.has-long-ramp-pass .ramp-toggle-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
+  }
+
+  @container transport-bar (max-width: 1076px) {
+    .transport-bar.has-wide-readouts .ramp-toggle-btn {
+      padding: 0 6px;
+    }
+
+    .transport-bar.has-wide-readouts .ramp-toggle-label {
       position: absolute;
       width: 1px;
       height: 1px;
