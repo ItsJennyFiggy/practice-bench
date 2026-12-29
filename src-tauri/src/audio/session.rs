@@ -8,8 +8,11 @@ use super::loop_ramp::{
     auto_snap_loop_bounds, resolve_loop_bpm,
 };
 use super::metronome::{ClickSound, MixerSettings};
-use super::output::PlaybackRenderer;
-use super::stretcher::PlaybackDspParams;
+use super::output::{
+    DspCommitResult, DspTransitionPlan, PlaybackRenderer, catch_up_primed_stretcher,
+    prime_stretcher_for_request,
+};
+use super::stretcher::{AudioStretcher, PlaybackDspParams};
 use super::transport::{
     CheckpointMarker, ScheduledClick, TransportController, compute_playback_cues,
 };
@@ -42,6 +45,7 @@ pub struct LoadedTrackAudio {
 /// Coordinates deterministic checkpoint/count-in navigation with the shared `PlaybackRenderer`.
 pub struct PlaybackSession {
     renderer: Arc<Mutex<PlaybackRenderer>>,
+    staging_stretcher: Option<AudioStretcher>,
     transport: Option<TransportController>,
     active_track_id: Option<String>,
     duration_ms: u64,
@@ -53,6 +57,7 @@ impl PlaybackSession {
         let renderer = PlaybackRenderer::new(sample_rate, channels)?;
         Ok(Self {
             renderer: Arc::new(Mutex::new(renderer)),
+            staging_stretcher: None,
             transport: None,
             active_track_id: None,
             duration_ms: 0,
@@ -220,6 +225,52 @@ impl PlaybackSession {
         &mut self,
         params: PlaybackDspParams,
     ) -> Result<TransportSnapshot, AudioError> {
+        const MAX_OFF_LOCK_ATTEMPTS: usize = 4;
+        const MAX_CATCH_UP_PASSES: usize = 4;
+
+        params.validate()?;
+        for _ in 0..MAX_OFF_LOCK_ATTEMPTS {
+            let plan = {
+                let mut guard = self.lock_renderer()?;
+                guard.prepare_live_dsp_transition(params)?
+            };
+            let DspTransitionPlan::NeedsOffLockPrime(req) = plan else {
+                return self.snapshot();
+            };
+
+            let staging = match self.staging_stretcher.as_mut() {
+                Some(existing) => existing,
+                None => self.staging_stretcher.insert(AudioStretcher::new(
+                    req.output_sample_rate,
+                    req.output_channels,
+                )?),
+            };
+            let (mut primed_pos, mut feed_cursor) = prime_stretcher_for_request(staging, &req)?;
+
+            for catch_up_pass in 0..=MAX_CATCH_UP_PASSES {
+                let outcome = {
+                    let mut guard = lock_renderer_mutex(&self.renderer)?;
+                    guard.commit_primed_dsp_transition(&req, staging, primed_pos, feed_cursor)
+                };
+                match outcome {
+                    DspCommitResult::Committed => return self.snapshot(),
+                    DspCommitResult::CatchUp { live_pos }
+                        if catch_up_pass < MAX_CATCH_UP_PASSES =>
+                    {
+                        catch_up_primed_stretcher(
+                            staging,
+                            &req,
+                            &mut primed_pos,
+                            &mut feed_cursor,
+                            live_pos,
+                        );
+                    }
+                    DspCommitResult::CatchUp { .. } | DspCommitResult::Stale => break,
+                }
+            }
+        }
+
+        // Bounded fallback if rapid concurrent state churn prevented an off-lock commit.
         {
             let mut guard = self.lock_renderer()?;
             guard.set_playback_dsp(params)?;
@@ -403,4 +454,132 @@ fn merge_clicks(count_in: &[ScheduledClick], cues: &[ScheduledClick]) -> Vec<Sch
     }
     merged.sort_by_key(|click| click.timestamp_ms);
     merged
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f32::consts::TAU;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::thread;
+    use std::time::Duration;
+
+    use super::*;
+
+    fn stereo_sine_track(sr: u32, seconds: usize) -> DecodedAudio {
+        let frames = sr as usize * seconds;
+        let mut samples = Vec::with_capacity(frames * 2);
+        for frame in 0..frames {
+            let t = frame as f32 / sr as f32;
+            samples.push(0.7 * (TAU * 440.0 * t).sin());
+            samples.push(0.7 * (TAU * 440.0 * t + 0.7).sin());
+        }
+        DecodedAudio {
+            sample_rate: sr,
+            channels: 2,
+            duration_ms: (seconds as u64) * 1_000,
+            samples,
+        }
+    }
+
+    #[test]
+    fn set_playback_dsp_primes_off_lock_and_crossfades_smoothly_under_live_callbacks() {
+        let sr = 48_000_u32;
+        let mut session = PlaybackSession::new(sr, 2).expect("session");
+        session
+            .load_decoded_track("t1".to_string(), stereo_sine_track(sr, 6), None, vec![], 8)
+            .expect("load");
+        session.set_playing(true).expect("play");
+
+        let renderer = session.renderer();
+        let mut warmup = vec![0.0_f32; 4_096 * 2];
+        renderer
+            .lock()
+            .expect("lock")
+            .render_interleaved(&mut warmup);
+        assert_eq!(renderer.lock().expect("lock").stretcher_prime_count(), 0);
+
+        // Drive live 512-frame callbacks on a background thread while switching 0 -> +1 -> 0 -> +2 st.
+        let stop = Arc::new(AtomicBool::new(false));
+        let rendered_chunks = Arc::new(AtomicUsize::new(0));
+        let cb_renderer = Arc::clone(&renderer);
+        let cb_stop = Arc::clone(&stop);
+        let cb_chunks = Arc::clone(&rendered_chunks);
+        let rt_thread = thread::spawn(move || {
+            let mut buf = vec![0.0_f32; 512 * 2];
+            let mut output = Vec::new();
+            while !cb_stop.load(Ordering::Acquire) {
+                if let Ok(mut guard) = cb_renderer.try_lock() {
+                    guard.render_interleaved(&mut buf);
+                    output.extend_from_slice(&buf);
+                    cb_chunks.fetch_add(1, Ordering::Release);
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+            output
+        });
+
+        let wait_for_chunks = |min_chunks: usize| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while rendered_chunks.load(Ordering::Acquire) < min_chunks
+                && std::time::Instant::now() < deadline
+            {
+                thread::sleep(Duration::from_millis(1));
+            }
+            assert!(
+                rendered_chunks.load(Ordering::Acquire) >= min_chunks,
+                "timed out waiting for live callback thread to render {min_chunks} chunks"
+            );
+        };
+
+        let snap1 = session
+            .set_playback_dsp(PlaybackDspParams {
+                tempo_ratio: 1.0,
+                pitch_semitones: 1,
+                fine_tune_cents: 0,
+            })
+            .expect("0 -> +1 st");
+        assert_eq!(snap1.pitch_semitones, 1);
+        let after_1 = rendered_chunks.load(Ordering::Acquire);
+        wait_for_chunks(after_1 + 3);
+
+        let snap2 = session
+            .set_playback_dsp(PlaybackDspParams::default())
+            .expect("+1 -> 0 st");
+        assert_eq!(snap2.pitch_semitones, 0);
+        let after_2 = rendered_chunks.load(Ordering::Acquire);
+        wait_for_chunks(after_2 + 3);
+
+        // Second Bypass -> DSP reuses the session's staging stretcher cleanly.
+        let snap3 = session
+            .set_playback_dsp(PlaybackDspParams {
+                tempo_ratio: 1.0,
+                pitch_semitones: 2,
+                fine_tune_cents: 0,
+            })
+            .expect("0 -> +2 st");
+        assert_eq!(snap3.pitch_semitones, 2);
+        let after_3 = rendered_chunks.load(Ordering::Acquire);
+        wait_for_chunks(after_3 + 3);
+
+        stop.store(true, Ordering::Release);
+        let recorded = rt_thread.join().expect("join rt thread");
+
+        assert!(rendered_chunks.load(Ordering::Acquire) >= 4);
+        assert!(session.staging_stretcher.is_some());
+        assert!(renderer.lock().expect("lock").stretcher_prime_count() >= 2);
+        assert!(recorded.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+
+        // Verify no sample-to-sample step pop occurred across all live transitions.
+        let mut max_step = 0.0_f32;
+        for frame in 1..(recorded.len() / 2) {
+            for ch in 0..2 {
+                let delta = (recorded[frame * 2 + ch] - recorded[(frame - 1) * 2 + ch]).abs();
+                max_step = max_step.max(delta);
+            }
+        }
+        assert!(
+            max_step < 0.09,
+            "unexpected discontinuity across off-lock session transitions: max_step={max_step:.5}"
+        );
+    }
 }

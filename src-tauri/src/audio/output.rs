@@ -21,6 +21,7 @@ use super::waveform::AudioError;
 
 const DECLICK_RAMP_MS: u32 = 5;
 const DSP_CROSSFADE_MS: u32 = 10;
+const MAX_OFF_LOCK_CATCH_UP_FRAMES: f64 = 4_096.0;
 const DECLICK_FADE_WAIT_MS: u64 = 12;
 const MAX_CLICK_VOICES: usize = 8;
 const POSITION_EPSILON: f64 = 1e-9;
@@ -42,6 +43,32 @@ struct DspCrossfade {
     /// - `ToBypass`: tracks the fading-out stretcher cursor (advancing at the stretcher's
     ///   previous `tempo_ratio` per output frame).
     fading_branch_frame_pos: f64,
+}
+
+/// Snapshot captured under a brief renderer lock so stretcher priming can run off-lock.
+#[derive(Debug, Clone)]
+pub(crate) struct DspPrimeRequest {
+    track: Arc<DecodedAudio>,
+    pub(crate) output_sample_rate: u32,
+    pub(crate) output_channels: u16,
+    target_frame_pos: f64,
+    dsp_state_epoch: u64,
+    params: PlaybackDspParams,
+}
+
+/// Result of preparing a live DSP transition under a brief renderer lock.
+#[derive(Debug)]
+pub(crate) enum DspTransitionPlan {
+    Applied,
+    NeedsOffLockPrime(DspPrimeRequest),
+}
+
+/// Result of committing an off-lock primed stretcher back into `PlaybackRenderer`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum DspCommitResult {
+    Committed,
+    CatchUp { live_pos: f64 },
+    Stale,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -69,12 +96,13 @@ pub struct AudioOutputDeviceInfo {
 /// Real-time-safe, hardware-isolated mixer/resampler rendering decoded track PCM and click cues.
 #[derive(Debug)]
 pub struct PlaybackRenderer {
-    track: Option<DecodedAudio>,
+    track: Option<Arc<DecodedAudio>>,
     output_sample_rate: u32,
     output_channels: u16,
     is_playing: bool,
     fading_out: bool,
     playback_epoch: u64,
+    dsp_state_epoch: u64,
     gain: f32,
     source_frame_pos: f64,
     stretcher_input_frame: i64,
@@ -111,6 +139,7 @@ impl PlaybackRenderer {
             is_playing: false,
             fading_out: false,
             playback_epoch: 0,
+            dsp_state_epoch: 0,
             gain: 0.0,
             source_frame_pos: 0.0,
             stretcher_input_frame: 0,
@@ -165,7 +194,7 @@ impl PlaybackRenderer {
     }
 
     pub fn load_track(&mut self, track: DecodedAudio) {
-        self.reset_track_state(Some(track));
+        self.reset_track_state(Some(Arc::new(track)));
     }
 
     pub fn unload_track(&mut self) {
@@ -363,14 +392,9 @@ impl PlaybackRenderer {
         let was_bypass = self.dsp_params.is_bypass();
         let now_bypass = params.is_bypass();
         self.dsp_params = params;
+        self.dsp_state_epoch = self.dsp_state_epoch.wrapping_add(1);
 
-        let track_actively_rendering = (self.is_playing || self.fading_out)
-            && self.gain > 0.0
-            && self.track.is_some()
-            && self.source_frame_pos >= -POSITION_EPSILON
-            && self.loop_transition == LoopTransition::None;
-
-        if !track_actively_rendering {
+        if !self.is_track_actively_rendering() {
             self.dsp_crossfade = None;
             self.stretcher.set_params(params)?;
             if was_bypass != now_bypass {
@@ -391,7 +415,7 @@ impl PlaybackRenderer {
                 if let Some(cf) = self.dsp_crossfade {
                     // Reverse an in-flight DSP -> Bypass crossfade back to DSP seamlessly.
                     let bypass_pos = self.source_frame_pos;
-                    self.source_frame_pos = cf.fading_branch_frame_pos;
+                    self.source_frame_pos = self.clamp_frame_pos(cf.fading_branch_frame_pos);
                     if cf.mix_step >= cf.total_steps {
                         self.dsp_crossfade = None;
                     } else {
@@ -424,7 +448,7 @@ impl PlaybackRenderer {
                 if let Some(cf) = self.dsp_crossfade {
                     // Reverse an in-flight Bypass -> DSP crossfade back to bypass seamlessly.
                     let stretcher_pos = self.source_frame_pos;
-                    self.source_frame_pos = cf.fading_branch_frame_pos;
+                    self.source_frame_pos = self.clamp_frame_pos(cf.fading_branch_frame_pos);
                     if cf.mix_step == 0 {
                         self.finish_dsp_to_bypass_crossfade();
                     } else {
@@ -456,8 +480,92 @@ impl PlaybackRenderer {
         Ok(())
     }
 
+    /// Applies any non-priming DSP transition immediately under a brief lock, or returns a
+    /// `DspPrimeRequest` so `PlaybackSession` can prime a staging stretcher without holding the
+    /// renderer mutex across live audio callbacks.
+    pub(crate) fn prepare_live_dsp_transition(
+        &mut self,
+        params: PlaybackDspParams,
+    ) -> Result<DspTransitionPlan, AudioError> {
+        params.validate()?;
+        if params == self.dsp_params {
+            return Ok(DspTransitionPlan::Applied);
+        }
+        let needs_off_lock_prime = self.dsp_params.is_bypass()
+            && !params.is_bypass()
+            && self.dsp_crossfade.is_none()
+            && self.source_frame_pos >= -POSITION_EPSILON
+            && self.loop_transition == LoopTransition::None
+            && (self.is_playing || (self.fading_out && self.gain > 0.0));
+        if needs_off_lock_prime && let Some(track) = self.track.as_ref() {
+            return Ok(DspTransitionPlan::NeedsOffLockPrime(DspPrimeRequest {
+                track: Arc::clone(track),
+                output_sample_rate: self.output_sample_rate,
+                output_channels: self.output_channels,
+                target_frame_pos: self.source_frame_pos.max(0.0),
+                dsp_state_epoch: self.dsp_state_epoch,
+                params,
+            }));
+        }
+        self.set_playback_dsp(params)?;
+        Ok(DspTransitionPlan::Applied)
+    }
+
+    /// Swaps an off-lock primed staging stretcher into the renderer and arms the Bypass -> DSP
+    /// raised-cosine crossfade when the captured state epoch and playhead still match.
+    pub(crate) fn commit_primed_dsp_transition(
+        &mut self,
+        req: &DspPrimeRequest,
+        staging: &mut AudioStretcher,
+        primed_pos: f64,
+        feed_cursor: i64,
+    ) -> DspCommitResult {
+        if self.dsp_state_epoch != req.dsp_state_epoch
+            || !self.dsp_params.is_bypass()
+            || self.dsp_crossfade.is_some()
+            || self.track.is_none()
+            || self.source_frame_pos < -POSITION_EPSILON
+            || self.loop_transition != LoopTransition::None
+            || !(self.is_playing || (self.fading_out && self.gain > 0.0))
+            || self.output_sample_rate != req.output_sample_rate
+            || self.output_channels != req.output_channels
+        {
+            return DspCommitResult::Stale;
+        }
+
+        let live_pos = self.source_frame_pos.max(0.0);
+        let delta = live_pos - primed_pos;
+        if !(-1.0..=MAX_OFF_LOCK_CATCH_UP_FRAMES).contains(&delta) {
+            return DspCommitResult::Stale;
+        }
+        if delta > 1.0 {
+            return DspCommitResult::CatchUp { live_pos };
+        }
+
+        std::mem::swap(&mut self.stretcher, staging);
+        self.dsp_params = req.params;
+        self.dsp_state_epoch = self.dsp_state_epoch.wrapping_add(1);
+        self.source_frame_pos = live_pos;
+        self.stretcher_input_frame = feed_cursor;
+        self.stretcher_primed = true;
+        self.stretcher_prime_count = self.stretcher_prime_count.wrapping_add(1);
+        if self.gain > 0.0 {
+            let total_steps = crossfade_frames_for_rate(self.output_sample_rate);
+            self.dsp_crossfade = Some(DspCrossfade {
+                direction: DspCrossfadeDirection::ToDsp,
+                mix_step: 0,
+                total_steps,
+                fading_branch_frame_pos: live_pos,
+            });
+        } else {
+            self.dsp_crossfade = None;
+        }
+        DspCommitResult::Committed
+    }
+
     pub fn set_playing(&mut self, playing: bool) {
         self.playback_epoch = self.playback_epoch.wrapping_add(1);
+        self.dsp_state_epoch = self.dsp_state_epoch.wrapping_add(1);
         if playing {
             if !self.is_playing {
                 self.preprime_stretcher_if_ready();
@@ -479,6 +587,7 @@ impl PlaybackRenderer {
         if !self.is_playing {
             return None;
         }
+        self.dsp_state_epoch = self.dsp_state_epoch.wrapping_add(1);
         self.is_playing = false;
         self.fading_out = self.gain > 0.0;
         Some(self.playback_epoch)
@@ -487,6 +596,7 @@ impl PlaybackRenderer {
     /// Resumes playback after a device switch only if no state transition superseded `epoch`.
     pub fn finish_device_switch(&mut self, epoch: u64) {
         if self.playback_epoch == epoch && self.track.is_some() {
+            self.dsp_state_epoch = self.dsp_state_epoch.wrapping_add(1);
             self.preprime_stretcher_if_ready();
             self.is_playing = true;
             self.fading_out = false;
@@ -1058,6 +1168,22 @@ impl PlaybackRenderer {
         false
     }
 
+    fn is_track_actively_rendering(&self) -> bool {
+        (self.is_playing || self.fading_out)
+            && self.gain > 0.0
+            && self.track.is_some()
+            && self.source_frame_pos >= -POSITION_EPSILON
+            && self.loop_transition == LoopTransition::None
+    }
+
+    fn clamp_frame_pos(&self, pos: f64) -> f64 {
+        let clamped = pos.max(0.0);
+        match self.total_track_output_frames() {
+            Some(end_frame) => clamped.min(end_frame as f64),
+            None => clamped,
+        }
+    }
+
     fn finish_dsp_to_bypass_crossfade(&mut self) {
         self.dsp_crossfade = None;
         let _ = self.stretcher.set_params(self.dsp_params);
@@ -1162,7 +1288,7 @@ impl PlaybackRenderer {
         }
     }
 
-    fn reset_track_state(&mut self, track: Option<DecodedAudio>) {
+    fn reset_track_state(&mut self, track: Option<Arc<DecodedAudio>>) {
         self.track = track;
         self.source_frame_pos = 0.0;
         self.is_playing = false;
@@ -1181,6 +1307,7 @@ impl PlaybackRenderer {
     }
 
     fn reset_dsp_and_voices(&mut self) {
+        self.dsp_state_epoch = self.dsp_state_epoch.wrapping_add(1);
         self.dsp_crossfade = None;
         let _ = self.stretcher.set_params(self.dsp_params);
         self.stretcher.reset();
@@ -1328,6 +1455,64 @@ fn crossfade_frames_for_rate(sample_rate: u32) -> u32 {
 #[inline]
 fn raised_cosine(t: f32) -> f32 {
     0.5 - 0.5 * (std::f32::consts::PI * t.clamp(0.0, 1.0)).cos()
+}
+
+/// Primes a staging `AudioStretcher` completely off-lock using a `DspPrimeRequest` snapshot.
+pub(crate) fn prime_stretcher_for_request(
+    stretcher: &mut AudioStretcher,
+    req: &DspPrimeRequest,
+) -> Result<(f64, i64), AudioError> {
+    stretcher.reconfigure(req.output_sample_rate, req.output_channels)?;
+    stretcher.set_params(req.params)?;
+    let target_pos = req.target_frame_pos.max(0.0);
+    let out_sr = req.output_sample_rate;
+    let out_ch = usize::from(req.output_channels);
+    let feed_cursor = stretcher.seek_prime_with(target_pos, req.params.tempo_ratio, |frame, ch| {
+        sample_decoded_track(&req.track, out_sr, out_ch, frame as f64, ch)
+    });
+    Ok((target_pos, feed_cursor))
+}
+
+/// Advances an off-lock primed staging `AudioStretcher` forward to `live_pos` when live playback
+/// progressed by one or more callbacks during priming.
+pub(crate) fn catch_up_primed_stretcher(
+    stretcher: &mut AudioStretcher,
+    req: &DspPrimeRequest,
+    primed_pos: &mut f64,
+    feed_cursor: &mut i64,
+    live_pos: f64,
+) {
+    let tempo_ratio = req.params.tempo_ratio;
+    let delta_src = (live_pos - *primed_pos).max(0.0);
+    let mut remaining_out = (delta_src / tempo_ratio).round() as usize;
+    let in_lat = stretcher.input_latency() as i64;
+    let out_lat = stretcher.output_latency() as f64;
+    let out_sr = req.output_sample_rate;
+    let out_ch = usize::from(req.output_channels);
+
+    while remaining_out > 0 {
+        let chunk = remaining_out.min(AudioStretcher::max_out_chunk_frames());
+        let next_pos = *primed_pos + (chunk as f64) * tempo_ratio;
+        let target_in = (next_pos + out_lat * tempo_ratio).round() as i64 + in_lat;
+        let max_in = ((chunk as f64) * 2.0)
+            .ceil()
+            .min(AudioStretcher::max_in_chunk_frames() as f64) as i64;
+        let in_frames = (target_in - *feed_cursor).clamp(0, max_in) as usize;
+        let start_in = *feed_cursor;
+        *feed_cursor += in_frames as i64;
+
+        stretcher.process_chunk(in_frames, chunk, |in_offset, ch| {
+            sample_decoded_track(
+                &req.track,
+                out_sr,
+                out_ch,
+                (start_in + in_offset as i64) as f64,
+                ch,
+            )
+        });
+        *primed_pos = next_pos;
+        remaining_out -= chunk;
+    }
 }
 
 fn ms_to_frame(position_ms: i64, sample_rate: u32) -> i64 {
@@ -2414,5 +2599,383 @@ mod tests {
             fade_out[240 * 2..].iter().all(|&s| s == 0.0),
             "pause fade-out should reach exact silence after 5 ms"
         );
+    }
+
+    #[test]
+    fn off_lock_bypass_to_dsp_prime_commits_smoothly_across_concurrent_render_advancement() {
+        let sr = 48_000_u32;
+        let chunk_frames = 512_usize;
+        let mut renderer = PlaybackRenderer::new(sr, 2).expect("renderer");
+        renderer.load_track(stereo_sine_track(sr, 4, 440.0, 0.7));
+        renderer.set_playing(true);
+
+        let mut pre = vec![0.0_f32; chunk_frames * 2];
+        for _ in 0..8 {
+            renderer.render_interleaved(&mut pre);
+        }
+        let steady_step = max_stereo_sample_step(&pre);
+
+        // Step 1: capture off-lock prime request without mutating live bypass state yet.
+        let plan = renderer
+            .prepare_live_dsp_transition(pitch_params(1))
+            .expect("prepare");
+        let DspTransitionPlan::NeedsOffLockPrime(req) = plan else {
+            panic!("expected NeedsOffLockPrime for live Bypass -> DSP");
+        };
+        assert_eq!(renderer.playback_dsp(), PlaybackDspParams::default());
+        assert_eq!(renderer.stretcher_prime_count(), 0);
+
+        // Step 2: prime staging stretcher off-lock while a concurrent RT callback advances playback.
+        let mut staging = AudioStretcher::new(sr, 2).expect("staging");
+        let (mut primed_pos, mut feed_cursor) =
+            prime_stretcher_for_request(&mut staging, &req).expect("prime off-lock");
+
+        let mut concurrent_cb = vec![0.0_f32; chunk_frames * 2];
+        renderer.render_interleaved(&mut concurrent_cb);
+        let pos_after_cb = renderer.position_ms();
+
+        // Step 3: first commit sees playback advanced and asks for a short off-lock catch-up.
+        let outcome =
+            renderer.commit_primed_dsp_transition(&req, &mut staging, primed_pos, feed_cursor);
+        let DspCommitResult::CatchUp { live_pos } = outcome else {
+            panic!("expected CatchUp after concurrent callback, got {outcome:?}");
+        };
+        catch_up_primed_stretcher(
+            &mut staging,
+            &req,
+            &mut primed_pos,
+            &mut feed_cursor,
+            live_pos,
+        );
+
+        // Step 4: second commit swaps the caught-up stretcher in and arms the crossfade.
+        let committed =
+            renderer.commit_primed_dsp_transition(&req, &mut staging, primed_pos, feed_cursor);
+        assert_eq!(committed, DspCommitResult::Committed);
+        assert_eq!(renderer.playback_dsp(), pitch_params(1));
+        assert_eq!(renderer.stretcher_prime_count(), 1);
+
+        let stitched = render_stitched_chunks(
+            &mut renderer,
+            [
+                concurrent_cb[concurrent_cb.len() - 2],
+                concurrent_cb[concurrent_cb.len() - 1],
+            ],
+            12,
+            chunk_frames,
+            "off-lock catch-up commit",
+        );
+        assert_eq!(renderer.stretcher_prime_count(), 1);
+        assert!(max_stereo_sample_step(&stitched) <= steady_step * 1.5);
+        assert_continuous_rms(&stitched[2..], sr, 0.15, 0.20, "off-lock catch-up commit");
+        let expected_ms = pos_after_cb + (((12 * chunk_frames) as i64 * 1_000) / i64::from(sr));
+        assert!((renderer.position_ms() - expected_ms).abs() <= 2);
+    }
+
+    #[test]
+    fn off_lock_bypass_to_dsp_commit_rejects_stale_prime_after_concurrent_seek_or_pause() {
+        let sr = 48_000_u32;
+        let mut samples = stereo_sine_track(sr, 1, 440.0, 0.7).samples;
+        samples.extend(vec![0.0_f32; sr as usize * 2]);
+        let mut renderer = PlaybackRenderer::new(sr, 2).expect("renderer");
+        renderer.load_track(DecodedAudio {
+            sample_rate: sr,
+            channels: 2,
+            duration_ms: 2_000,
+            samples,
+        });
+        renderer.set_playing(true);
+
+        let mut warmup = vec![0.0_f32; 4_800 * 2];
+        renderer.render_interleaved(&mut warmup);
+
+        let DspTransitionPlan::NeedsOffLockPrime(req_seek) = renderer
+            .prepare_live_dsp_transition(pitch_params(2))
+            .expect("prepare before seek")
+        else {
+            panic!("expected NeedsOffLockPrime");
+        };
+        let mut staging = AudioStretcher::new(sr, 2).expect("staging");
+        let (primed_pos, feed_cursor) =
+            prime_stretcher_for_request(&mut staging, &req_seek).expect("prime");
+
+        // Concurrent seek into silent tail invalidates the in-flight prime.
+        renderer.seek_ms(1_300);
+        let outcome =
+            renderer.commit_primed_dsp_transition(&req_seek, &mut staging, primed_pos, feed_cursor);
+        assert_eq!(outcome, DspCommitResult::Stale);
+        assert_eq!(renderer.playback_dsp(), PlaybackDspParams::default());
+        assert_eq!(renderer.stretcher_prime_count(), 0);
+        let mut silent_check = vec![1.0_f32; 1_024 * 2];
+        renderer.render_interleaved(&mut silent_check);
+        assert!(silent_check.iter().all(|&s| s == 0.0));
+
+        // Concurrent pause also invalidates an in-flight prime.
+        renderer.seek_ms(100);
+        renderer.render_interleaved(&mut warmup);
+        let DspTransitionPlan::NeedsOffLockPrime(req_pause) = renderer
+            .prepare_live_dsp_transition(pitch_params(2))
+            .expect("prepare before pause")
+        else {
+            panic!("expected NeedsOffLockPrime");
+        };
+        let (primed_pos, feed_cursor) =
+            prime_stretcher_for_request(&mut staging, &req_pause).expect("prime");
+        renderer.set_playing(false);
+        let outcome = renderer.commit_primed_dsp_transition(
+            &req_pause,
+            &mut staging,
+            primed_pos,
+            feed_cursor,
+        );
+        assert_eq!(outcome, DspCommitResult::Stale);
+        assert_eq!(renderer.playback_dsp(), PlaybackDspParams::default());
+        assert_eq!(renderer.stretcher_prime_count(), 0);
+    }
+
+    #[test]
+    fn divergent_tempo_crossfade_reversals_stay_smooth_and_clamp_near_track_end() {
+        let sr = 48_000_u32;
+        let mut renderer = PlaybackRenderer::new(sr, 2).expect("renderer");
+        renderer.load_track(stereo_sine_track(sr, 2, 440.0, 0.7));
+        renderer.set_playing(true);
+
+        let mut warmup = vec![0.0_f32; 4_800 * 2];
+        renderer.render_interleaved(&mut warmup);
+        let steady_step = max_stereo_sample_step(&warmup);
+
+        // Divergent-tempo mid-crossfade reversal: Bypass -> 0.75x +2 st -> 5 ms -> Bypass -> 3 ms -> 1.25x -1 st.
+        renderer
+            .set_playback_dsp(PlaybackDspParams {
+                tempo_ratio: 0.75,
+                pitch_semitones: 2,
+                fine_tune_cents: 0,
+            })
+            .expect("enter 0.75x");
+        let mut seg1 = vec![0.0_f32; 240 * 2];
+        renderer.render_interleaved(&mut seg1);
+
+        renderer
+            .set_playback_dsp(PlaybackDspParams::default())
+            .expect("reverse to bypass");
+        let mut seg2 = vec![0.0_f32; 144 * 2];
+        renderer.render_interleaved(&mut seg2);
+
+        renderer
+            .set_playback_dsp(PlaybackDspParams {
+                tempo_ratio: 1.25,
+                pitch_semitones: -1,
+                fine_tune_cents: 0,
+            })
+            .expect("reverse back to 1.25x");
+        let mut seg3 = vec![0.0_f32; 1_024 * 2];
+        renderer.render_interleaved(&mut seg3);
+
+        let mut stitched = Vec::with_capacity(2 + seg1.len() + seg2.len() + seg3.len());
+        stitched.extend_from_slice(&warmup[warmup.len() - 2..]);
+        stitched.extend_from_slice(&seg1);
+        stitched.extend_from_slice(&seg2);
+        stitched.extend_from_slice(&seg3);
+        assert!(stitched.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+        assert!(
+            max_stereo_sample_step(&stitched) <= steady_step * 1.8,
+            "divergent-tempo reversal produced discontinuity: max_step={:.5}",
+            max_stereo_sample_step(&stitched)
+        );
+
+        // Reversing ToBypass -> ToDsp with tempo_ratio = 1.5 near track end must clamp playhead <= duration.
+        renderer
+            .set_playback_dsp(PlaybackDspParams {
+                tempo_ratio: 1.5,
+                pitch_semitones: 1,
+                fine_tune_cents: 0,
+            })
+            .expect("set 1.5x");
+        renderer.seek_ms(1_985);
+        let mut approach = vec![0.0_f32; 240 * 2];
+        renderer.render_interleaved(&mut approach);
+        // Now near 1_992.5 ms; start ToBypass and render 6 ms (stretcher fading branch advances 9 ms -> > 2_000 ms).
+        renderer
+            .set_playback_dsp(PlaybackDspParams::default())
+            .expect("to bypass near end");
+        let mut mid = vec![0.0_f32; 288 * 2];
+        renderer.render_interleaved(&mut mid);
+        assert!(renderer.is_playing());
+        renderer
+            .set_playback_dsp(PlaybackDspParams {
+                tempo_ratio: 1.5,
+                pitch_semitones: 1,
+                fine_tune_cents: 0,
+            })
+            .expect("reverse near track end");
+        assert!(
+            renderer.position_ms() <= 2_000,
+            "clamped playhead must never exceed track duration, got {} ms",
+            renderer.position_ms()
+        );
+    }
+
+    #[test]
+    fn zero_frame_dsp_to_bypass_to_dsp_reversal_preserves_primed_stretcher_without_reprime() {
+        let sr = 48_000_u32;
+        let mut renderer = PlaybackRenderer::new(sr, 2).expect("renderer");
+        renderer.load_track(stereo_sine_track(sr, 4, 440.0, 0.7));
+        renderer.set_playback_dsp(pitch_params(1)).expect("set +1");
+        renderer.set_playing(true);
+
+        let mut pre = vec![0.0_f32; 4_800 * 2];
+        renderer.render_interleaved(&mut pre);
+        let steady_step = max_stereo_sample_step(&pre);
+        let primes_before = renderer.stretcher_prime_count();
+        assert_eq!(primes_before, 1);
+
+        // Zero frames rendered between DSP -> Bypass and Bypass -> DSP: cancels crossfade cleanly.
+        renderer
+            .set_playback_dsp(PlaybackDspParams::default())
+            .expect("to bypass");
+        renderer
+            .set_playback_dsp(pitch_params(2))
+            .expect("back to +2");
+        assert_eq!(renderer.stretcher_prime_count(), primes_before);
+        assert!(renderer.dsp_crossfade.is_none());
+
+        let stitched = render_stitched_chunks(
+            &mut renderer,
+            [pre[pre.len() - 2], pre[pre.len() - 1]],
+            8,
+            512,
+            "zero-frame DSP->Bypass->DSP",
+        );
+        assert_eq!(renderer.stretcher_prime_count(), primes_before);
+        assert!(max_stereo_sample_step(&stitched) <= steady_step * 1.5);
+    }
+
+    #[test]
+    fn mid_crossfade_loop_and_track_end_boundaries_reset_crossfade_cleanly() {
+        let sr = 48_000_u32;
+        let track = stereo_sine_track(sr, 2, 440.0, 0.7);
+        let source_samples = track.samples.clone();
+        let mut renderer = PlaybackRenderer::new(sr, 2).expect("renderer");
+        renderer.load_track(track);
+        renderer
+            .set_loop_bounds(LoopBounds {
+                start_ms: 500,
+                end_ms: 1_000,
+            })
+            .expect("loop bounds");
+        renderer
+            .set_loop_config(
+                true,
+                Some(LoopSettings {
+                    repeat_mode: LoopRepeatMode::Seamless,
+                    ..LoopSettings::default()
+                }),
+            )
+            .expect("enable loop");
+        renderer.set_playback_dsp(pitch_params(2)).expect("set +2");
+        renderer.seek_ms(980);
+        renderer.set_playing(true);
+
+        // Advance 16 ms to 996 ms (4 ms before loop end B = 1,000 ms).
+        let mut approach = vec![0.0_f32; ((sr as usize * 16) / 1_000) * 2];
+        renderer.render_interleaved(&mut approach);
+
+        // Start 10 ms DSP -> Bypass crossfade 4 ms before loop end B, then render 20 ms across B.
+        renderer
+            .set_playback_dsp(PlaybackDspParams::default())
+            .expect("return bypass near loop end");
+        let mut across_loop = vec![0.0_f32; ((sr as usize * 20) / 1_000) * 2];
+        renderer.render_interleaved(&mut across_loop);
+        assert!(renderer.is_playing());
+        assert!(renderer.dsp_crossfade.is_none());
+        assert_eq!(renderer.playback_dsp(), PlaybackDspParams::default());
+        assert!((renderer.position_ms() - 516).abs() <= 2);
+
+        // Verify post-wrap playback is bit-transparent bypass at the new playhead.
+        let pos_frames = (renderer.source_frame_pos.round() as usize) * 2;
+        let mut post_loop = vec![0.0_f32; 256 * 2];
+        renderer.render_interleaved(&mut post_loop);
+        for (&actual, &expected) in post_loop
+            .iter()
+            .zip(&source_samples[pos_frames..pos_frames + post_loop.len()])
+        {
+            assert!((actual - expected).abs() < 1e-6);
+        }
+
+        // Now disable loop, seek near track end (1,990 ms), enter DSP 4 ms before end, and render past end.
+        renderer.set_loop_config(false, None).expect("disable loop");
+        renderer.seek_ms(1_986);
+        let mut pre_end = vec![0.0_f32; ((sr as usize * 10) / 1_000) * 2];
+        renderer.render_interleaved(&mut pre_end);
+        renderer
+            .set_playback_dsp(pitch_params(1))
+            .expect("enter dsp 4 ms before track end");
+        let mut past_end = vec![1.0_f32; ((sr as usize * 12) / 1_000) * 2];
+        renderer.render_interleaved(&mut past_end);
+        assert!(!renderer.is_playing());
+        assert!(renderer.dsp_crossfade.is_none());
+        assert_eq!(renderer.position_ms(), 2_000);
+        // Samples past the remaining 4 ms (~192 frames) must be exact silence.
+        assert!(past_end[240 * 2..].iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn bypass_to_dsp_during_negative_preroll_preserves_clicks_and_transitions_cleanly_at_zero() {
+        let sr = 48_000_u32;
+        let mut renderer = PlaybackRenderer::new(sr, 2).expect("renderer");
+        renderer.load_track(stereo_sine_track(sr, 2, 440.0, 0.6));
+        renderer.set_mixer(MixerSettings {
+            track_volume: 1.0,
+            cue_volume: 1.0,
+            track_muted: false,
+            cue_muted: false,
+        });
+        renderer.set_scheduled_clicks(&[ScheduledClick {
+            timestamp_ms: -60,
+            accent: true,
+        }]);
+        renderer.seek_ms(-80);
+        renderer.set_playing(true);
+
+        // Render 22 ms (-80 ms -> -58 ms): past 5 ms declick ramp, accent click is mid-waveform.
+        let part_a_frames = (sr as usize * 22) / 1_000;
+        let mut part_a = vec![0.0_f32; part_a_frames * 2];
+        renderer.render_interleaved(&mut part_a);
+        assert!(renderer.position_ms() < 0);
+
+        // Switch Bypass -> DSP during negative pre-roll: must not drop click voices or start track crossfade.
+        renderer
+            .set_playback_dsp(pitch_params(2))
+            .expect("enter dsp during pre-roll");
+        assert!(renderer.dsp_crossfade.is_none());
+
+        // Render remaining 58 ms of pre-roll up to 0 ms.
+        let part_b_frames = (sr as usize * 58) / 1_000;
+        let mut part_b = vec![0.0_f32; part_b_frames * 2];
+        renderer.render_interleaved(&mut part_b);
+        assert_eq!(renderer.position_ms(), 0);
+
+        let mut preroll = Vec::with_capacity(part_a.len() + part_b.len());
+        preroll.extend_from_slice(&part_a);
+        preroll.extend_from_slice(&part_b);
+        let accent_pcm = synthesize_click(ClickSound::Woodblock, sr, true);
+        let click_start = (sr as usize * 20) / 1_000; // -60 ms is 20 ms after -80 ms
+        for (offset, &expected) in accent_pcm.iter().enumerate() {
+            let frame = click_start + offset;
+            for ch in 0..2 {
+                let actual = preroll[frame * 2 + ch];
+                assert!(
+                    (actual - expected).abs() < 1e-6,
+                    "pre-roll click frame {offset} ch {ch} disrupted: actual={actual}, expected={expected}"
+                );
+            }
+        }
+
+        // Entering track audio at 0 ms advances smoothly in DSP mode.
+        let mut track_start = vec![0.0_f32; 4_800 * 2];
+        renderer.render_interleaved(&mut track_start);
+        assert_eq!(renderer.position_ms(), 100);
+        assert!(track_start.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+        assert!(rms(&track_start[480 * 2..]) > 0.15);
     }
 }
