@@ -755,7 +755,7 @@ describe('OverviewScrubber', () => {
     expect(onScrubStateChange.mock.calls).toEqual([[true], [false]]);
   });
 
-  it('coalesces selectionchange, focus, and visible visibilitychange repaints into one animation frame and skips hidden visibilitychange', () => {
+  it('repaints via requestAnimationFrame on selectionchange, focus, and visible visibilitychange, skips hidden, and coalesces duplicates', () => {
     const queued = new Map<number, FrameRequestCallback>();
     let nextId = 0;
     const rafSpy = vi.fn((cb: FrameRequestCallback) => {
@@ -771,35 +771,49 @@ describe('OverviewScrubber', () => {
     const hiddenSpy = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
     const paintSpy = vi.spyOn(waveformMath, 'paintWaveformCanvas');
 
+    const flushFrames = (timestamp: number) => {
+      const batch = Array.from(queued.values());
+      queued.clear();
+      for (const cb of batch) {
+        cb(timestamp);
+      }
+    };
+
     try {
       mountScrubber();
+      const canvas =
+        target.querySelector<HTMLCanvasElement>('.overview-canvas');
       paintSpy.mockClear();
 
+      // Hidden visibilitychange must not schedule a repaint.
       document.dispatchEvent(new Event('visibilitychange'));
       expect(rafSpy).not.toHaveBeenCalled();
       expect(paintSpy).not.toHaveBeenCalled();
 
+      // Positive control: visible visibilitychange schedules independently (frame ID 0).
       hiddenSpy.mockReturnValue(false);
-      document.dispatchEvent(new Event('selectionchange'));
-      window.dispatchEvent(new Event('focus'));
       document.dispatchEvent(new Event('visibilitychange'));
       expect(rafSpy).toHaveBeenCalledTimes(1);
       expect(paintSpy).not.toHaveBeenCalled();
-
-      const canvas =
-        target.querySelector<HTMLCanvasElement>('.overview-canvas');
-      const [firstCb] = Array.from(queued.values());
-      queued.clear();
-      firstCb(16);
+      flushFrames(16);
       expect(paintSpy).toHaveBeenCalledTimes(1);
       expect(paintSpy.mock.calls[0]?.[0]).toBe(canvas);
 
-      document.dispatchEvent(new Event('selectionchange'));
+      // Positive control: window focus schedules independently.
+      window.dispatchEvent(new Event('focus'));
       expect(rafSpy).toHaveBeenCalledTimes(2);
-      const [secondCb] = Array.from(queued.values());
-      queued.clear();
-      secondCb(32);
+      expect(paintSpy).toHaveBeenCalledTimes(1);
+      flushFrames(32);
       expect(paintSpy).toHaveBeenCalledTimes(2);
+
+      // Coalescing: duplicate events before the frame runs queue only one repaint.
+      document.dispatchEvent(new Event('selectionchange'));
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(rafSpy).toHaveBeenCalledTimes(3);
+      expect(paintSpy).toHaveBeenCalledTimes(2);
+      flushFrames(48);
+      expect(paintSpy).toHaveBeenCalledTimes(3);
     } finally {
       vi.unstubAllGlobals();
     }

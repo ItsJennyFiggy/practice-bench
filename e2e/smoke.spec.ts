@@ -651,6 +651,11 @@ test('dragging across desktop chrome selects no text, leaves waveform canvases p
 
   const checkpointsHeading = page.getByText('CHECKPOINTS', { exact: true });
   const mainTimecode = page.locator('#main-timecode');
+  const headingUserSelect = await checkpointsHeading.evaluate(
+    (el) => getComputedStyle(el).userSelect,
+  );
+  expect(headingUserSelect).toBe('none');
+
   const startBox = await checkpointsHeading.boundingBox();
   const endBox = await mainTimecode.boundingBox();
   expect(startBox).not.toBeNull();
@@ -677,11 +682,16 @@ test('dragging across desktop chrome selects no text, leaves waveform canvases p
   expect(await countPaintedPixels('.waveform-canvas')).toBeGreaterThan(0);
 
   const filterInput = page.getByRole('searchbox', { name: 'Filter songs' });
+  const inputUserSelect = await filterInput.evaluate(
+    (el) => getComputedStyle(el).userSelect,
+  );
+  expect(inputUserSelect).toBe('text');
+
   await filterInput.focus();
   await filterInput.fill('Test');
+  await filterInput.dblclick();
   const inputSelection = await filterInput.evaluate((el) => {
     const input = el as HTMLInputElement;
-    input.select();
     return {
       start: input.selectionStart,
       end: input.selectionEnd,
