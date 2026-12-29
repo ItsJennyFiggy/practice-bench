@@ -12,6 +12,7 @@ export const WHEEL_LINE_PX = 16;
 export const WHEEL_PAGE_PX = 400;
 export const MAX_WHEEL_DELTA_PX = 400;
 export const WHEEL_ZOOM_SENSITIVITY = 0.004;
+export const PINCH_ZOOM_SENSITIVITY = 0.014;
 const MAX_SCHEDULE_SPAN_MS = 1_000_000_000_000;
 
 export function normalizeWheelDelta(
