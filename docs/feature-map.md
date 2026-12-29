@@ -69,7 +69,7 @@ A user-POV map of PracticeBench's primary surfaces: how to reach each one and wh
 
 - Pressing `L` or clicking **Loop A–B** toggles looping on/off; disabling keeps the bounds ghosted on the timeline.
 - Drag the `A` and `B` badges on the loop lane (or focus them and use `ArrowLeft` / `ArrowRight`, `Shift` for 1 s steps) to adjust bounds. Seeking past `B` disarms Speed Ramp and lets playback continue freely while keeping Loop A–B enabled and its bounds intact; seeking at or before `B` keeps looping armed.
-- The Loop settings popover configures repeat mode (`Seamless`, `Gap` `500–5000 ms`, or `Count-in` `1–16` beats).
+- The Loop settings popover configures repeat mode (`Seamless`, `Gap` `500–5000 ms`, or `Count-In` `1–16` beats).
 - Opening **Speed Ramp** reveals start/target/step/repeats controls, bump mode (`Count-in`, `Gap`, or `Seamless`), completion mode (`Hold tempo`, `Stop playback`, or `Restart cycle`), and a live pass readout. Ramp settings lock while playing and pause-edit safely.
 - Preview route: `?preview=workstation`.
 
@@ -82,7 +82,7 @@ A user-POV map of PracticeBench's primary surfaces: how to reach each one and wh
 - Enabling the beat grid draws beat lines from track/checkpoint BPM across the waveform; the toggle persists across sessions.
 - Dragging a checkpoint flag in the lane updates its timestamp smoothly and persists on drop; clicking without dragging still seeks.
 - Dragging the overview lens handles (or using `ArrowLeft` / `ArrowRight`, `Home`, `End` when focused) resizes the zoomed viewport.
-- Continuous pinch/wheel scrolling over the waveform zooms or pans according to the configured wheel mode in Settings.
+- Continuous pinch/wheel scrolling over the waveform zooms or pans according to **Vertical scroll on waveform** (`Zoom timeline` or `Pan timeline`) in **Settings → Practice defaults**.
 - Preview route: `?preview=workstation`.
 
 ## Volume & Output Popover
@@ -127,7 +127,7 @@ A user-POV map of PracticeBench's primary surfaces: how to reach each one and wh
 
 **Prove:**
 
-- Practice defaults: default Track/Cue volumes for future sessions.
+- Practice defaults: default Track/Cue volumes for future sessions and **Vertical scroll on waveform** (`Zoom timeline` / `Pan timeline`).
 - Audio: click sound and output device selection.
 - MIDI: port selection, disconnect, and chord window (`0–500 ms`, default `80 ms`).
 - Appearance: Dark Studio and Warm Paper Light theme picker.

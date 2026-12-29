@@ -8,10 +8,10 @@ Built with Tauri v2 (Rust) and Svelte 5 (TypeScript) for macOS, Windows, and Lin
 
 ## What it does
 
-PracticeBench opens local or network-mounted **FLAC**, **MP3**, **WAV**, and **OGG (Vorbis)** files read-only in place. Alternate takes, keys, backing tracks, or stems live as versions under a single song, so you can rename them, reorder them, or move versions between songs without touching the source files.
+PracticeBench opens local or network-mounted **FLAC**, **MP3**, **WAV**, and **OGG (Vorbis)** files read-only in place. Alternate takes, keys, backing tracks, or stems live as versions under a single song, so you can rename them or move versions between songs without touching the source files.
 
 - **Dual waveform and checkpoints.** A full-song overview scrubber with a resizable viewport lens sits above a zoomed waveform with continuous pinch/wheel zoom and an optional beat-grid overlay. Save named checkpoints, drag flags directly on the timeline, and give any checkpoint its own BPM, tap tempo, pre-`0:00` count-in, and playback cue toggle. The procedural metronome ships with `Woodblock`, `Soft`, and `Digital` click sounds.
-- **Tempo and pitch.** Adjust playback speed from `30%` to `150%` with pitch preservation, transpose `-12` to `+12` semitones, and fine-tune `-50` to `+50` cents live during playback. Double-click a value or use the trailing `×` button to reset. Tempo, pitch, and fine-tune persist per track.
+- **Tempo and pitch.** Adjust playback speed from `30%` to `150%` with pitch preservation, transpose `-12` to `+12` semitones, and fine-tune `-50` to `+50` cents live during playback. Double-click the **Tempo** readout or click its trailing `×` button to reset to `100%`; click the **Pitch** readout to open the **Pitch & Fine-tune** popover for fine-tuning and its **Reset** button. Tempo, pitch, and fine-tune persist per track.
 - **A–B loops and Speed Ramp.** Set loop bounds with `I` / `O`, drag the `A` / `B` handles, or click **Loop section** on any checkpoint. Repeat behavior can be `Seamless`, `Gap` (`500–5000 ms`), or `Count-in` (`1–16` beats). Speed Ramp steps a loop from a starting tempo up to a target tempo by a chosen increment and repeat count, then holds, stops, or restarts the cycle.
 - **Hands-free MIDI control.** Bind single keys, multi-note chords (configurable `0–500 ms` window, default `80 ms`), `CC64` / `CC66` / `CC67` pedals, and pedal + key combos to transport and loop actions. Bindings apply as global defaults with per-song overrides, disable, or reset. Ports reconnect automatically on hot-plug unless you click **Disconnect**.
 - **Offline recovery and backups.** Missing or unmounted files stay in your library with their checkpoints intact. Use **Retry**, **Relocate file…**, or sibling-folder relinking when a drive returns or a folder moves. Library data exports and merge-imports as plain JSON.
@@ -23,15 +23,17 @@ Global shortcuts are ignored while a confirmation dialog is open or focus is ins
 
 ### Global
 
+Single-key shortcuts (`Space`, `M`, `R`, `[`, `]`, `I`, `O`, `L`) require a ready track.
+
 | Shortcut           | Action                                             |
 | ------------------ | -------------------------------------------------- |
 | `Cmd+O` / `Ctrl+O` | Open audio import dialog                           |
 | `Cmd+M` / `Ctrl+M` | Toggle MIDI Map Mode                               |
 | `Esc`              | Cancel armed MIDI capture, or exit MIDI Map Mode   |
-| `Space`            | Play / Pause (when a track is ready)               |
-| `M`                | Add checkpoint at playhead (when a track is ready) |
-| `R`                | Restart active checkpoint                          |
-| `[` / `]`          | Jump to previous / next checkpoint                 |
+| `Space`            | Play / Pause                                       |
+| `M`                | Add checkpoint at playhead                         |
+| `R`                | Restart active checkpoint (when checkpoints exist) |
+| `[` / `]`          | Jump to prev / next checkpoint (when any exist)    |
 | `I` / `O`          | Set loop start (`A`) / end (`B`) at playhead       |
 | `L`                | Toggle A–B loop (when bounds are set)              |
 
