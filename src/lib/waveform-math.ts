@@ -15,6 +15,87 @@ export const WHEEL_ZOOM_SENSITIVITY = 0.004;
 export const PINCH_ZOOM_SENSITIVITY = 0.014;
 const MAX_SCHEDULE_SPAN_MS = 1_000_000_000_000;
 
+export interface WaveformWheelInput {
+  deltaX: number;
+  deltaY: number;
+  deltaMode?: number;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  shiftKey?: boolean;
+}
+
+export type WaveformWheelAction =
+  | { kind: 'none' }
+  | { kind: 'pan'; deltaPx: number }
+  | { kind: 'zoom'; deltaPx: number; sensitivity: number };
+
+/**
+ * Classifies a wheel or trackpad event into a pan, zoom, or no-op action.
+ *
+ * Keeps browser-synthesized trackpad pinch (`ctrlKey` without `metaKey`, pixel
+ * delta mode, small or fractional vertical delta) distinct from explicit
+ * `Cmd + scroll` / discrete `Ctrl + mouse wheel` so modifier + vertical scroll
+ * flips the active `wheelMode` at standard wheel zoom sensitivity rather than
+ * jumping at pinch speed.
+ */
+export function resolveWaveformWheelAction(
+  input: WaveformWheelInput,
+  wheelMode: 'zoom' | 'pan',
+): WaveformWheelAction {
+  const deltaMode = input.deltaMode ?? 0;
+  const normX = normalizeWheelDelta(input.deltaX, deltaMode);
+  const normY = normalizeWheelDelta(input.deltaY, deltaMode);
+  if (normX === 0 && normY === 0) {
+    return { kind: 'none' };
+  }
+
+  const isTrackpadPinch =
+    Boolean(input.ctrlKey) &&
+    !input.metaKey &&
+    deltaMode === 0 &&
+    normY !== 0 &&
+    (Math.abs(input.deltaY) < 50 || !Number.isInteger(input.deltaY));
+  if (isTrackpadPinch) {
+    return {
+      kind: 'zoom',
+      deltaPx: normY,
+      sensitivity: PINCH_ZOOM_SENSITIVITY,
+    };
+  }
+
+  if (Math.abs(normX) > Math.abs(normY)) {
+    return { kind: 'pan', deltaPx: normX };
+  }
+
+  if (input.shiftKey && normY !== 0) {
+    return { kind: 'pan', deltaPx: normY };
+  }
+
+  if (input.metaKey || input.ctrlKey) {
+    if (normY === 0) {
+      return { kind: 'none' };
+    }
+    return wheelMode === 'zoom'
+      ? { kind: 'pan', deltaPx: normY }
+      : {
+          kind: 'zoom',
+          deltaPx: normY,
+          sensitivity: WHEEL_ZOOM_SENSITIVITY,
+        };
+  }
+
+  if (normY === 0) {
+    return { kind: 'none' };
+  }
+  return wheelMode === 'pan'
+    ? { kind: 'pan', deltaPx: normY }
+    : {
+        kind: 'zoom',
+        deltaPx: normY,
+        sensitivity: WHEEL_ZOOM_SENSITIVITY,
+      };
+}
+
 export function normalizeWheelDelta(
   delta: number,
   deltaMode = 0,

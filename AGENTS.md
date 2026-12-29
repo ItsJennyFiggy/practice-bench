@@ -50,6 +50,7 @@
 - Dispatch events with realistic browser properties (`PointerEvent` with `pointerId`/`buttons`/`detail`, and a real DOM element—never `window` or `document`—for outside-click tests) and account explicitly for happy-dom's three gaps: `.click()` sets `detail === 0`, `document.elementsFromPoint` is absent, and there is no layout engine.
 - Restore direct global property assignments (`document.elementsFromPoint = …`) unconditionally in `afterEach`/`finally` (`vi.restoreAllMocks()` does not undo them), avoid hardcoding varying entity IDs in shared default mocks or overlong `mockResolvedValueOnce` chains, and prefer `vi.useFakeTimers()` for clock control (checked by `scripts/check-invariants.mjs`).
 - Cover validated domain boundaries (`min`, `max`, `max + 1`, invalid/empty) with table-driven tests at the layer owning the validation, exercising both accept and reject paths across every entry point (add, update, import).
+- Add exhaustive `(mode × modifier)` matrix tests whenever adding or changing multi-mode input or gesture routing so sibling modes and sensitivities are verified alongside the modified path.
 
 ## Design System & UI Quality
 

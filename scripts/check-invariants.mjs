@@ -168,6 +168,143 @@ function findHtmlDraggableAttributes(templateOnly) {
   return hits;
 }
 
+function findMatchingBraceEnd(text, openBraceIndex) {
+  let depth = 1;
+  let i = openBraceIndex + 1;
+  const len = text.length;
+
+  while (i < len) {
+    const ch = text[i];
+    if (ch === '"' || ch === "'" || ch === '`') {
+      const quote = ch;
+      i++;
+      while (i < len) {
+        if (text[i] === '\\' && i + 1 < len) {
+          i += 2;
+          continue;
+        }
+        if (text[i] === quote) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === '{') {
+      depth++;
+    } else if (ch === '}') {
+      depth--;
+      if (depth === 0) {
+        return i + 1;
+      }
+    }
+    i++;
+  }
+
+  return len;
+}
+
+function findArrowExpressionEnd(text, startIndex) {
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let i = startIndex;
+  const len = text.length;
+
+  while (i < len) {
+    const ch = text[i];
+    if (ch === '"' || ch === "'" || ch === '`') {
+      const quote = ch;
+      i++;
+      while (i < len) {
+        if (text[i] === '\\' && i + 1 < len) {
+          i += 2;
+          continue;
+        }
+        if (text[i] === quote) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === '(') {
+      parenDepth++;
+    } else if (ch === ')') {
+      if (parenDepth === 0) return i;
+      parenDepth--;
+    } else if (ch === '[') {
+      bracketDepth++;
+    } else if (ch === ']') {
+      if (bracketDepth === 0) return i;
+      bracketDepth--;
+    } else if (ch === '{') {
+      braceDepth++;
+    } else if (ch === '}') {
+      if (braceDepth === 0) return i;
+      braceDepth--;
+    } else if (
+      parenDepth === 0 &&
+      bracketDepth === 0 &&
+      braceDepth === 0 &&
+      (ch === ';' || ch === ',')
+    ) {
+      return i;
+    }
+    i++;
+  }
+
+  return len;
+}
+
+function findWheelCtrlMetaConflations(code) {
+  const ranges = [];
+  const bracedPatterns = [
+    /\bfunction\b[^{]*\([^)]*:[^,)]*\bWheelEvent\b[^)]*\)\s*(?::[^{=]+)?\{/g,
+    /\([^)]*:[^,)]*\bWheelEvent\b[^)]*\)\s*(?::[^{=]+)?=>\s*\{/g,
+    /\b[A-Za-z_$][\w$]*\s*\([^)]*:[^,)]*\bWheelEvent\b[^)]*\)\s*(?::[^{=]+)?\{/g,
+    /\b(?:onwheel\s*=\s*\{?|addEventListener\s*\(\s*['"]wheel['"]\s*,\s*)(?:function\b[^{]*\{|\([^)]*\)\s*(?::[^{=]+)?=>\s*\{|[A-Za-z_$][\w$]*\s*=>\s*\{)/g,
+  ];
+
+  for (const pattern of bracedPatterns) {
+    let match;
+    while ((match = pattern.exec(code)) !== null) {
+      const openBrace = match.index + match[0].length - 1;
+      ranges.push([openBrace, findMatchingBraceEnd(code, openBrace)]);
+    }
+  }
+
+  const exprPatterns = [
+    /\([^)]*:[^,)]*\bWheelEvent\b[^)]*\)\s*(?::[^{=;]+)?=>\s*(?!\{)/g,
+    /\b(?:onwheel\s*=\s*\{?|addEventListener\s*\(\s*['"]wheel['"]\s*,\s*)(?:\([^)]*\)\s*(?::[^{=;]+)?|[A-Za-z_$][\w$]*)\s*=>\s*(?!\{)/g,
+  ];
+
+  for (const pattern of exprPatterns) {
+    let match;
+    while ((match = pattern.exec(code)) !== null) {
+      const start = match.index + match[0].length;
+      ranges.push([start, findArrowExpressionEnd(code, start)]);
+    }
+  }
+
+  const conflationRe =
+    /\b(?:ctrlKey\s*(?:\)\s*)*\|\|\s*(?:(?:!|Boolean\s*\(|\()\s*)*(?:[A-Za-z_$][\w$]*\??\.)*metaKey|metaKey\s*(?:\)\s*)*\|\|\s*(?:(?:!|Boolean\s*\(|\()\s*)*(?:[A-Za-z_$][\w$]*\??\.)*ctrlKey)\b/g;
+  const hitIndices = new Set();
+
+  for (const [start, end] of ranges) {
+    const body = code.slice(start, end);
+    conflationRe.lastIndex = 0;
+    let match;
+    while ((match = conflationRe.exec(body)) !== null) {
+      hitIndices.add(start + match.index);
+    }
+  }
+
+  return [...hitIndices].sort((a, b) => a - b);
+}
+
 function walkFiles(dir) {
   let entries;
   try {
@@ -344,6 +481,20 @@ export function checkInvariants(rootDir) {
           'Direct localStorage access is forbidden outside src/lib/theme.ts',
           'route theme persistence through src/lib/theme.ts (guarded) or app settings through src/lib/api.ts',
         );
+      }
+
+      if (isSvelte || !isTest) {
+        for (const index of findWheelCtrlMetaConflations(code)) {
+          violations.push({
+            file: rel,
+            line: lineNumberAt(code, index),
+            rule: 'no-wheel-ctrl-meta-conflation',
+            message:
+              'Wheel handlers must not conflate ctrlKey and metaKey with ||',
+            replacement:
+              'route wheel events through resolveWaveformWheelAction in src/lib/waveform-math.ts so browser-synthesized trackpad pinch (ctrlKey) stays distinct from Cmd+scroll (metaKey)',
+          });
+        }
       }
     }
 
