@@ -259,14 +259,21 @@
     window.addEventListener('pointercancel', onCancel);
   }
 
-  function handleButtonClick(): void {
+  function handleButtonClick(event: MouseEvent): void {
     if (ignoreNextClick) {
       // Trailing click after a drag-scrub: consume the guard instead of
       // opening the editor.
       ignoreNextClick = false;
       return;
     }
-    if (disabled) {
+    if (disabled || editing) {
+      return;
+    }
+    // Pointer clicks (detail >= 1) are already handled by handlePointerDown's
+    // onUp (immediately when defaultValue is undefined, or after the 180 ms
+    // double-click window when defaultValue is set). Opening synchronously
+    // here would unmount the button before dblclick can fire.
+    if (event.detail > 0 || pendingEditTimer !== null) {
       return;
     }
     openEdit();

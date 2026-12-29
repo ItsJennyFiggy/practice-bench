@@ -274,3 +274,40 @@ test('when an active track is offline, retrying keeps the banner until relocatin
   await expect(offlineBanner).toBeHidden();
   await expect(playButton).toBeEnabled();
 });
+
+test('when clicking tempo increment twice at a fixed cursor position, steps tempo twice without shifting into reset', async ({
+  page,
+}) => {
+  const { song, track } = seedSongWithTrack({
+    track: {
+      default_bpm: 120,
+      tempo_ratio: 1,
+    },
+  });
+  await installTauriMock(page, {
+    songs: [song],
+    tracks: [track],
+  });
+  await page.goto('/');
+
+  const tempoReadout = page.getByRole('spinbutton', {
+    name: 'Tempo percentage',
+  });
+  await expect(tempoReadout).toHaveText('100% · 120 BPM');
+
+  const tempoUp = page.locator('#tempo-up');
+  const initialBox = await tempoUp.boundingBox();
+  expect(initialBox).not.toBeNull();
+  const cx = initialBox!.x + initialBox!.width / 2;
+  const cy = initialBox!.y + initialBox!.height / 2;
+
+  await page.mouse.click(cx, cy);
+  await expect(tempoReadout).toHaveText('105% · 126 BPM');
+  const afterFirstBox = await tempoUp.boundingBox();
+  expect(afterFirstBox?.x).toBe(initialBox!.x);
+
+  await page.mouse.click(cx, cy);
+  await expect(tempoReadout).toHaveText('110% · 132 BPM');
+  const afterSecondBox = await tempoUp.boundingBox();
+  expect(afterSecondBox?.x).toBe(initialBox!.x);
+});

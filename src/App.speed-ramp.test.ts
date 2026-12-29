@@ -486,14 +486,18 @@ describe('App Speed Ramp trainer and status bar loop readout', () => {
         ?.textContent?.trim();
 
     expect(tempoReadout()).toBe('100% · 112 BPM');
-    expect(target.querySelector('#tempo-reset')).toBeNull();
+    expect(
+      target.querySelector<HTMLButtonElement>('#tempo-reset')?.disabled,
+    ).toBe(true);
 
     target.querySelector<HTMLButtonElement>('#trainer-toggle-btn')!.click();
     flushSync();
 
     await vi.waitFor(() => {
       expect(tempoReadout()).toBe('70% · 78 BPM');
-      expect(target.querySelector('#tempo-reset')).not.toBeNull();
+      expect(
+        target.querySelector<HTMLButtonElement>('#tempo-reset')?.disabled,
+      ).toBe(false);
     });
     expect(apiMocks.updateTrackDsp).not.toHaveBeenCalled();
   });
@@ -599,7 +603,7 @@ describe('App Speed Ramp trainer and status bar loop readout', () => {
     });
     expect(tempoReadout()).toBe('70% · 78 BPM');
     const resetBtn = target.querySelector<HTMLButtonElement>('#tempo-reset')!;
-    expect(resetBtn).not.toBeNull();
+    expect(resetBtn.disabled).toBe(false);
 
     resetBtn.click();
     flushSync();
@@ -611,7 +615,9 @@ describe('App Speed Ramp trainer and status bar loop readout', () => {
         fine_tune_cents: 0,
       });
       expect(tempoReadout()).toBe('100% · 112 BPM');
-      expect(target.querySelector('#tempo-reset')).toBeNull();
+      expect(
+        target.querySelector<HTMLButtonElement>('#tempo-reset')?.disabled,
+      ).toBe(true);
     });
   });
 
@@ -736,7 +742,9 @@ describe('App Speed Ramp trainer and status bar loop readout', () => {
 
     await vi.waitFor(() => {
       expect(tempoReadout()).toBe('70% · 78 BPM');
-      expect(target.querySelector('#tempo-reset')).not.toBeNull();
+      expect(
+        target.querySelector<HTMLButtonElement>('#tempo-reset')?.disabled,
+      ).toBe(false);
     });
   });
 

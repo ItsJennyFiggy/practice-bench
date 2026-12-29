@@ -11,7 +11,7 @@
     PracticeAction,
   } from '../api';
   import { formatTimecode } from '../format';
-  import { DEFAULT_LOOP_SETTINGS } from '../loop-contract';
+  import { DEFAULT_LOOP_SETTINGS, validBpm } from '../loop-contract';
   import {
     DEFAULT_FINE_TUNE_CENTS,
     DEFAULT_PITCH_SEMITONES,
@@ -198,6 +198,7 @@
     hasTrack ? fineTuneCents : DEFAULT_FINE_TUNE_CENTS,
   );
   let tempoModified = $derived(!isDefaultTempoRatio(effectiveTempoRatio));
+  let hasTempoBpm = $derived(hasTrack && validBpm(baseBpm) !== null);
   let pitchModified = $derived(
     !isDefaultPitch(effectivePitchSemitones, effectiveFineTuneCents),
   );
@@ -659,7 +660,8 @@
       <div class="encoder-group" class:is-dimmed={!hasTrack}>
         <span class="encoder-label" id="tempo-encoder-label">Tempo</span>
         <div
-          class="encoder-well"
+          class="encoder-well tempo-well"
+          class:has-bpm={hasTempoBpm}
           class:is-modified={hasTrack && tempoModified}
           data-modified={hasTrack && tempoModified ? 'true' : undefined}
           role="group"
@@ -694,28 +696,27 @@
             disabled={!hasTrack}
             onCommit={commitTempoPercent}
           />
-          {#if hasTrack && tempoModified}
-            <button
-              id="tempo-reset"
-              type="button"
-              class="encoder-reset-btn"
-              aria-label="Reset tempo to 100%"
-              title="Reset tempo to 100%"
-              onclick={() => commitTempoPercent(DEFAULT_TEMPO_PERCENT)}
-            >
-              ×
-            </button>
-          {/if}
           <button
             id="tempo-up"
             type="button"
-            class="encoder-step-btn"
+            class="encoder-step-btn encoder-step-up"
             aria-label="Increase tempo"
             title="Increase tempo"
             disabled={!hasTrack || tempoPercent >= MAX_TEMPO_PERCENT}
             onclick={(event) => stepTempo(1, event.shiftKey)}
           >
             +
+          </button>
+          <button
+            id="tempo-reset"
+            type="button"
+            class="encoder-reset-btn"
+            aria-label="Reset tempo to 100%"
+            title="Reset tempo to 100%"
+            disabled={!hasTrack || !tempoModified}
+            onclick={() => commitTempoPercent(DEFAULT_TEMPO_PERCENT)}
+          >
+            ×
           </button>
         </div>
       </div>
@@ -1287,11 +1288,7 @@
   }
 
   .encoder-well.is-modified {
-    border-color: color-mix(
-      in srgb,
-      var(--color-accent-primary) 55%,
-      var(--color-border-subtle)
-    );
+    border-color: var(--color-border-strong);
   }
 
   .encoder-step-btn {
@@ -1317,7 +1314,8 @@
     border-right: 1px solid var(--color-border-subtle);
   }
 
-  .encoder-step-btn:last-child {
+  .encoder-step-btn:last-child,
+  .encoder-step-btn.encoder-step-up {
     border-left: 1px solid var(--color-border-subtle);
   }
 
@@ -1348,6 +1346,7 @@
     flex: none;
     padding: 0;
     border: 0;
+    border-left: 1px solid var(--color-border-subtle);
     background: transparent;
     color: var(--color-ink-primary);
     opacity: 0.72;
@@ -1363,10 +1362,20 @@
       background-color var(--motion-state-change);
   }
 
-  .encoder-reset-btn:hover {
+  .encoder-reset-btn:hover:not(:disabled) {
     opacity: 1;
     color: var(--color-ink-primary);
     background: var(--color-surface-hover);
+  }
+
+  .encoder-reset-btn:disabled {
+    cursor: not-allowed;
+    color: var(--color-ink-subtle);
+    opacity: 0.4;
+  }
+
+  .encoder-group.is-dimmed .encoder-reset-btn:disabled {
+    opacity: 1;
   }
 
   .encoder-readout-btn {
@@ -1412,6 +1421,31 @@
     background: transparent;
     font-size: var(--text-keycap-size);
     white-space: nowrap;
+  }
+
+  .tempo-well :global(.scrubber),
+  .tempo-well :global(.scrubber-input) {
+    inline-size: 52px;
+    min-inline-size: 52px;
+  }
+
+  .tempo-well.has-bpm :global(.scrubber),
+  .tempo-well.has-bpm :global(.scrubber-input) {
+    inline-size: 116px;
+    min-inline-size: 116px;
+  }
+
+  .encoder-well :global(.scrubber-input) {
+    background: var(--color-surface-canvas);
+    color: var(--color-ink-primary);
+  }
+
+  .encoder-well :global(.scrubber:focus-visible),
+  .encoder-well :global(.scrubber-input:focus-visible) {
+    position: relative;
+    z-index: 1;
+    outline: 2px solid var(--color-accent-primary);
+    outline-offset: -2px;
   }
 
   .encoder-well :global(.scrubber:disabled) {
