@@ -473,4 +473,318 @@ describe('App Speed Ramp trainer and status bar loop readout', () => {
     const snapshot = await lastCall?.value;
     expect(snapshot.tempo_ratio).toBe(0.8);
   });
+
+  it('updates the transport Tempo readout to start_ratio and shows reset when arming Speed Ramp without mutating persisted track DSP', async () => {
+    await mountWithTrack({
+      loopBounds: { start_ms: 10_000, end_ms: 40_000 },
+    });
+    const tempoReadout = () =>
+      target
+        .querySelector<HTMLButtonElement>(
+          'button[role="spinbutton"][aria-label="Tempo percentage"]',
+        )
+        ?.textContent?.trim();
+
+    expect(tempoReadout()).toBe('100% · 112 BPM');
+    expect(target.querySelector('#tempo-reset')).toBeNull();
+
+    target.querySelector<HTMLButtonElement>('#trainer-toggle-btn')!.click();
+    flushSync();
+
+    await vi.waitFor(() => {
+      expect(tempoReadout()).toBe('70% · 78 BPM');
+      expect(target.querySelector('#tempo-reset')).not.toBeNull();
+    });
+    expect(apiMocks.updateTrackDsp).not.toHaveBeenCalled();
+  });
+
+  it('updates the transport Tempo readout as live snapshot polls advance Speed Ramp passes', async () => {
+    vi.useFakeTimers();
+    await mountWithTrack({
+      loopBounds: { start_ms: 10_000, end_ms: 40_000 },
+    });
+    const tempoReadout = () =>
+      target
+        .querySelector<HTMLButtonElement>(
+          'button[role="spinbutton"][aria-label="Tempo percentage"]',
+        )
+        ?.textContent?.trim();
+
+    target.querySelector<HTMLButtonElement>('#trainer-toggle-btn')!.click();
+    await vi.waitFor(() => {
+      expect(tempoReadout()).toBe('70% · 78 BPM');
+    });
+
+    target.querySelector<HTMLButtonElement>('#play-pause-btn')!.click();
+    await vi.waitFor(() => {
+      expect(apiMocks.setPlaying).toHaveBeenCalledWith(true);
+    });
+
+    const rampConfig: SpeedRampConfig = {
+      start_ratio: 0.7,
+      target_ratio: 1.0,
+      step_ratio: 0.05,
+      repeats_per_step: 2,
+      bump_mode: 'count_in',
+      completion_mode: 'hold_tempo',
+    };
+    const makePollSnapshot = (tempoRatio: number, stepIndex: number) =>
+      makeTransportSnapshot({
+        track_id: 't1',
+        is_playing: true,
+        position_ms: 12_000,
+        duration_ms: 120_000,
+        tempo_ratio: tempoRatio,
+        loop_state: {
+          bounds: { start_ms: 10_000, end_ms: 40_000 },
+          enabled: true,
+          settings: {
+            repeat_mode: 'seamless',
+            gap_ms: 1500,
+            count_in_beats: 4,
+          },
+        },
+        speed_ramp: buildSpeedRampSnapshot(rampConfig, {
+          enabled: true,
+          currentStepIndex: stepIndex,
+        }),
+      });
+
+    let currentPollSnapshot = makePollSnapshot(0.7, 0);
+    apiMocks.getTransportSnapshot.mockImplementation(
+      async () => currentPollSnapshot,
+    );
+
+    currentPollSnapshot = makePollSnapshot(0.75, 1);
+    await vi.advanceTimersByTimeAsync(200);
+    await vi.waitFor(() => {
+      expect(tempoReadout()).toBe('75% · 84 BPM');
+    });
+
+    currentPollSnapshot = makePollSnapshot(0.8, 2);
+    await vi.advanceTimersByTimeAsync(200);
+    await vi.waitFor(() => {
+      expect(tempoReadout()).toBe('80% · 90 BPM');
+    });
+  });
+
+  it('keeps the live tempo readout and reset button after disarming Speed Ramp until reset restores 100%', async () => {
+    const t1 = await mountWithTrack({
+      loopBounds: { start_ms: 10_000, end_ms: 40_000 },
+    });
+    apiMocks.updateTrackDsp.mockResolvedValue({
+      ...t1,
+      tempo_ratio: null,
+      pitch_semitones: null,
+      fine_tune_cents: null,
+    });
+    const tempoReadout = () =>
+      target
+        .querySelector<HTMLButtonElement>(
+          'button[role="spinbutton"][aria-label="Tempo percentage"]',
+        )
+        ?.textContent?.trim();
+
+    const chip = target.querySelector<HTMLButtonElement>(
+      '#trainer-toggle-btn',
+    )!;
+    chip.click();
+    await vi.waitFor(() => {
+      expect(tempoReadout()).toBe('70% · 78 BPM');
+    });
+
+    chip.click();
+    await vi.waitFor(() => {
+      expect(chip.getAttribute('aria-pressed')).toBe('false');
+    });
+    expect(tempoReadout()).toBe('70% · 78 BPM');
+    const resetBtn = target.querySelector<HTMLButtonElement>('#tempo-reset')!;
+    expect(resetBtn).not.toBeNull();
+
+    resetBtn.click();
+    flushSync();
+
+    await vi.waitFor(() => {
+      expect(apiMocks.setPlaybackDsp).toHaveBeenCalledWith({
+        tempo_ratio: 1,
+        pitch_semitones: 0,
+        fine_tune_cents: 0,
+      });
+      expect(tempoReadout()).toBe('100% · 112 BPM');
+      expect(target.querySelector('#tempo-reset')).toBeNull();
+    });
+  });
+
+  it('hydrates the next track persisted tempo without leaking the previous track Speed Ramp tempo', async () => {
+    const durationMs = 120_000;
+    const song = makeSong('s1', 'Alicia', 't1');
+    const t1 = makeTrack('t1', 's1', 'Original Master');
+    const t2: Track = {
+      ...makeTrack('t2', 's1', 'Live Take'),
+      tempo_ratio: 0.9,
+      sort_order: 1,
+    };
+    apiMocks.listSongs.mockResolvedValue([song]);
+    apiMocks.listTracks.mockResolvedValue([t1, t2]);
+    stubCheckpoints([]);
+    stubLoadTrackAudio(async (trackId: string) => ({
+      track_id: trackId,
+      duration_ms: durationMs,
+      waveform: {
+        duration_ms: durationMs,
+        sample_rate: 48_000,
+        channels: 2,
+        peaks: [0.5, 0.8],
+        rms: [0.25, 0.4],
+      },
+      snapshot: makeTransportSnapshot({
+        track_id: trackId,
+        duration_ms: durationMs,
+        loop_state: {
+          bounds:
+            trackId === 't1' ? { start_ms: 10_000, end_ms: 40_000 } : null,
+          enabled: false,
+          settings: {
+            repeat_mode: 'seamless',
+            gap_ms: 1500,
+            count_in_beats: 4,
+          },
+        },
+        speed_ramp: buildSpeedRampSnapshot(
+          {
+            start_ratio: 0.7,
+            target_ratio: 1.0,
+            step_ratio: 0.05,
+            repeats_per_step: 2,
+            bump_mode: 'count_in',
+            completion_mode: 'hold_tempo',
+          },
+          { enabled: false },
+        ),
+      }),
+    }));
+
+    mounted = mount(App, { target });
+    const tempoReadout = () =>
+      target
+        .querySelector<HTMLButtonElement>(
+          'button[role="spinbutton"][aria-label="Tempo percentage"]',
+        )
+        ?.textContent?.trim();
+
+    await vi.waitFor(() => {
+      expect(
+        target.querySelector<HTMLButtonElement>('#trainer-toggle-btn')
+          ?.disabled,
+      ).toBe(false);
+    });
+
+    target.querySelector<HTMLButtonElement>('#trainer-toggle-btn')!.click();
+    await vi.waitFor(() => {
+      expect(tempoReadout()).toBe('70% · 78 BPM');
+    });
+
+    const t2Tab = Array.from(
+      target.querySelectorAll<HTMLButtonElement>('button[role="tab"]'),
+    ).find((btn) => btn.textContent?.includes('Live Take'))!;
+    t2Tab.click();
+    flushSync();
+
+    await vi.waitFor(() => {
+      expect(apiMocks.loadTrackAudio).toHaveBeenCalledWith(
+        't2',
+        expect.any(Number),
+      );
+      expect(tempoReadout()).toBe('90% · 101 BPM');
+    });
+  });
+
+  it('still updates the Tempo readout to start_ratio when arming Speed Ramp after a rejected manual DSP edit', async () => {
+    const t1 = await mountWithTrack({
+      loopBounds: { start_ms: 10_000, end_ms: 40_000 },
+    });
+    apiMocks.updateTrackDsp.mockResolvedValue({
+      ...t1,
+      tempo_ratio: 0.95,
+    });
+    const tempoReadout = () =>
+      target
+        .querySelector<HTMLButtonElement>(
+          'button[role="spinbutton"][aria-label="Tempo percentage"]',
+        )
+        ?.textContent?.trim();
+
+    await vi.waitFor(() => {
+      expect(apiMocks.setPlaybackDsp).toHaveBeenCalled();
+    });
+    apiMocks.setPlaybackDsp.mockRejectedValueOnce({
+      code: 'audio_output',
+      message: 'Failed to apply tempo',
+    });
+
+    target.querySelector<HTMLButtonElement>('#tempo-down')!.click();
+    flushSync();
+
+    await vi.waitFor(() => {
+      expect(
+        target.querySelector('.error-strip[role="status"]')?.textContent,
+      ).toContain('Failed to apply tempo');
+    });
+
+    target.querySelector<HTMLButtonElement>('#trainer-toggle-btn')!.click();
+    flushSync();
+
+    await vi.waitFor(() => {
+      expect(tempoReadout()).toBe('70% · 78 BPM');
+      expect(target.querySelector('#tempo-reset')).not.toBeNull();
+    });
+  });
+
+  it('persists track tempo_ratio without overwriting it with live Speed Ramp tempo when adjusting pitch', async () => {
+    const t1 = await mountWithTrack({
+      loopBounds: { start_ms: 10_000, end_ms: 40_000 },
+    });
+    apiMocks.updateTrackDsp.mockImplementation(
+      async (input: {
+        tempoRatio: number | null;
+        pitchSemitones: number | null;
+        fineTuneCents: number | null;
+      }) => ({
+        ...t1,
+        tempo_ratio: input.tempoRatio,
+        pitch_semitones: input.pitchSemitones,
+        fine_tune_cents: input.fineTuneCents,
+      }),
+    );
+    const tempoReadout = () =>
+      target
+        .querySelector<HTMLButtonElement>(
+          'button[role="spinbutton"][aria-label="Tempo percentage"]',
+        )
+        ?.textContent?.trim();
+
+    target.querySelector<HTMLButtonElement>('#trainer-toggle-btn')!.click();
+    await vi.waitFor(() => {
+      expect(tempoReadout()).toBe('70% · 78 BPM');
+    });
+    apiMocks.setPlaybackDsp.mockClear();
+
+    target.querySelector<HTMLButtonElement>('#pitch-up')!.click();
+    flushSync();
+
+    await vi.waitFor(() => {
+      expect(apiMocks.setPlaybackDsp).toHaveBeenCalledWith({
+        tempo_ratio: 0.7,
+        pitch_semitones: 1,
+        fine_tune_cents: 0,
+      });
+      expect(apiMocks.updateTrackDsp).toHaveBeenCalledWith({
+        trackId: 't1',
+        tempoRatio: 1,
+        pitchSemitones: 1,
+        fineTuneCents: 0,
+      });
+    });
+    expect(tempoReadout()).toBe('70% · 78 BPM');
+  });
 });

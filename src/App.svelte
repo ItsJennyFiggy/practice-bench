@@ -45,6 +45,7 @@
   import {
     clampPlaybackDsp,
     DEFAULT_PLAYBACK_DSP,
+    DEFAULT_TEMPO_RATIO,
     isDefaultPlaybackDsp,
     resolveTrackDsp,
   } from './lib/playback-dsp';
@@ -454,9 +455,11 @@
   }
 
   let lastSyncedDspTrackId: string | null = null;
+  let hydratedDspTrackId = $state<string | null>(null);
   let dspSyncSeq = 0;
   const pendingTrackDspWrites = new Map<string, PendingTrackDsp>();
   let pendingTrackDsp = $state<Record<string, PlaybackDspParams>>({});
+  let pendingTrackTempo = $state<Record<string, number>>({});
 
   let activeDsp = $derived.by((): PlaybackDspParams => {
     if (!activeTrack) {
@@ -468,22 +471,54 @@
     return resolveTrackDsp(activeTrack);
   });
 
+  // Live Speed Ramp adjusts engine tempo without overwriting persisted track
+  // tempo_ratio, so prefer the hydrated transport tempo when no manual tempo
+  // edit is pending.
+  let displayTempoRatio = $derived.by((): number => {
+    if (!activeTrack) {
+      return DEFAULT_TEMPO_RATIO;
+    }
+    if (preview) {
+      return preview.tempoRatio;
+    }
+    if (Object.hasOwn(pendingTrackTempo, activeTrack.id)) {
+      return pendingTrackTempo[activeTrack.id];
+    }
+    if (
+      transport.trackId === activeTrack.id &&
+      hydratedDspTrackId === activeTrack.id
+    ) {
+      return transport.tempoRatio;
+    }
+    return resolveTrackDsp(activeTrack).tempo_ratio;
+  });
+
   function setPendingTrackDsp(
     trackId: string,
     params: PlaybackDspParams,
+    updatesTempo: boolean,
   ): void {
     pendingTrackDsp = {
       ...pendingTrackDsp,
       [trackId]: params,
     };
+    if (updatesTempo) {
+      pendingTrackTempo = {
+        ...pendingTrackTempo,
+        [trackId]: params.tempo_ratio,
+      };
+    }
   }
 
   function clearPendingTrackDsp(trackId: string): void {
-    if (!Object.hasOwn(pendingTrackDsp, trackId)) {
-      return;
+    if (Object.hasOwn(pendingTrackDsp, trackId)) {
+      const { [trackId]: _removed, ...rest } = pendingTrackDsp;
+      pendingTrackDsp = rest;
     }
-    const { [trackId]: _removed, ...rest } = pendingTrackDsp;
-    pendingTrackDsp = rest;
+    if (Object.hasOwn(pendingTrackTempo, trackId)) {
+      const { [trackId]: _removedTempo, ...restTempo } = pendingTrackTempo;
+      pendingTrackTempo = restTempo;
+    }
   }
 
   function effectiveTrackDsp(track: Track | null): PlaybackDspParams {
@@ -522,13 +557,14 @@
   function persistTrackDsp(
     trackId: string,
     params: PlaybackDspParams,
+    updatesTempo = true,
   ): Promise<Track | null> {
     const existing = pendingTrackDspWrites.get(trackId);
     if (existing?.inFlight) {
       existing.desired = params;
       existing.hasQueued = true;
       existing.queuedValue = params;
-      setPendingTrackDsp(trackId, params);
+      setPendingTrackDsp(trackId, params, updatesTempo);
       return existing.promise;
     }
     const entry: PendingTrackDsp = {
@@ -539,7 +575,7 @@
       promise: Promise.resolve(null),
     };
     pendingTrackDspWrites.set(trackId, entry);
-    setPendingTrackDsp(trackId, params);
+    setPendingTrackDsp(trackId, params, updatesTempo);
     entry.promise = (async () => {
       let nextToSend = params;
       let lastResult: Track | null = null;
@@ -581,6 +617,7 @@
       return;
     }
     lastSyncedDspTrackId = nextTrackId;
+    hydratedDspTrackId = null;
     const seq = ++dspSyncSeq;
     untrack(() => {
       void transport
@@ -593,6 +630,11 @@
           },
           () => seq === dspSyncSeq,
         )
+        .then((snapshot) => {
+          if (snapshot !== null && seq === dspSyncSeq) {
+            hydratedDspTrackId = nextTrackId;
+          }
+        })
         .catch(() => {});
     });
   });
@@ -610,10 +652,73 @@
       }
       return;
     }
-    dspSyncSeq += 1;
-    const ops: Promise<unknown>[] = [transport.setPlaybackDsp(clamped)];
+    const seq = ++dspSyncSeq;
+    const wasHydrated =
+      targetTrackId !== null && hydratedDspTrackId === targetTrackId;
+    hydratedDspTrackId = null;
+    const applyDsp = async (): Promise<void> => {
+      try {
+        await transport.setPlaybackDsp(clamped);
+      } catch (error) {
+        if (wasHydrated && seq === dspSyncSeq && targetTrackId !== null) {
+          hydratedDspTrackId = targetTrackId;
+        }
+        throw error;
+      }
+      if (seq === dspSyncSeq && targetTrackId !== null) {
+        hydratedDspTrackId = targetTrackId;
+      }
+    };
+    const ops: Promise<unknown>[] = [applyDsp()];
     if (targetTrackId !== null) {
-      ops.push(persistTrackDsp(targetTrackId, clamped));
+      ops.push(persistTrackDsp(targetTrackId, clamped, true));
+    }
+    await Promise.all(ops);
+  }
+
+  /**
+   * Updates pitch/fine-tune while preserving live Speed Ramp tempo in the
+   * audio engine and persisted tempo_ratio on the track record.
+   */
+  async function handleUpdatePitch(
+    pitchSemitones: number,
+    fineTuneCents: number,
+  ): Promise<void> {
+    const targetTrackId = activeTrack?.id ?? null;
+    const nextPersisted = clampPlaybackDsp({
+      tempo_ratio: activeDsp.tempo_ratio,
+      pitch_semitones: pitchSemitones,
+      fine_tune_cents: fineTuneCents,
+    });
+    if (preview) {
+      if (targetTrackId !== null) {
+        preview.setTrackPitch(
+          targetTrackId,
+          nextPersisted.pitch_semitones,
+          nextPersisted.fine_tune_cents,
+        );
+      }
+      return;
+    }
+    const nextLive = clampPlaybackDsp({
+      tempo_ratio: displayTempoRatio,
+      pitch_semitones: pitchSemitones,
+      fine_tune_cents: fineTuneCents,
+    });
+    const seq = ++dspSyncSeq;
+    const ops: Promise<unknown>[] = [
+      transport.setPlaybackDsp(nextLive).then((snapshot) => {
+        if (
+          targetTrackId !== null &&
+          snapshot.track_id === activeTrack?.id &&
+          seq === dspSyncSeq
+        ) {
+          hydratedDspTrackId = targetTrackId;
+        }
+      }),
+    ];
+    if (targetTrackId !== null) {
+      ops.push(persistTrackDsp(targetTrackId, nextPersisted, false));
     }
     await Promise.all(ops);
   }
@@ -1119,15 +1224,22 @@
     if (!isTrackReady && !transport.speedRamp.enabled) {
       return;
     }
+    const targetTrackId = activeTrack?.id ?? null;
+    const seq = dspSyncSeq;
     rampSyncSeq += 1;
-    if (transport.speedRamp.enabled) {
-      await transport.setSpeedRamp({ enabled: false });
-      return;
+    const snapshot = transport.speedRamp.enabled
+      ? await transport.setSpeedRamp({ enabled: false })
+      : await transport.setSpeedRamp({
+          enabled: true,
+          config: effectiveTrackSpeedRampConfig(activeTrack),
+        });
+    if (
+      targetTrackId !== null &&
+      snapshot.track_id === activeTrack?.id &&
+      seq === dspSyncSeq
+    ) {
+      hydratedDspTrackId = targetTrackId;
     }
-    await transport.setSpeedRamp({
-      enabled: true,
-      config: effectiveTrackSpeedRampConfig(activeTrack),
-    });
   }
 
   async function handleUpdateSpeedRampConfig(
@@ -1143,12 +1255,23 @@
       }
       return;
     }
+    const seq = dspSyncSeq;
     rampSyncSeq += 1;
     const ops: Promise<unknown>[] = [
-      transport.setSpeedRamp({
-        enabled: transport.speedRamp.enabled,
-        config: clamped,
-      }),
+      transport
+        .setSpeedRamp({
+          enabled: transport.speedRamp.enabled,
+          config: clamped,
+        })
+        .then((snapshot) => {
+          if (
+            targetTrackId !== null &&
+            snapshot.track_id === activeTrack?.id &&
+            seq === dspSyncSeq
+          ) {
+            hydratedDspTrackId = targetTrackId;
+          }
+        }),
     ];
     if (targetTrackId !== null) {
       ops.push(persistTrackSpeedRamp(targetTrackId, persisted));
@@ -1526,7 +1649,7 @@
     activeTrackId={activeTrack?.id ?? null}
     {hasTrackVolumeOverride}
     baseBpm={transportBaseBpm}
-    tempoRatio={activeDsp.tempo_ratio}
+    tempoRatio={displayTempoRatio}
     pitchSemitones={activeDsp.pitch_semitones}
     fineTuneCents={activeDsp.fine_tune_cents}
     {loopBounds}
@@ -1559,6 +1682,7 @@
     onResetTrackVolumeOverride={handleResetTrackVolumeOverride}
     onResetToDefaults={handleResetVolumesToDefaults}
     onUpdatePlaybackDsp={handleUpdatePlaybackDsp}
+    onUpdatePitch={handleUpdatePitch}
     onToggleLoop={() => void handleToggleLoop().catch(() => {})}
     onUpdateLoopSettings={handleUpdateLoopSettings}
     onClearLoopBounds={handleClearLoopBounds}

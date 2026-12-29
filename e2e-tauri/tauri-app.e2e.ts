@@ -311,6 +311,9 @@ describe('PracticeBench real Tauri desktop E2E', () => {
     );
 
     // 3. Speed Ramp on -> off -> Play (retains 70% start ratio, non-bypass).
+    const tempoReadout = await $(
+      'button[role="spinbutton"][aria-label="Tempo percentage"]',
+    );
     const speedRampBtn = await $('#trainer-toggle-btn');
     await speedRampBtn.waitForClickable();
     await speedRampBtn.click();
@@ -319,11 +322,27 @@ describe('PracticeBench real Tauri desktop E2E', () => {
         snap.speed_ramp.enabled && Math.abs(snap.tempo_ratio - 0.7) < 0.01,
       'Expected Speed Ramp to arm at 70%',
     );
+    await browser.waitUntil(
+      async () => (await tempoReadout.getText()).startsWith('70%'),
+      {
+        timeout: 10_000,
+        timeoutMsg:
+          'Expected Tempo readout to show 70% when Speed Ramp is armed',
+      },
+    );
     await speedRampBtn.click();
     await waitForSnapshot(
       (snap) =>
         !snap.speed_ramp.enabled && Math.abs(snap.tempo_ratio - 0.7) < 0.01,
       'Expected Speed Ramp to disarm while retaining 70% tempo',
+    );
+    await browser.waitUntil(
+      async () => (await tempoReadout.getText()).startsWith('70%'),
+      {
+        timeout: 10_000,
+        timeoutMsg:
+          'Expected Tempo readout to remain 70% after Speed Ramp disarms',
+      },
     );
     await assertWallClockPlaybackAdvances('Speed Ramp on->off', 0.7);
 
@@ -348,12 +367,7 @@ describe('PracticeBench real Tauri desktop E2E', () => {
       await loopToggleBtn.click();
     }
     const resetAfterRamp = await $('#tempo-reset');
-    if (!(await resetAfterRamp.isExisting())) {
-      const tempoDownBtn = await $('#tempo-down');
-      await tempoDownBtn.waitForClickable();
-      await tempoDownBtn.click();
-      await resetAfterRamp.waitForClickable({ timeout: 10_000 });
-    }
+    await resetAfterRamp.waitForClickable({ timeout: 10_000 });
     await resetAfterRamp.click();
     await waitForSnapshot(
       (snap) =>

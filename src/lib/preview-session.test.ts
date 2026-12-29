@@ -342,4 +342,79 @@ describe('PreviewSession', () => {
     expect(session.speedRamp.enabled).toBe(false);
     expect(session.loopBounds).toBeNull();
   });
+
+  it('tracks live tempoRatio across Speed Ramp enable, config update, disable, manual DSP edit, and track switch without mutating persisted tempo_ratio', () => {
+    const { session } = setupLoopPreviewSession();
+    const initialTrackId = session.activeTrack!.id;
+    const initialPersistedTempo = session.activeTrack!.tempo_ratio;
+
+    expect(session.speedRamp.enabled).toBe(true);
+    expect(session.tempoRatio).toBe(session.speedRamp.config.start_ratio);
+    expect(session.activeTrack!.tempo_ratio).toBe(initialPersistedTempo);
+
+    session.updateSpeedRampConfig({
+      ...session.speedRamp.config,
+      start_ratio: 0.8,
+    });
+    expect(session.tempoRatio).toBe(0.8);
+    expect(session.activeTrack!.tempo_ratio).toBe(initialPersistedTempo);
+
+    session.setSpeedRampEnabled(false);
+    expect(session.tempoRatio).toBe(0.8);
+
+    session.setTrackDsp(initialTrackId, {
+      tempo_ratio: 0.95,
+      pitch_semitones: 0,
+      fine_tune_cents: 0,
+    });
+    expect(session.tempoRatio).toBe(0.95);
+
+    session.setSpeedRampEnabled(true);
+    expect(session.tempoRatio).toBe(0.8);
+
+    const otherTrack = Object.values(session.tracksBySongId)
+      .flat()
+      .find((t) => t.id !== initialTrackId)!;
+    session.selectTrack(otherTrack.id);
+    expect(session.tempoRatio).toBe(otherTrack.tempo_ratio ?? 1);
+  });
+
+  it('keeps live tempoRatio unchanged when editing Speed Ramp config while disarmed or updating DSP on a non-active track', () => {
+    const { session } = setupLoopPreviewSession();
+    const activeTrackId = session.activeTrack!.id;
+    const otherTrack = Object.values(session.tracksBySongId)
+      .flat()
+      .find((t) => t.id !== activeTrackId)!;
+
+    session.setSpeedRampEnabled(false);
+    const heldLiveTempo = session.tempoRatio;
+
+    session.updateSpeedRampConfig({
+      ...session.speedRamp.config,
+      start_ratio: 0.85,
+    });
+    expect(session.tempoRatio).toBe(heldLiveTempo);
+
+    session.setTrackDsp(otherTrack.id, {
+      tempo_ratio: 0.9,
+      pitch_semitones: 0,
+      fine_tune_cents: 0,
+    });
+    expect(session.tempoRatio).toBe(heldLiveTempo);
+  });
+
+  it('preserves live tempoRatio and persisted tempo_ratio when adjusting pitch via setTrackPitch', () => {
+    const { session } = setupLoopPreviewSession();
+    const activeTrackId = session.activeTrack!.id;
+    const initialPersistedTempo = session.activeTrack!.tempo_ratio;
+
+    expect(session.tempoRatio).toBe(session.speedRamp.config.start_ratio);
+
+    session.setTrackPitch(activeTrackId, 2, -5);
+
+    expect(session.tempoRatio).toBe(session.speedRamp.config.start_ratio);
+    expect(session.activeTrack!.tempo_ratio).toBe(initialPersistedTempo);
+    expect(session.activeTrack!.pitch_semitones).toBe(2);
+    expect(session.activeTrack!.fine_tune_cents).toBe(-5);
+  });
 });
