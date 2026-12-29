@@ -677,32 +677,94 @@ fn seeking_or_jumping_past_loop_end_keeps_loop_enabled_disarms_ramp_and_plays_fr
     assert!(resumed_loop.is_playing && resumed_loop.loop_state.enabled);
     assert_eq!(resumed_loop.position_ms, 2_100);
 
-    // 5. Arming Speed Ramp while paused past B repositions to A and resumes looping.
+    // 5. Arming Speed Ramp while paused past B repositions to A and resumes looping without any seek.
     session.set_playing(false).expect("pause");
     let jumped_past = session.jump_to_checkpoint("cp-past").expect("jump past B");
     assert_eq!(jumped_past.position_ms, 7_000);
     assert!(jumped_past.loop_state.enabled && !jumped_past.speed_ramp.enabled);
+    let ramp_cfg = SpeedRampConfig {
+        start_ratio: 1.0,
+        target_ratio: 1.25,
+        step_ratio: 0.25,
+        repeats_per_step: 1,
+        bump_mode: LoopRepeatMode::Seamless,
+        completion_mode: RampCompletionMode::HoldTempo,
+    };
     let rearmed = session
-        .set_speed_ramp(
-            true,
-            Some(SpeedRampConfig {
-                start_ratio: 1.0,
-                target_ratio: 1.25,
-                step_ratio: 0.25,
-                repeats_per_step: 1,
-                bump_mode: LoopRepeatMode::Seamless,
-                completion_mode: RampCompletionMode::HoldTempo,
-            }),
-        )
+        .set_speed_ramp(true, Some(ramp_cfg))
         .expect("re-arm ramp from past B");
     assert_eq!(rearmed.position_ms, 2_000);
     assert!(rearmed.loop_state.enabled && rearmed.speed_ramp.enabled);
-    session.seek_ms(4_900).expect("seek near B");
     session.set_playing(true).expect("play");
-    render_session_frames(&session, 200);
+    // 3_000 frames at 1.0x (2_000 -> 5_000) wraps to 2_000 at 1.25x, +100 frames = 2_125 ms.
+    render_session_frames(&session, 3_100);
     let ramped = session.snapshot().expect("snap");
     assert_eq!(ramped.speed_ramp.current_pass, 2);
     assert_eq!(ramped.position_ms, 2_125);
+
+    // 6. Arming Speed Ramp while in pre-roll for a checkpoint past B (position_ms < B while
+    // loop_free_past_end == true) clears loop_free_past_end directly without any seek.
+    session.set_playing(false).expect("pause");
+    let jumped_preroll = session
+        .jump_to_checkpoint("cp-past-ci")
+        .expect("jump past B with pre-roll");
+    assert_eq!(jumped_preroll.position_ms, 4_500);
+    assert!(!jumped_preroll.speed_ramp.enabled);
+    let armed_in_preroll = session
+        .set_speed_ramp(true, Some(ramp_cfg))
+        .expect("arm ramp during pre-roll");
+    assert_eq!(armed_in_preroll.position_ms, 4_500);
+    assert!(armed_in_preroll.loop_state.enabled && armed_in_preroll.speed_ramp.enabled);
+    session.set_playing(true).expect("play from pre-roll");
+    // 500 frames at 1.0x (4_500 -> 5_000) wraps to 2_000 at 1.25x, +100 frames = 2_125 ms.
+    render_session_frames(&session, 600);
+    let ramped_preroll = session.snapshot().expect("snap");
+    assert_eq!(ramped_preroll.speed_ramp.current_pass, 2);
+    assert_eq!(ramped_preroll.position_ms, 2_125);
+}
+
+#[test]
+fn editing_bounds_or_enabling_loop_while_past_loop_end_preserves_free_playback_until_bounds_cover_playhead()
+ {
+    let bounds = LoopBounds {
+        start_ms: 2_000,
+        end_ms: 5_000,
+    };
+    let mut session = seamless_loop_session(10_000, vec![], bounds);
+    session.seek_ms(6_000).expect("seek past B");
+    session.set_playing(true).expect("play");
+
+    // Adjusting A or shrinking B behind the playhead preserves free playback past B.
+    session
+        .set_loop_bounds(1_500, 4_500)
+        .expect("nudge A and shrink B");
+    render_session_frames(&session, 500);
+    assert_eq!(session.snapshot().expect("snap").position_ms, 6_500);
+
+    // Redundant set_loop_config(true, None) while already enabled past B keeps free playback.
+    session
+        .set_loop_config(true, None)
+        .expect("redundant enable");
+    render_session_frames(&session, 300);
+    assert_eq!(session.snapshot().expect("snap").position_ms, 6_800);
+
+    // Toggling Loop OFF -> ON while strictly past B initializes free-past-end playback.
+    session.set_loop_config(false, None).expect("disable loop");
+    session.set_loop_config(true, None).expect("re-enable loop");
+    render_session_frames(&session, 300);
+    let still_free = session.snapshot().expect("snap");
+    assert!(still_free.loop_state.enabled);
+    assert_eq!(still_free.position_ms, 7_100);
+
+    // Expanding B past the playhead re-engages loop wrapping at the new B.
+    session
+        .set_loop_bounds(2_000, 7_500)
+        .expect("expand B past playhead");
+    // 400 frames to reach 7_500, wraps to 2_000, +100 frames = 2_100 ms.
+    render_session_frames(&session, 500);
+    let wrapped = session.snapshot().expect("snap");
+    assert!(wrapped.is_playing && wrapped.loop_state.enabled);
+    assert_eq!(wrapped.position_ms, 2_100);
 }
 
 #[test]
@@ -738,6 +800,8 @@ fn fast_tempo_playback_reaching_loop_end_still_wraps_without_escaping_loop() {
     // Render 2.0 seconds of wall-clock audio at 1.5x (3.0 seconds of source = 6 full 500 ms passes)
     // in small chunks so fractional frame advances cross end_frame repeatedly.
     let mut chunk = vec![0.0_f32; 512];
+    let mut prev_pos = renderer.position_ms();
+    let mut wraps = 0_u32;
     for _ in 0..188 {
         renderer.render_interleaved(&mut chunk);
         assert!(renderer.is_playing());
@@ -746,7 +810,15 @@ fn fast_tempo_playback_reaching_loop_end_still_wraps_without_escaping_loop() {
             (1_000..=1_500).contains(&pos),
             "1.5x playback escaped loop bounds [1000, 1500] at {pos} ms"
         );
+        if pos < prev_pos {
+            wraps += 1;
+        }
+        prev_pos = pos;
     }
+    assert!(
+        wraps >= 5,
+        "expected at least 5 loop wraps at 1.5x, observed {wraps}"
+    );
     assert!(renderer.loop_enabled());
 }
 

@@ -188,8 +188,13 @@ impl PlaybackRenderer {
             .ok_or(AudioError::InvalidInput("no track loaded"))?
             .duration_ms;
         bounds.validate(duration_ms)?;
+        let new_end_frame = ms_to_frame(
+            i64::try_from(bounds.end_ms).unwrap_or(i64::MAX),
+            self.output_sample_rate,
+        );
         self.loop_bounds = Some(bounds);
-        self.loop_free_past_end = false;
+        self.loop_free_past_end = self.loop_free_past_end
+            && self.source_frame_pos > (new_end_frame as f64) + POSITION_EPSILON;
         self.loop_transition = LoopTransition::None;
         Ok(())
     }
@@ -224,8 +229,15 @@ impl PlaybackRenderer {
             self.loop_settings = next_settings;
         }
         if enabled {
-            if !self.loop_enabled || settings.is_none() {
-                self.loop_free_past_end = false;
+            if !self.loop_enabled
+                && let Some(bounds) = self.loop_bounds
+            {
+                let end_frame = ms_to_frame(
+                    i64::try_from(bounds.end_ms).unwrap_or(i64::MAX),
+                    self.output_sample_rate,
+                );
+                self.loop_free_past_end =
+                    self.source_frame_pos > (end_frame as f64) + POSITION_EPSILON;
             }
             self.loop_enabled = true;
         } else {

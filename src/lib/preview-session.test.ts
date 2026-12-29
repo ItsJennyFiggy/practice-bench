@@ -249,12 +249,13 @@ describe('PreviewSession', () => {
     expect(sortedCps.length).toBeGreaterThanOrEqual(3);
     const beforeCp = sortedCps[0];
     const insideCp = sortedCps[1];
-    const afterCp = sortedCps[sortedCps.length - 1];
+    const afterCp = sortedCps[2];
     const bounds = {
       start_ms: insideCp.timestamp_ms,
-      end_ms: insideCp.timestamp_ms + 5_000,
+      end_ms: Math.min(insideCp.timestamp_ms + 5_000, afterCp.timestamp_ms - 1),
     };
     expect(beforeCp.timestamp_ms).toBeLessThan(bounds.start_ms);
+    expect(bounds.end_ms - bounds.start_ms).toBeGreaterThanOrEqual(500);
     expect(afterCp.timestamp_ms).toBeGreaterThan(bounds.end_ms);
 
     session.setLoopBounds(bounds.start_ms, bounds.end_ms);
@@ -284,6 +285,27 @@ describe('PreviewSession', () => {
     // Jumping to a checkpoint past B mirrors the same sticky policy.
     session.setSpeedRampEnabled(true);
     session.selectCheckpoint(afterCp);
+    expect(session.loopEnabled).toBe(true);
+    expect(session.loopBounds).toEqual(bounds);
+    expect(session.speedRamp.enabled).toBe(false);
+
+    // Transport checkpoint navigation mirrors the same policy: restart/prev at or before B keep
+    // Speed Ramp armed, while next past B disarms Speed Ramp while keeping Loop A-B sticky.
+    session.selectCheckpoint(insideCp);
+    session.setSpeedRampEnabled(true);
+    session.transportNav('restart');
+    expect(session.positionMs).toBe(insideCp.timestamp_ms);
+    expect(session.loopEnabled).toBe(true);
+    expect(session.speedRamp.enabled).toBe(true);
+
+    session.transportNav('prev');
+    expect(session.positionMs).toBe(beforeCp.timestamp_ms);
+    expect(session.loopEnabled).toBe(true);
+    expect(session.speedRamp.enabled).toBe(true);
+
+    session.selectCheckpoint(insideCp);
+    session.transportNav('next');
+    expect(session.positionMs).toBe(afterCp.timestamp_ms);
     expect(session.loopEnabled).toBe(true);
     expect(session.loopBounds).toEqual(bounds);
     expect(session.speedRamp.enabled).toBe(false);
