@@ -262,10 +262,10 @@ function findArrowExpressionEnd(text, startIndex) {
 function findWheelCtrlMetaConflations(code) {
   const ranges = [];
   const bracedPatterns = [
-    /\bfunction\b[^{]*\([^)]*:[^,)]*\bWheelEvent\b[^)]*\)\s*(?::[^{=]+)?\{/g,
-    /\([^)]*:[^,)]*\bWheelEvent\b[^)]*\)\s*(?::[^{=]+)?=>\s*\{/g,
-    /\b[A-Za-z_$][\w$]*\s*\([^)]*:[^,)]*\bWheelEvent\b[^)]*\)\s*(?::[^{=]+)?\{/g,
-    /\b(?:onwheel\s*=\s*\{?|addEventListener\s*\(\s*['"]wheel['"]\s*,\s*)(?:function\b[^{]*\{|\([^)]*\)\s*(?::[^{=]+)?=>\s*\{|[A-Za-z_$][\w$]*\s*=>\s*\{)/g,
+    /\bfunction\b[^{};]*\([^)]*:[^)]*\bWheelEvent\b[^)]*\)\s*(?::[^{}=;]+)?\{/g,
+    /\([^)]*:[^)]*\bWheelEvent\b[^)]*\)\s*(?::[^{}=;]+)?=>\s*\{/g,
+    /\b[A-Za-z_$][\w$]*\s*\([^)]*:[^)]*\bWheelEvent\b[^)]*\)\s*(?::[^{}=;]+)?\{/g,
+    /\b(?:onwheel\s*=\s*\{?|addEventListener\s*\(\s*['"]wheel['"]\s*,\s*)(?:function\b[^{};]*\{|\([^)]*\)\s*(?::[^{}=;]+)?=>\s*\{|[A-Za-z_$][\w$]*\s*=>\s*\{)/g,
   ];
 
   for (const pattern of bracedPatterns) {
@@ -277,8 +277,8 @@ function findWheelCtrlMetaConflations(code) {
   }
 
   const exprPatterns = [
-    /\([^)]*:[^,)]*\bWheelEvent\b[^)]*\)\s*(?::[^{=;]+)?=>\s*(?!\{)/g,
-    /\b(?:onwheel\s*=\s*\{?|addEventListener\s*\(\s*['"]wheel['"]\s*,\s*)(?:\([^)]*\)\s*(?::[^{=;]+)?|[A-Za-z_$][\w$]*)\s*=>\s*(?!\{)/g,
+    /\([^)]*:[^)]*\bWheelEvent\b[^)]*\)\s*(?::[^{}=;]+)?=>\s*(?!\{)/g,
+    /\b(?:onwheel\s*=\s*\{?|addEventListener\s*\(\s*['"]wheel['"]\s*,\s*)(?:\([^)]*\)\s*(?::[^{}=;]+)?|[A-Za-z_$][\w$]*)\s*=>\s*(?!\{)/g,
   ];
 
   for (const pattern of exprPatterns) {
@@ -289,17 +289,33 @@ function findWheelCtrlMetaConflations(code) {
     }
   }
 
-  const conflationRe =
-    /\b(?:ctrlKey\s*(?:\)\s*)*\|\|\s*(?:(?:!|Boolean\s*\(|\()\s*)*(?:[A-Za-z_$][\w$]*\??\.)*metaKey|metaKey\s*(?:\)\s*)*\|\|\s*(?:(?:!|Boolean\s*\(|\()\s*)*(?:[A-Za-z_$][\w$]*\??\.)*ctrlKey)\b/g;
+  // Split handler bodies on statement and lower-precedence boundaries so
+  // chained `ctrlKey || shiftKey || metaKey` expressions are caught while
+  // separate `if` checks and `&&` guards stay clean.
+  const boundaryRe =
+    /&&|[;{}?,:]|(?<![=!<>])=(?![=>])|\b(?:if|else|return|throw|const|let|var|case|break|continue)\b/g;
   const hitIndices = new Set();
 
   for (const [start, end] of ranges) {
     const body = code.slice(start, end);
-    conflationRe.lastIndex = 0;
-    let match;
-    while ((match = conflationRe.exec(body)) !== null) {
-      hitIndices.add(start + match.index);
+    boundaryRe.lastIndex = 0;
+    let chunkStart = 0;
+    let boundary;
+    const checkChunk = (chunk, offset) => {
+      if (!chunk.includes('||')) return;
+      const ctrlMatch = /\bctrlKey\b/.exec(chunk);
+      const metaMatch = /\bmetaKey\b/.exec(chunk);
+      if (ctrlMatch && metaMatch) {
+        hitIndices.add(
+          start + offset + Math.min(ctrlMatch.index, metaMatch.index),
+        );
+      }
+    };
+    while ((boundary = boundaryRe.exec(body)) !== null) {
+      checkChunk(body.slice(chunkStart, boundary.index), chunkStart);
+      chunkStart = boundary.index + boundary[0].length;
     }
+    checkChunk(body.slice(chunkStart), chunkStart);
   }
 
   return [...hitIndices].sort((a, b) => a - b);

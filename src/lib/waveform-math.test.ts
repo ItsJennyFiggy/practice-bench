@@ -534,6 +534,34 @@ describe('resolveWaveformWheelAction', () => {
       },
     },
     {
+      name: 'Ctrl + Shift + small pixel scroll',
+      input: {
+        deltaX: 0,
+        deltaY: 12,
+        deltaMode: 0,
+        ctrlKey: true,
+        shiftKey: true,
+      },
+      expected: {
+        pan: { kind: 'pan', deltaPx: 12 },
+        zoom: { kind: 'pan', deltaPx: 12 },
+      },
+    },
+    {
+      name: 'Ctrl + Shift + fractional pixel scroll',
+      input: {
+        deltaX: 0,
+        deltaY: -4.5,
+        deltaMode: 0,
+        ctrlKey: true,
+        shiftKey: true,
+      },
+      expected: {
+        pan: { kind: 'pan', deltaPx: -4.5 },
+        zoom: { kind: 'pan', deltaPx: -4.5 },
+      },
+    },
+    {
       name: 'horizontal swipe',
       input: { deltaX: 48, deltaY: 10, deltaMode: 0 },
       expected: {
