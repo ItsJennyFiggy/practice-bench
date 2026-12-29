@@ -463,6 +463,18 @@ export function renderWaveformBars(
     ctx.globalAlpha = 0.3;
   }
 
+  ctx.fillStyle = colors.peakColor;
+  for (let idx = startBucket; idx < endBucket; idx += 1) {
+    const rawPeak = peaks[idx];
+    const peak = Number.isFinite(rawPeak)
+      ? Math.max(0, Math.min(1, rawPeak))
+      : 0;
+    const x = ((idx / peaks.length - startRatio) / spanRatio) * width;
+    const peakHalf = Math.max(1, peak * maxHalf);
+    ctx.fillRect(x, midY - peakHalf, barWidth, peakHalf * 2);
+  }
+
+  ctx.fillStyle = colors.rmsColor;
   for (let idx = startBucket; idx < endBucket; idx += 1) {
     const rawPeak = peaks[idx];
     const rawRms = rms[idx];
@@ -473,13 +485,7 @@ export function renderWaveformBars(
       ? Math.max(0, Math.min(peak, rawRms))
       : 0;
     const x = ((idx / peaks.length - startRatio) / spanRatio) * width;
-
-    const peakHalf = Math.max(1, peak * maxHalf);
-    ctx.fillStyle = colors.peakColor;
-    ctx.fillRect(x, midY - peakHalf, barWidth, peakHalf * 2);
-
     const rmsHalf = Math.max(0.5, rmsVal * maxHalf);
-    ctx.fillStyle = colors.rmsColor;
     ctx.fillRect(x, midY - rmsHalf, barWidth, rmsHalf * 2);
   }
 
@@ -502,8 +508,14 @@ export function paintWaveformCanvas(
   const width = host.clientWidth || options.fallbackWidth;
   const height = host.clientHeight || options.fallbackHeight;
   const dpr = window.devicePixelRatio || 1;
-  canvas.width = Math.max(1, Math.round(width * dpr));
-  canvas.height = Math.max(1, Math.round(height * dpr));
+  const targetWidth = Math.max(1, Math.round(width * dpr));
+  const targetHeight = Math.max(1, Math.round(height * dpr));
+  if (canvas.width !== targetWidth) {
+    canvas.width = targetWidth;
+  }
+  if (canvas.height !== targetHeight) {
+    canvas.height = targetHeight;
+  }
 
   const ctx = canvas.getContext('2d');
   if (!ctx) {

@@ -22,6 +22,7 @@
     loopEnabled?: boolean;
     onSeek: (positionMs: number) => void;
     onViewportChange?: (startMs: number, endMs: number) => void;
+    onScrubStateChange?: (scrubbing: boolean) => void;
   }
 
   let {
@@ -38,12 +39,14 @@
     loopEnabled = false,
     onSeek,
     onViewportChange,
+    onScrubStateChange,
   }: Props = $props();
 
   let containerEl = $state<HTMLDivElement | null>(null);
   let canvasEl = $state<HTMLCanvasElement | null>(null);
   let stageWidth = $state(0);
   let scrubbingPointerId: number | null = null;
+  let lastNotifiedScrubbing = false;
   let resizeEdge = $state<'start' | 'end' | null>(null);
   let resizePointerId: number | null = null;
   let resizeCaptureEl: HTMLElement | null = null;
@@ -193,16 +196,51 @@
     }
   }
 
+  function notifyScrubbing(active: boolean): void {
+    if (lastNotifiedScrubbing === active) {
+      return;
+    }
+    lastNotifiedScrubbing = active;
+    onScrubStateChange?.(active);
+  }
+
+  function stopScrub(): void {
+    const pointerId = scrubbingPointerId;
+    scrubbingPointerId = null;
+    if (
+      pointerId !== null &&
+      typeof containerEl?.releasePointerCapture === 'function'
+    ) {
+      try {
+        containerEl.releasePointerCapture(pointerId);
+      } catch {
+        // Ignore in synthetic test environments or when capture already ended.
+      }
+    }
+    notifyScrubbing(false);
+  }
+
   $effect(() => {
     const currentDuration = safeDurationMs;
     const canKeepResizing = canResize;
+    const offline = isOffline;
     if (
       resizeEdge !== null &&
       (!canKeepResizing || currentDuration !== lastDurationMs)
     ) {
       cancelResize();
     }
+    if (
+      scrubbingPointerId !== null &&
+      (offline || currentDuration <= 0 || currentDuration !== lastDurationMs)
+    ) {
+      stopScrub();
+    }
     lastDurationMs = currentDuration;
+  });
+
+  $effect(() => () => {
+    stopScrub();
   });
 
   function clearFocusAndSelection(currentTarget: EventTarget | null): void {
@@ -223,6 +261,7 @@
     event.preventDefault();
     clearFocusAndSelection(event.currentTarget);
     scrubbingPointerId = event.pointerId;
+    notifyScrubbing(true);
     if (typeof containerEl?.setPointerCapture === 'function') {
       try {
         containerEl.setPointerCapture(event.pointerId);
@@ -238,7 +277,7 @@
       return;
     }
     if (isOffline || safeDurationMs <= 0 || (event.buttons & 1) === 0) {
-      scrubbingPointerId = null;
+      stopScrub();
       return;
     }
     seekAtClientX(event.clientX);
@@ -246,7 +285,7 @@
 
   function endScrub(event: PointerEvent): void {
     if (event.pointerId === scrubbingPointerId) {
-      scrubbingPointerId = null;
+      stopScrub();
     }
   }
 
@@ -449,7 +488,7 @@
       <div
         class="overview-playhead"
         class:is-dimmed={isOffline}
-        style:left="{playheadPct}%"
+        style:transform="translate3d({playheadPct}%, 0, 0)"
         aria-hidden="true"
       ></div>
     {/if}
@@ -627,11 +666,19 @@
 
   .overview-playhead {
     position: absolute;
+    inset: 0;
+    pointer-events: none;
+    will-change: transform;
+  }
+
+  .overview-playhead::before {
+    content: '';
+    position: absolute;
     top: 0;
     bottom: 0;
+    left: 0;
     width: 1.5px;
     background: var(--color-accent-playhead);
-    pointer-events: none;
   }
 
   .overview-loop-span {

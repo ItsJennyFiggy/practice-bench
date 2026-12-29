@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Checkpoint } from './api';
 import {
   advanceInterpolatedPosition,
@@ -12,6 +12,7 @@ import {
   middleTruncatePath,
   msToX,
   normalizeWheelDelta,
+  paintWaveformCanvas,
   PINCH_ZOOM_SENSITIVITY,
   renderWaveformBars,
   resolveWaveformWheelAction,
@@ -289,15 +290,17 @@ describe('waveform math helpers', () => {
     ).toBe(true);
   });
 
-  it('aligns zoomed waveform bars with msToX when startRatio falls mid-bucket', () => {
-    const drawnX: number[] = [];
-    const fakeCtx = {
+  it('aligns zoomed waveform bars with msToX and batches peak bars before RMS bars', () => {
+    const drawn: Array<{ color: string; x: number }> = [];
+    const ctxState = {
+      fillStyle: '',
       save: () => {},
       restore: () => {},
-      fillRect: (x: number) => {
-        drawnX.push(x);
+      fillRect(x: number) {
+        drawn.push({ color: String(ctxState.fillStyle), x });
       },
-    } as unknown as CanvasRenderingContext2D;
+    };
+    const fakeCtx = ctxState as unknown as CanvasRenderingContext2D;
 
     const peaks = [0.2, 0.4, 0.6, 0.8, 0.5, 0.3, 0.7, 0.9, 0.4, 0.6];
     const rms = peaks.map((p) => p * 0.5);
@@ -316,24 +319,130 @@ describe('waveform math helpers', () => {
       colors: { peakColor: '#fff', rmsColor: '#aaa' },
     });
 
-    const bucket3StartMs = (3 / peaks.length) * durationMs;
-    const expectedX = msToX(
-      bucket3StartMs,
+    const bucketCount = 6; // buckets 2..7 inclusive
+    expect(drawn).toHaveLength(bucketCount * 2);
+    const peakDraws = drawn.slice(0, bucketCount);
+    const rmsDraws = drawn.slice(bucketCount);
+    expect(peakDraws.every((entry) => entry.color === '#fff')).toBe(true);
+    expect(rmsDraws.every((entry) => entry.color === '#aaa')).toBe(true);
+
+    const bucket2ExpectedX = msToX(
+      (2 / peaks.length) * durationMs,
       startRatio * durationMs,
       endRatio * durationMs,
       width,
     );
-    // Each bucket draws peak then rms at the same x; bucket 2 is index 0, bucket 3 is index 2.
-    expect(drawnX[0]).toBeCloseTo(
-      msToX(
-        (2 / peaks.length) * durationMs,
-        startRatio * durationMs,
-        endRatio * durationMs,
-        width,
-      ),
-      5,
+    const bucket3ExpectedX = msToX(
+      (3 / peaks.length) * durationMs,
+      startRatio * durationMs,
+      endRatio * durationMs,
+      width,
     );
-    expect(drawnX[2]).toBeCloseTo(expectedX, 5);
+    expect(peakDraws[0].x).toBeCloseTo(bucket2ExpectedX, 5);
+    expect(peakDraws[1].x).toBeCloseTo(bucket3ExpectedX, 5);
+    expect(rmsDraws[0].x).toBeCloseTo(bucket2ExpectedX, 5);
+    expect(rmsDraws[1].x).toBeCloseTo(bucket3ExpectedX, 5);
+  });
+
+  it('skips canvas backing-store reassignment when dimensions are unchanged while still clearing and redrawing', () => {
+    const originalDpr = window.devicePixelRatio;
+    Object.defineProperty(window, 'devicePixelRatio', {
+      configurable: true,
+      value: 2,
+    });
+    try {
+      let backingWidth = 0;
+      let backingHeight = 0;
+      const widthSetter = vi.fn((value: number) => {
+        backingWidth = value;
+      });
+      const heightSetter = vi.fn((value: number) => {
+        backingHeight = value;
+      });
+      const setTransform = vi.fn();
+      const clearRect = vi.fn();
+      const fillRect = vi.fn();
+      const fakeCtx = {
+        fillStyle: '',
+        setTransform,
+        clearRect,
+        save: vi.fn(),
+        restore: vi.fn(),
+        fillRect,
+      } as unknown as CanvasRenderingContext2D;
+
+      const canvas = {
+        getContext: vi.fn(() => fakeCtx),
+      } as unknown as HTMLCanvasElement;
+      Object.defineProperty(canvas, 'width', {
+        get: () => backingWidth,
+        set: widthSetter,
+      });
+      Object.defineProperty(canvas, 'height', {
+        get: () => backingHeight,
+        set: heightSetter,
+      });
+
+      const host = document.createElement('div');
+      Object.defineProperty(host, 'clientWidth', {
+        configurable: true,
+        value: 300,
+      });
+      Object.defineProperty(host, 'clientHeight', {
+        configurable: true,
+        value: 100,
+      });
+
+      paintWaveformCanvas(canvas, host, {
+        fallbackWidth: 300,
+        fallbackHeight: 100,
+        peaks: [0.5, 0.8],
+        rms: [0.25, 0.4],
+      });
+      expect(widthSetter).toHaveBeenCalledTimes(1);
+      expect(heightSetter).toHaveBeenCalledTimes(1);
+      expect(widthSetter).toHaveBeenLastCalledWith(600);
+      expect(heightSetter).toHaveBeenLastCalledWith(200);
+      expect(setTransform).toHaveBeenCalledTimes(1);
+      expect(clearRect).toHaveBeenCalledTimes(1);
+      expect(fillRect).toHaveBeenCalledTimes(4);
+
+      paintWaveformCanvas(canvas, host, {
+        fallbackWidth: 300,
+        fallbackHeight: 100,
+        peaks: [0.4, 0.9],
+        rms: [0.2, 0.45],
+      });
+      expect(widthSetter).toHaveBeenCalledTimes(1);
+      expect(heightSetter).toHaveBeenCalledTimes(1);
+      expect(setTransform).toHaveBeenCalledTimes(2);
+      expect(clearRect).toHaveBeenCalledTimes(2);
+      expect(fillRect).toHaveBeenCalledTimes(8);
+
+      const resizedHost = document.createElement('div');
+      Object.defineProperty(resizedHost, 'clientWidth', {
+        configurable: true,
+        value: 400,
+      });
+      Object.defineProperty(resizedHost, 'clientHeight', {
+        configurable: true,
+        value: 100,
+      });
+      paintWaveformCanvas(canvas, resizedHost, {
+        fallbackWidth: 400,
+        fallbackHeight: 100,
+        peaks: [0.4, 0.9],
+        rms: [0.2, 0.45],
+      });
+      expect(widthSetter).toHaveBeenCalledTimes(2);
+      expect(widthSetter).toHaveBeenLastCalledWith(800);
+      expect(heightSetter).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(window, 'devicePixelRatio', {
+        configurable: true,
+        value: originalDpr,
+      });
+    }
   });
 });
 

@@ -110,6 +110,7 @@
   let canvasEl = $state<HTMLCanvasElement | null>(null);
   let stageWidth = $state(0);
   let scrubbingPointerId: number | null = null;
+  let overviewScrubbing = $state(false);
   let checkpointDrag = $state<CheckpointDragState | null>(null);
   let pendingCheckpointMove = $state.raw<PendingCheckpointMove | null>(null);
   let pendingMoveSeq = 0;
@@ -188,6 +189,7 @@
       lastTrackId = nextTrackId;
       zoomFactor = 1;
       centerMs = safeDurationMs / 2;
+      overviewScrubbing = false;
     }
   });
 
@@ -198,6 +200,7 @@
     if (
       zoom > 1 &&
       scrubbingPointerId === null &&
+      !overviewScrubbing &&
       (head < currentViewport.startMs || head > currentViewport.endMs)
     ) {
       centerMs = head;
@@ -998,6 +1001,9 @@
     {loopEnabled}
     onSeek={handleOverviewSeek}
     onViewportChange={handleViewportChange}
+    onScrubStateChange={(active) => {
+      overviewScrubbing = active;
+    }}
   />
 
   <div class="time-ruler" aria-label="Time ruler">
@@ -1265,7 +1271,7 @@
         id="playhead-needle"
         class="playhead-needle"
         class:is-dimmed={isOffline}
-        style:left="{playheadPct}%"
+        style:transform="translate3d({playheadPct}%, 0, 0)"
         aria-hidden="true"
       >
         <div class="playhead-cap"></div>
@@ -1569,10 +1575,10 @@
 
   .playhead-needle {
     position: absolute;
-    top: 0;
-    bottom: 0;
+    inset: 0;
     z-index: 3;
     pointer-events: none;
+    will-change: transform;
   }
 
   .waveform-scrub-surface {
