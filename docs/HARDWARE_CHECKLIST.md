@@ -72,7 +72,7 @@ Launch the packaged app (`PracticeBench.app` on macOS, the NSIS/MSI install or `
 - [ ] **Tempo & Pitch DSP listening check:** adjust **Speed** (`0.50x`–`1.50x`), **Transpose** (`-12` to `+12` semitones), and **Fine tune** (`-50` to `+50` cents) during active playback and confirm clean time-stretching/pitch-shifting without zipper noise, drift, or metronome desync, then reset back to `1.00x / 0 st / 0 ¢`.
 - [ ] **A–B Loops & Speed Ramp trainer:** set an **A–B** loop region on the waveform, verify seamless wrap with **Immediate**, **Gap**, and **Count-in** repeat modes, enable **Speed Ramp** (for example `70% → 100%` in `+5%` steps every 2 repeats), and confirm speed increments cleanly at loop boundaries and honors the chosen completion behavior.
 - [ ] Adjust live **Track** and **Metronome & cues** volume sliders and mute toggles independently during playback and confirm immediate audible balance changes.
-- [ ] Test **Count-in** lead-in near `0:00` (including the pre-`0:00` pre-roll readout `Count-in -00:XX.X`) and toggle **Cue during playback** on vs. off against real music to verify timing feel.
+- [ ] Test **Count-in** lead-in near `0:00` (including the pre-`0:00` pre-roll readout `-00:XX.X` in the top transport bar timecode, with no floating badge over the waveform) and toggle **Cue during playback** on vs. off against real music to verify timing feel.
 
 ### USB MIDI Controller & Hot-Plug
 
