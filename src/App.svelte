@@ -641,9 +641,18 @@
       return;
     }
     const seq = ++dspSyncSeq;
+    const wasHydrated =
+      targetTrackId !== null && hydratedDspTrackId === targetTrackId;
     hydratedDspTrackId = null;
     const applyDsp = async (): Promise<void> => {
-      await transport.setPlaybackDsp(clamped);
+      try {
+        await transport.setPlaybackDsp(clamped);
+      } catch (error) {
+        if (wasHydrated && seq === dspSyncSeq && targetTrackId !== null) {
+          hydratedDspTrackId = targetTrackId;
+        }
+        throw error;
+      }
       if (seq === dspSyncSeq && targetTrackId !== null) {
         hydratedDspTrackId = targetTrackId;
       }
@@ -1156,15 +1165,22 @@
     if (!isTrackReady && !transport.speedRamp.enabled) {
       return;
     }
+    const targetTrackId = activeTrack?.id ?? null;
+    const seq = dspSyncSeq;
     rampSyncSeq += 1;
-    if (transport.speedRamp.enabled) {
-      await transport.setSpeedRamp({ enabled: false });
-      return;
+    const snapshot = transport.speedRamp.enabled
+      ? await transport.setSpeedRamp({ enabled: false })
+      : await transport.setSpeedRamp({
+          enabled: true,
+          config: effectiveTrackSpeedRampConfig(activeTrack),
+        });
+    if (
+      targetTrackId !== null &&
+      snapshot.track_id === activeTrack?.id &&
+      seq === dspSyncSeq
+    ) {
+      hydratedDspTrackId = targetTrackId;
     }
-    await transport.setSpeedRamp({
-      enabled: true,
-      config: effectiveTrackSpeedRampConfig(activeTrack),
-    });
   }
 
   async function handleUpdateSpeedRampConfig(

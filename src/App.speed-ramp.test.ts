@@ -697,4 +697,45 @@ describe('App Speed Ramp trainer and status bar loop readout', () => {
       expect(tempoReadout()).toBe('90% · 101 BPM');
     });
   });
+
+  it('still updates the Tempo readout to start_ratio when arming Speed Ramp after a rejected manual DSP edit', async () => {
+    const t1 = await mountWithTrack({
+      loopBounds: { start_ms: 10_000, end_ms: 40_000 },
+    });
+    apiMocks.updateTrackDsp.mockResolvedValue({
+      ...t1,
+      tempo_ratio: 0.95,
+    });
+    const tempoReadout = () =>
+      target
+        .querySelector<HTMLButtonElement>(
+          'button[role="spinbutton"][aria-label="Tempo percentage"]',
+        )
+        ?.textContent?.trim();
+
+    await vi.waitFor(() => {
+      expect(apiMocks.setPlaybackDsp).toHaveBeenCalled();
+    });
+    apiMocks.setPlaybackDsp.mockRejectedValueOnce({
+      code: 'audio_output',
+      message: 'Failed to apply tempo',
+    });
+
+    target.querySelector<HTMLButtonElement>('#tempo-down')!.click();
+    flushSync();
+
+    await vi.waitFor(() => {
+      expect(
+        target.querySelector('.error-strip[role="status"]')?.textContent,
+      ).toContain('Failed to apply tempo');
+    });
+
+    target.querySelector<HTMLButtonElement>('#trainer-toggle-btn')!.click();
+    flushSync();
+
+    await vi.waitFor(() => {
+      expect(tempoReadout()).toBe('70% · 78 BPM');
+      expect(target.querySelector('#tempo-reset')).not.toBeNull();
+    });
+  });
 });

@@ -378,4 +378,28 @@ describe('PreviewSession', () => {
     session.selectTrack(otherTrack.id);
     expect(session.tempoRatio).toBe(otherTrack.tempo_ratio ?? 1);
   });
+
+  it('keeps live tempoRatio unchanged when editing Speed Ramp config while disarmed or updating DSP on a non-active track', () => {
+    const { session } = setupLoopPreviewSession();
+    const activeTrackId = session.activeTrack!.id;
+    const otherTrack = Object.values(session.tracksBySongId)
+      .flat()
+      .find((t) => t.id !== activeTrackId)!;
+
+    session.setSpeedRampEnabled(false);
+    const heldLiveTempo = session.tempoRatio;
+
+    session.updateSpeedRampConfig({
+      ...session.speedRamp.config,
+      start_ratio: 0.85,
+    });
+    expect(session.tempoRatio).toBe(heldLiveTempo);
+
+    session.setTrackDsp(otherTrack.id, {
+      tempo_ratio: 0.9,
+      pitch_semitones: 0,
+      fine_tune_cents: 0,
+    });
+    expect(session.tempoRatio).toBe(heldLiveTempo);
+  });
 });
