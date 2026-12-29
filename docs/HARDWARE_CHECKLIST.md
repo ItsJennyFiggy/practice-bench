@@ -87,7 +87,7 @@ Launch the packaged app (`PracticeBench.app` on macOS, the NSIS/MSI install or `
 
 ### Input, Visual & UI Feel
 
-- [ ] Verify the macOS **overlay titlebar** renders cleanly with hidden window title and unobstructed window controls, and confirm the window enforces minimum bounds (`960×640`).
+- [ ] Verify the macOS **overlay titlebar** renders cleanly with hidden window title and unobstructed window controls, and confirm the window enforces minimum bounds (`1120×640`).
 - [ ] Test real Finder **drag-and-drop routing**:
   - [ ] Drop onto the **empty library** → imports as new song(s).
   - [ ] Drop onto the **open song stage** → adds as new version(s) of the active song.
@@ -97,7 +97,7 @@ Launch the packaged app (`PracticeBench.app` on macOS, the NSIS/MSI install or `
 - [ ] Click **Reveal in Finder** from a version action menu (left rail or stage header) and confirm Finder opens with the source audio file selected.
 - [ ] Switch between **Dark Studio** and **Warm Paper Light** in **Settings → Appearance** and confirm instant waveform theme switching with clean contrast.
 - [ ] Quit and relaunch the app and confirm the chosen theme (**Settings → Appearance**) and default **Track** / **Metronome & cues** volumes (**Settings → Practice defaults**) persist on startup.
-- [ ] Navigate **Settings** tabs and confirm modal layout, spacing, and keyboard focus feel clean across window sizes (including near `960×640`).
+- [ ] Navigate **Settings** tabs and confirm modal layout, spacing, and keyboard focus feel clean across window sizes (including near `1120×640`).
 
 ### Optional: NAS Offline Recovery & JSON Backup
 
@@ -118,7 +118,7 @@ Run `npm run test:e2e:tauri` on the target OS first to verify the compiled deskt
 - [ ] **Automated binary E2E:** run `npm run test:e2e:tauri` on Windows and confirm all 4 core journeys pass against the compiled `.exe`.
 - [ ] **Audio output switching (WASAPI):** play a track, switch between speakers/headphones and a USB Audio interface in **Volume & output**, and verify clean rerouting without buffer underruns or stale sample-rate readouts; verify behavior when changing the Windows default playback device while **System default** is selected.
 - [ ] **USB MIDI hot-plug & disconnect (WinMM):** bind a key, chord, and sustain pedal in MIDI Map Mode, trigger actions in normal mode, unplug and replug the USB MIDI controller, verify port recovery (via polling/refresh), and confirm the **Disconnect** latch stays disconnected until a port is explicitly reselected.
-- [ ] **Native WebView2 pointer & focus:** verify Pointer Events track dragging (reordering versions and dragging tracks onto another song in the left rail), wheel-zoom and overview panning on the waveform, keyboard `:focus-visible` outlines, Escape-to-close popovers/modals, minimum window bounds (`960×640`), and **Reveal in Explorer**.
+- [ ] **Native WebView2 pointer & focus:** verify Pointer Events track dragging (reordering versions and dragging tracks onto another song in the left rail), wheel-zoom and overview panning on the waveform, keyboard `:focus-visible` outlines, Escape-to-close popovers/modals, minimum window bounds (`1120×640`), and **Reveal in Explorer**.
 - [ ] **Tempo/Pitch DSP & A–B Loops / Speed Ramp:** perform an ears-on listening pass at `0.75x`, `1.25x`, and transposed pitch (`±2` semitones), and run a multi-step **Speed Ramp** inside an **A–B** loop with **Count-in** and **Gap** modes to confirm steady timing on WASAPI.
 
 ### Linux (WebKitGTK / ALSA-PipeWire / ALSA-MIDI)
@@ -126,5 +126,5 @@ Run `npm run test:e2e:tauri` on the target OS first to verify the compiled deskt
 - [ ] **Automated binary E2E:** run `npm run test:e2e:tauri` on Linux and confirm all 4 core journeys pass against the compiled binary.
 - [ ] **Audio output switching (PipeWire / PulseAudio / ALSA):** play a track, switch audio output sinks/devices in **Volume & output**, and verify clean audio routing and sample-rate reporting across built-in and USB Audio outputs.
 - [ ] **USB MIDI hot-plug & disconnect (ALSA Sequencer):** connect a class-compliant USB MIDI controller, bind a key, chord, and pedal in MIDI Map Mode, unplug and replug the controller to confirm port list reconciliation and reconnection, and verify the explicit **Disconnect** latch holds until a port is reselected.
-- [ ] **Native WebKitGTK pointer & focus:** verify Pointer Events track dragging (reordering and moving versions across songs), wheel-zoom and overview panning on the waveform, keyboard `:focus-visible` outlines, modal/popover focus trapping and Escape handling, minimum window bounds (`960×640`), and file-manager reveal.
+- [ ] **Native WebKitGTK pointer & focus:** verify Pointer Events track dragging (reordering and moving versions across songs), wheel-zoom and overview panning on the waveform, keyboard `:focus-visible` outlines, modal/popover focus trapping and Escape handling, minimum window bounds (`1120×640`), and file-manager reveal.
 - [ ] **Tempo/Pitch DSP & A–B Loops / Speed Ramp:** perform an ears-on listening pass across tempo/pitch changes and run an **A–B** loop with **Speed Ramp** (**Immediate**, **Gap**, and **Count-in** modes) to confirm glitch-free playback and click alignment on PipeWire/ALSA.

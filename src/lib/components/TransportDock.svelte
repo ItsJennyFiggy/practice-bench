@@ -1005,6 +1005,8 @@
   }
 
   .transport-bar {
+    container-type: inline-size;
+    container-name: transport-bar;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1446,7 +1448,7 @@
     opacity: 1;
   }
 
-  @media (max-width: 1180px) {
+  @container transport-bar (max-width: 1010px) {
     .encoder-label {
       position: absolute;
       width: 1px;
@@ -1691,7 +1693,7 @@
     font-size: var(--text-keycap-size);
   }
 
-  @media (max-width: 1060px) {
+  @container transport-bar (max-width: 976px) {
     .ramp-toggle-btn {
       padding: 0 6px;
     }

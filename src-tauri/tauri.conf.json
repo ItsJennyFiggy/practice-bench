@@ -16,7 +16,7 @@
         "title": "PracticeBench",
         "width": 1280,
         "height": 800,
-        "minWidth": 960,
+        "minWidth": 1120,
         "minHeight": 640,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true

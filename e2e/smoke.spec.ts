@@ -311,3 +311,78 @@ test('when clicking tempo increment twice at a fixed cursor position, steps temp
   const afterSecondBox = await tempoUp.boundingBox();
   expect(afterSecondBox?.x).toBe(initialBox!.x);
 });
+
+test('at minimum window width with worst-case transport readouts, controls fit without clipping with sidebar open or closed', async ({
+  page,
+}) => {
+  const MIN_WIDTH = 1120;
+  const { song, track } = seedSongWithTrack({
+    track: {
+      default_bpm: 120,
+      tempo_ratio: 1.5,
+      pitch_semitones: 12,
+      fine_tune_cents: -50,
+      loop_start_ms: 10_000,
+      loop_end_ms: 30_000,
+      loop_repeat_mode: 'seamless',
+      loop_gap_ms: 1500,
+      loop_count_in_beats: 4,
+      ramp_start_ratio: 0.7,
+      ramp_target_ratio: 1.0,
+      ramp_step_ratio: 0.05,
+      ramp_repeats_per_step: 2,
+      ramp_bump_mode: 'count_in',
+      ramp_completion_mode: 'hold_tempo',
+    },
+  });
+  await installTauriMock(page, {
+    songs: [song],
+    tracks: [track],
+  });
+  await page.setViewportSize({ width: MIN_WIDTH, height: 640 });
+  await page.goto('/');
+
+  await page.locator('#trainer-toggle-btn').click();
+  await expect(page.locator('.ramp-toggle-btn.is-active')).toBeVisible();
+  await expect(page.locator('#pitch-readout')).toHaveText('+12 st · -50¢');
+  await expect(
+    page.getByRole('spinbutton', { name: 'Tempo percentage' }),
+  ).toHaveText('70% · 84 BPM');
+  await expect(page.locator('#trainer-toggle-btn')).toContainText('1/14');
+
+  const sidebarToggle = page.getByRole('button', { name: 'Toggle sidebar' });
+  await expect(sidebarToggle).toHaveAttribute('aria-pressed', 'true');
+
+  const measureBar = () =>
+    page.evaluate(() => {
+      const bar = document.querySelector('.transport-bar') as HTMLElement;
+      const settings = document.querySelector('#settings-btn') as HTMLElement;
+      const rampLabel = document.querySelector(
+        '.ramp-toggle-label',
+      ) as HTMLElement;
+      return {
+        scrollWidth: bar.scrollWidth,
+        clientWidth: bar.clientWidth,
+        settingsRight: settings.getBoundingClientRect().right,
+        rampLabelWidth: rampLabel.getBoundingClientRect().width,
+      };
+    });
+
+  // Sidebar open: labels compact cleanly and right edge stays inside viewport.
+  const openMetrics = await measureBar();
+  expect(openMetrics.scrollWidth).toBeLessThanOrEqual(openMetrics.clientWidth);
+  expect(openMetrics.settingsRight).toBeLessThanOrEqual(MIN_WIDTH);
+  expect(openMetrics.rampLabelWidth).toBeLessThanOrEqual(1);
+
+  // Sidebar closed: transport bar widens, Speed Ramp label returns, no overflow.
+  await sidebarToggle.click();
+  await expect(sidebarToggle).toHaveAttribute('aria-pressed', 'false');
+  await expect
+    .poll(async () => (await measureBar()).rampLabelWidth)
+    .toBeGreaterThan(20);
+  const closedMetrics = await measureBar();
+  expect(closedMetrics.scrollWidth).toBeLessThanOrEqual(
+    closedMetrics.clientWidth,
+  );
+  expect(closedMetrics.settingsRight).toBeLessThanOrEqual(MIN_WIDTH);
+});
