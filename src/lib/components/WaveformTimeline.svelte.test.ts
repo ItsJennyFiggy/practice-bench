@@ -7,6 +7,7 @@ import {
   applyContinuousZoom,
   computeViewportWindow,
   PINCH_ZOOM_SENSITIVITY,
+  WHEEL_ZOOM_SENSITIVITY,
 } from '../waveform-math';
 import WaveformTimeline from './WaveformTimeline.svelte';
 
@@ -173,7 +174,7 @@ describe('WaveformTimeline', () => {
     );
   });
 
-  it('zooms smoothly on small trackpad and ctrl/meta pinch wheel deltas without a dead-zone accumulator', () => {
+  it('zooms immediately on small trackpad pinch deltas in pan mode and reverses cleanly', () => {
     const { stage } = mountTimeline({ wheelMode: 'pan' });
     const readTicks = () =>
       Array.from(target.querySelectorAll<HTMLElement>('.ruler-tick')).map(
@@ -182,7 +183,6 @@ describe('WaveformTimeline', () => {
 
     const initialTicks = readTicks();
 
-    // Ctrl/meta pinch always zooms immediately even when plain vertical scroll is set to pan.
     const pinchEv = dispatchWheel(stage, { deltaY: -15, ctrlKey: true });
     expect(pinchEv.defaultPrevented).toBe(true);
     const afterPinch = readTicks();
@@ -191,74 +191,239 @@ describe('WaveformTimeline', () => {
     // Zooming out by the opposite delta returns cleanly to full track bounds.
     dispatchWheel(stage, { deltaY: 15, ctrlKey: true });
     expect(readTicks()).toEqual(initialTicks);
-
-    // Meta + wheel also zooms even when plain vertical scroll is set to pan.
-    const metaEv = dispatchWheel(stage, { deltaY: -15, metaKey: true });
-    expect(metaEv.defaultPrevented).toBe(true);
-    expect(readTicks()).not.toEqual(initialTicks);
   });
 
-  it.each([
-    { label: 'ctrl+wheel pinch', init: { ctrlKey: true } },
-    { label: 'meta+wheel pinch', init: { metaKey: true } },
-  ])(
-    'zooms faster on $label than plain wheel for equal deltaY while leaving plain wheel unchanged',
-    ({ init }) => {
-      const readTicks = () =>
-        Array.from(target.querySelectorAll<HTMLElement>('.ruler-tick')).map(
-          (el) => el.textContent?.trim(),
-        );
-      const toSpanMs = (ticks: (string | undefined)[]) => {
-        const parse = (label: string) => {
-          const [mm, rest] = label.split(':');
-          return Number(mm) * 60_000 + Number(rest) * 1_000;
-        };
-        return parse(ticks[ticks.length - 1]!) - parse(ticks[0]!);
+  it('zooms faster on trackpad pinch than plain wheel for equal deltaY', () => {
+    const readTicks = () =>
+      Array.from(target.querySelectorAll<HTMLElement>('.ruler-tick')).map(
+        (el) => el.textContent?.trim(),
+      );
+    const toSpanMs = (ticks: (string | undefined)[]) => {
+      const parse = (label: string) => {
+        const [mm, rest] = label.split(':');
+        return Number(mm) * 60_000 + Number(rest) * 1_000;
       };
+      return parse(ticks[ticks.length - 1]!) - parse(ticks[0]!);
+    };
 
-      const { stage: wheelStage } = mountTimeline();
-      const wheelEv = dispatchWheel(wheelStage, {
-        clientX: 500,
-        deltaY: -100,
-      });
-      expect(wheelEv.defaultPrevented).toBe(true);
-      const wheelZoom = applyContinuousZoom(1, -100, 32);
-      const wheelWindow = computeViewportWindow(200_000, wheelZoom, 100_000);
-      const wheelTicks = readTicks();
-      expect(wheelTicks[0]).toBe(
-        formatTimecode(Math.round(wheelWindow.startMs)),
-      );
-      expect(wheelTicks[wheelTicks.length - 1]).toBe(
-        formatTimecode(Math.round(wheelWindow.endMs)),
-      );
+    const { stage: wheelStage } = mountTimeline();
+    const wheelEv = dispatchWheel(wheelStage, {
+      clientX: 500,
+      deltaY: -40,
+    });
+    expect(wheelEv.defaultPrevented).toBe(true);
+    const wheelZoom = applyContinuousZoom(1, -40, 32, WHEEL_ZOOM_SENSITIVITY);
+    const wheelWindow = computeViewportWindow(200_000, wheelZoom, 100_000);
+    const wheelTicks = readTicks();
+    expect(wheelTicks[0]).toBe(formatTimecode(Math.round(wheelWindow.startMs)));
+    expect(wheelTicks[wheelTicks.length - 1]).toBe(
+      formatTimecode(Math.round(wheelWindow.endMs)),
+    );
 
-      unmount(mounted!);
-      mounted = null;
+    unmount(mounted!);
+    mounted = null;
 
-      const { stage: pinchStage } = mountTimeline();
-      const pinchEv = dispatchWheel(pinchStage, {
-        clientX: 500,
-        deltaY: -100,
-        ...init,
-      });
-      expect(pinchEv.defaultPrevented).toBe(true);
-      const pinchZoom = applyContinuousZoom(
-        1,
-        -100,
-        32,
-        PINCH_ZOOM_SENSITIVITY,
+    const { stage: pinchStage } = mountTimeline();
+    const pinchEv = dispatchWheel(pinchStage, {
+      clientX: 500,
+      deltaY: -40,
+      ctrlKey: true,
+    });
+    expect(pinchEv.defaultPrevented).toBe(true);
+    const pinchZoom = applyContinuousZoom(1, -40, 32, PINCH_ZOOM_SENSITIVITY);
+    const pinchWindow = computeViewportWindow(200_000, pinchZoom, 100_000);
+    const pinchTicks = readTicks();
+    expect(pinchTicks[0]).toBe(formatTimecode(Math.round(pinchWindow.startMs)));
+    expect(pinchTicks[pinchTicks.length - 1]).toBe(
+      formatTimecode(Math.round(pinchWindow.endMs)),
+    );
+    expect(toSpanMs(pinchTicks)).toBeLessThan(toSpanMs(wheelTicks));
+  });
+
+  it('in pan mode, routes Cmd+scroll to standard wheel zoom sensitivity rather than pinch speed', () => {
+    const readTicks = () =>
+      Array.from(target.querySelectorAll<HTMLElement>('.ruler-tick')).map(
+        (el) => el.textContent?.trim(),
       );
-      const pinchWindow = computeViewportWindow(200_000, pinchZoom, 100_000);
-      const pinchTicks = readTicks();
-      expect(pinchTicks[0]).toBe(
-        formatTimecode(Math.round(pinchWindow.startMs)),
+    const toSpanMs = (ticks: (string | undefined)[]) => {
+      const parse = (label: string) => {
+        const [mm, rest] = label.split(':');
+        return Number(mm) * 60_000 + Number(rest) * 1_000;
+      };
+      return parse(ticks[ticks.length - 1]!) - parse(ticks[0]!);
+    };
+
+    const { stage: cmdStage } = mountTimeline({ wheelMode: 'pan' });
+    const cmdEv = dispatchWheel(cmdStage, {
+      clientX: 500,
+      deltaY: -40,
+      metaKey: true,
+    });
+    expect(cmdEv.defaultPrevented).toBe(true);
+    const cmdZoom = applyContinuousZoom(1, -40, 32, WHEEL_ZOOM_SENSITIVITY);
+    const cmdWindow = computeViewportWindow(200_000, cmdZoom, 100_000);
+    const cmdTicks = readTicks();
+    expect(cmdTicks[0]).toBe(formatTimecode(Math.round(cmdWindow.startMs)));
+    expect(cmdTicks[cmdTicks.length - 1]).toBe(
+      formatTimecode(Math.round(cmdWindow.endMs)),
+    );
+
+    unmount(mounted!);
+    mounted = null;
+
+    const { stage: pinchStage } = mountTimeline({ wheelMode: 'pan' });
+    const pinchEv = dispatchWheel(pinchStage, {
+      clientX: 500,
+      deltaY: -40,
+      ctrlKey: true,
+    });
+    expect(pinchEv.defaultPrevented).toBe(true);
+    const pinchTicks = readTicks();
+    expect(toSpanMs(cmdTicks)).toBeGreaterThan(toSpanMs(pinchTicks));
+  });
+
+  it('in zoom mode, routes Cmd+scroll to pan while keeping plain scroll at wheel zoom speed and trackpad pinch at pinch speed', () => {
+    const readTicks = () =>
+      Array.from(target.querySelectorAll<HTMLElement>('.ruler-tick')).map(
+        (el) => el.textContent?.trim(),
       );
-      expect(pinchTicks[pinchTicks.length - 1]).toBe(
-        formatTimecode(Math.round(pinchWindow.endMs)),
-      );
-      expect(toSpanMs(pinchTicks)).toBeLessThan(toSpanMs(wheelTicks));
-    },
-  );
+    const toSpanMs = (ticks: (string | undefined)[]) => {
+      const parse = (label: string) => {
+        const [mm, rest] = label.split(':');
+        return Number(mm) * 60_000 + Number(rest) * 1_000;
+      };
+      return parse(ticks[ticks.length - 1]!) - parse(ticks[0]!);
+    };
+
+    const { stage } = mountTimeline({ positionMs: 0, wheelMode: 'zoom' });
+    const zoomInBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Zoom in waveform"]',
+    )!;
+    zoomInBtn.click();
+    flushSync();
+
+    const zoomedWindow = computeViewportWindow(200_000, 1.5, 0);
+    const zoomedSpan = zoomedWindow.endMs - zoomedWindow.startMs;
+    const beforePanTicks = readTicks();
+    expect(beforePanTicks[0]).toBe('00:00.0');
+
+    // Cmd + scroll pans the zoomed viewport without changing the zoom span.
+    const cmdEv = dispatchWheel(stage, {
+      clientX: 500,
+      deltaY: 150,
+      metaKey: true,
+    });
+    expect(cmdEv.defaultPrevented).toBe(true);
+    const pannedCenter =
+      (zoomedWindow.startMs + zoomedWindow.endMs) / 2 +
+      (150 / 1000) * zoomedSpan;
+    const pannedWindow = computeViewportWindow(200_000, 1.5, pannedCenter);
+    const afterCmdTicks = readTicks();
+    expect(afterCmdTicks[0]).toBe(
+      formatTimecode(Math.round(pannedWindow.startMs)),
+    );
+    expect(afterCmdTicks[afterCmdTicks.length - 1]).toBe(
+      formatTimecode(Math.round(pannedWindow.endMs)),
+    );
+    expect(toSpanMs(afterCmdTicks)).toBe(toSpanMs(beforePanTicks));
+
+    // Plain vertical scroll zooms at standard wheel sensitivity.
+    const focalMs = Math.round(
+      pannedWindow.startMs + 0.5 * (pannedWindow.endMs - pannedWindow.startMs),
+    );
+    const wheelEv = dispatchWheel(stage, {
+      clientX: 500,
+      deltaY: -40,
+    });
+    expect(wheelEv.defaultPrevented).toBe(true);
+    const afterWheelZoom = applyContinuousZoom(
+      1.5,
+      -40,
+      32,
+      WHEEL_ZOOM_SENSITIVITY,
+    );
+    const afterWheelSpan = computeViewportWindow(
+      200_000,
+      afterWheelZoom,
+      pannedCenter,
+    );
+    const afterWheelCenter = anchorZoomCenter(
+      focalMs,
+      pannedWindow.startMs,
+      pannedWindow.endMs,
+      afterWheelSpan.endMs - afterWheelSpan.startMs,
+      200_000,
+    );
+    const afterWheelWindow = computeViewportWindow(
+      200_000,
+      afterWheelZoom,
+      afterWheelCenter,
+    );
+    const afterWheelTicks = readTicks();
+    expect(afterWheelTicks[0]).toBe(
+      formatTimecode(Math.round(afterWheelWindow.startMs)),
+    );
+    expect(afterWheelTicks[afterWheelTicks.length - 1]).toBe(
+      formatTimecode(Math.round(afterWheelWindow.endMs)),
+    );
+
+    // Trackpad pinch zooms at the faster pinch sensitivity from the same baseline.
+    unmount(mounted!);
+    mounted = null;
+
+    const { stage: pinchStage } = mountTimeline({
+      positionMs: 0,
+      wheelMode: 'zoom',
+    });
+    const pinchZoomInBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="Zoom in waveform"]',
+    )!;
+    pinchZoomInBtn.click();
+    flushSync();
+    dispatchWheel(pinchStage, {
+      clientX: 500,
+      deltaY: 150,
+      metaKey: true,
+    });
+
+    const pinchEv = dispatchWheel(pinchStage, {
+      clientX: 500,
+      deltaY: -40,
+      ctrlKey: true,
+    });
+    expect(pinchEv.defaultPrevented).toBe(true);
+    const afterPinchZoom = applyContinuousZoom(
+      1.5,
+      -40,
+      32,
+      PINCH_ZOOM_SENSITIVITY,
+    );
+    const afterPinchSpan = computeViewportWindow(
+      200_000,
+      afterPinchZoom,
+      pannedCenter,
+    );
+    const afterPinchCenter = anchorZoomCenter(
+      focalMs,
+      pannedWindow.startMs,
+      pannedWindow.endMs,
+      afterPinchSpan.endMs - afterPinchSpan.startMs,
+      200_000,
+    );
+    const afterPinchWindow = computeViewportWindow(
+      200_000,
+      afterPinchZoom,
+      afterPinchCenter,
+    );
+    const afterPinchTicks = readTicks();
+    expect(afterPinchTicks[0]).toBe(
+      formatTimecode(Math.round(afterPinchWindow.startMs)),
+    );
+    expect(afterPinchTicks[afterPinchTicks.length - 1]).toBe(
+      formatTimecode(Math.round(afterPinchWindow.endMs)),
+    );
+    expect(toSpanMs(afterPinchTicks)).toBeLessThan(toSpanMs(afterWheelTicks));
+  });
 
   it('keeps the pointer timestamp fixed beneath the cursor when pinch-zooming', () => {
     const { stage } = mountTimeline();
@@ -266,12 +431,12 @@ describe('WaveformTimeline', () => {
     // Cursor at x = 250px on a 1000px stage -> 25% of 200,000ms = 50,000ms.
     const pinchEv = dispatchWheel(stage, {
       clientX: 250,
-      deltaY: -100,
+      deltaY: -40,
       ctrlKey: true,
     });
 
     expect(pinchEv.defaultPrevented).toBe(true);
-    const nextZoom = applyContinuousZoom(1, -100, 32, PINCH_ZOOM_SENSITIVITY);
+    const nextZoom = applyContinuousZoom(1, -40, 32, PINCH_ZOOM_SENSITIVITY);
     const spanMs = 200_000 / nextZoom;
     const expectedStart = 50_000 - 0.25 * spanMs;
     const expectedEnd = expectedStart + spanMs;
@@ -302,15 +467,17 @@ describe('WaveformTimeline', () => {
       );
 
     // Pinching out at 1x stays clamped to full track bounds.
-    dispatchWheel(stage, { clientX: 500, deltaY: 200, ctrlKey: true });
+    dispatchWheel(stage, { clientX: 500, deltaY: 35, ctrlKey: true });
     expect(readTicks()[0]).toBe('00:00.0');
     expect(readTicks()[readTicks().length - 1]).toBe('03:20.0');
     expect(zoomOutBtn.disabled).toBe(true);
     expect(fitBtn.disabled).toBe(true);
     expect(zoomInBtn.disabled).toBe(false);
 
-    // A large pinch in hits maxZoom (32x) without overshooting.
-    dispatchWheel(stage, { clientX: 500, deltaY: -400, ctrlKey: true });
+    // Repeated realistic trackpad pinches hit maxZoom (32x) without overshooting.
+    for (let i = 0; i < 8; i += 1) {
+      dispatchWheel(stage, { clientX: 500, deltaY: -35, ctrlKey: true });
+    }
     const maxWindow = computeViewportWindow(200_000, 32, 100_000);
     const maxTicks = readTicks();
     expect(maxTicks[0]).toBe(formatTimecode(Math.round(maxWindow.startMs)));
@@ -322,7 +489,7 @@ describe('WaveformTimeline', () => {
     expect(fitBtn.disabled).toBe(false);
 
     // Further pinch-in events remain clamped at the exact maxZoom window.
-    dispatchWheel(stage, { clientX: 500, deltaY: -400, ctrlKey: true });
+    dispatchWheel(stage, { clientX: 500, deltaY: -35.5, ctrlKey: true });
     expect(readTicks()).toEqual(maxTicks);
   });
 

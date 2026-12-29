@@ -12,9 +12,8 @@
     effectiveMaxZoom,
     getVisibleCheckpoints,
     msToX,
-    normalizeWheelDelta,
     paintWaveformCanvas,
-    PINCH_ZOOM_SENSITIVITY,
+    resolveWaveformWheelAction,
     xToMs,
     zoomStep,
   } from '../waveform-math';
@@ -283,43 +282,27 @@
     if (safeDurationMs <= 0) {
       return;
     }
-    const normX = normalizeWheelDelta(event.deltaX, event.deltaMode);
-    const normY = normalizeWheelDelta(event.deltaY, event.deltaMode);
-    if (normX === 0 && normY === 0) {
+    const action = resolveWaveformWheelAction(event, wheelMode);
+    if (action.kind === 'none') {
       return;
     }
     event.preventDefault();
 
-    const isPinchOrModZoom = event.ctrlKey || event.metaKey;
-    if (isPinchOrModZoom) {
-      if (normY !== 0) {
-        const focalMs = clientXToStageMs(event.clientX);
-        applyZoomFactor(
-          applyContinuousZoom(
-            zoomFactor,
-            normY,
-            maxZoom,
-            PINCH_ZOOM_SENSITIVITY,
-          ),
-          focalMs,
-        );
-      }
-      return;
-    }
-
-    const isHorizontalDominant = Math.abs(normX) > Math.abs(normY);
-    if (isHorizontalDominant || (event.shiftKey && normY !== 0)) {
-      panViewportByPixels(isHorizontalDominant ? normX : normY);
-      return;
-    }
-
-    if (wheelMode === 'pan') {
-      panViewportByPixels(normY);
+    if (action.kind === 'pan') {
+      panViewportByPixels(action.deltaPx);
       return;
     }
 
     const focalMs = clientXToStageMs(event.clientX);
-    applyZoomFactor(applyContinuousZoom(zoomFactor, normY, maxZoom), focalMs);
+    applyZoomFactor(
+      applyContinuousZoom(
+        zoomFactor,
+        action.deltaPx,
+        maxZoom,
+        action.sensitivity,
+      ),
+      focalMs,
+    );
   }
 
   function handleOverviewSeek(ms: number): void {

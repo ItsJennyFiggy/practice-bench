@@ -12,10 +12,15 @@ import {
   middleTruncatePath,
   msToX,
   normalizeWheelDelta,
+  PINCH_ZOOM_SENSITIVITY,
   renderWaveformBars,
+  resolveWaveformWheelAction,
   WHEEL_LINE_PX,
   WHEEL_PAGE_PX,
+  WHEEL_ZOOM_SENSITIVITY,
   MAX_WHEEL_DELTA_PX,
+  type WaveformWheelAction,
+  type WaveformWheelInput,
   xToMs,
   zoomStep,
 } from './waveform-math';
@@ -329,5 +334,283 @@ describe('waveform math helpers', () => {
       5,
     );
     expect(drawnX[2]).toBeCloseTo(expectedX, 5);
+  });
+});
+
+describe('resolveWaveformWheelAction', () => {
+  const wheelMatrix: Array<{
+    name: string;
+    input: WaveformWheelInput;
+    expected: Record<'pan' | 'zoom', WaveformWheelAction>;
+  }> = [
+    {
+      name: 'small trackpad pinch',
+      input: { deltaX: 0, deltaY: -12, deltaMode: 0, ctrlKey: true },
+      expected: {
+        pan: {
+          kind: 'zoom',
+          deltaPx: -12,
+          sensitivity: PINCH_ZOOM_SENSITIVITY,
+        },
+        zoom: {
+          kind: 'zoom',
+          deltaPx: -12,
+          sensitivity: PINCH_ZOOM_SENSITIVITY,
+        },
+      },
+    },
+    {
+      name: 'boundary integer trackpad pinch (-49)',
+      input: { deltaX: 0, deltaY: -49, deltaMode: 0, ctrlKey: true },
+      expected: {
+        pan: {
+          kind: 'zoom',
+          deltaPx: -49,
+          sensitivity: PINCH_ZOOM_SENSITIVITY,
+        },
+        zoom: {
+          kind: 'zoom',
+          deltaPx: -49,
+          sensitivity: PINCH_ZOOM_SENSITIVITY,
+        },
+      },
+    },
+    {
+      name: 'fractional trackpad pinch',
+      input: { deltaX: 0, deltaY: -4.5, deltaMode: 0, ctrlKey: true },
+      expected: {
+        pan: {
+          kind: 'zoom',
+          deltaPx: -4.5,
+          sensitivity: PINCH_ZOOM_SENSITIVITY,
+        },
+        zoom: {
+          kind: 'zoom',
+          deltaPx: -4.5,
+          sensitivity: PINCH_ZOOM_SENSITIVITY,
+        },
+      },
+    },
+    {
+      name: 'fast non-integer trackpad pinch',
+      input: { deltaX: 0, deltaY: -55.5, deltaMode: 0, ctrlKey: true },
+      expected: {
+        pan: {
+          kind: 'zoom',
+          deltaPx: -55.5,
+          sensitivity: PINCH_ZOOM_SENSITIVITY,
+        },
+        zoom: {
+          kind: 'zoom',
+          deltaPx: -55.5,
+          sensitivity: PINCH_ZOOM_SENSITIVITY,
+        },
+      },
+    },
+    {
+      name: 'trackpad pinch with slight horizontal drift',
+      input: { deltaX: 20, deltaY: -12, deltaMode: 0, ctrlKey: true },
+      expected: {
+        pan: {
+          kind: 'zoom',
+          deltaPx: -12,
+          sensitivity: PINCH_ZOOM_SENSITIVITY,
+        },
+        zoom: {
+          kind: 'zoom',
+          deltaPx: -12,
+          sensitivity: PINCH_ZOOM_SENSITIVITY,
+        },
+      },
+    },
+    {
+      name: 'Cmd + trackpad scroll',
+      input: { deltaX: 0, deltaY: -12, deltaMode: 0, metaKey: true },
+      expected: {
+        pan: {
+          kind: 'zoom',
+          deltaPx: -12,
+          sensitivity: WHEEL_ZOOM_SENSITIVITY,
+        },
+        zoom: { kind: 'pan', deltaPx: -12 },
+      },
+    },
+    {
+      name: 'Cmd + mouse wheel (pixel mode)',
+      input: { deltaX: 0, deltaY: -120, deltaMode: 0, metaKey: true },
+      expected: {
+        pan: {
+          kind: 'zoom',
+          deltaPx: -120,
+          sensitivity: WHEEL_ZOOM_SENSITIVITY,
+        },
+        zoom: { kind: 'pan', deltaPx: -120 },
+      },
+    },
+    {
+      name: 'Cmd + mouse wheel (line mode)',
+      input: { deltaX: 0, deltaY: -3, deltaMode: 1, metaKey: true },
+      expected: {
+        pan: {
+          kind: 'zoom',
+          deltaPx: -3 * WHEEL_LINE_PX,
+          sensitivity: WHEEL_ZOOM_SENSITIVITY,
+        },
+        zoom: { kind: 'pan', deltaPx: -3 * WHEEL_LINE_PX },
+      },
+    },
+    {
+      name: 'discrete Ctrl + mouse wheel (line mode)',
+      input: { deltaX: 0, deltaY: -3, deltaMode: 1, ctrlKey: true },
+      expected: {
+        pan: {
+          kind: 'zoom',
+          deltaPx: -3 * WHEEL_LINE_PX,
+          sensitivity: WHEEL_ZOOM_SENSITIVITY,
+        },
+        zoom: { kind: 'pan', deltaPx: -3 * WHEEL_LINE_PX },
+      },
+    },
+    {
+      name: 'discrete Ctrl + mouse wheel (pixel mode -50 boundary)',
+      input: { deltaX: 0, deltaY: -50, deltaMode: 0, ctrlKey: true },
+      expected: {
+        pan: {
+          kind: 'zoom',
+          deltaPx: -50,
+          sensitivity: WHEEL_ZOOM_SENSITIVITY,
+        },
+        zoom: { kind: 'pan', deltaPx: -50 },
+      },
+    },
+    {
+      name: 'discrete Ctrl + mouse wheel (pixel mode)',
+      input: { deltaX: 0, deltaY: -120, deltaMode: 0, ctrlKey: true },
+      expected: {
+        pan: {
+          kind: 'zoom',
+          deltaPx: -120,
+          sensitivity: WHEEL_ZOOM_SENSITIVITY,
+        },
+        zoom: { kind: 'pan', deltaPx: -120 },
+      },
+    },
+    {
+      name: 'Ctrl + Cmd + vertical scroll',
+      input: {
+        deltaX: 0,
+        deltaY: -12,
+        deltaMode: 0,
+        ctrlKey: true,
+        metaKey: true,
+      },
+      expected: {
+        pan: {
+          kind: 'zoom',
+          deltaPx: -12,
+          sensitivity: WHEEL_ZOOM_SENSITIVITY,
+        },
+        zoom: { kind: 'pan', deltaPx: -12 },
+      },
+    },
+    {
+      name: 'plain vertical scroll',
+      input: { deltaX: 0, deltaY: -100, deltaMode: 0 },
+      expected: {
+        pan: { kind: 'pan', deltaPx: -100 },
+        zoom: {
+          kind: 'zoom',
+          deltaPx: -100,
+          sensitivity: WHEEL_ZOOM_SENSITIVITY,
+        },
+      },
+    },
+    {
+      name: 'Shift + vertical scroll',
+      input: { deltaX: 0, deltaY: 120, deltaMode: 0, shiftKey: true },
+      expected: {
+        pan: { kind: 'pan', deltaPx: 120 },
+        zoom: { kind: 'pan', deltaPx: 120 },
+      },
+    },
+    {
+      name: 'Ctrl + Shift + small pixel scroll',
+      input: {
+        deltaX: 0,
+        deltaY: 12,
+        deltaMode: 0,
+        ctrlKey: true,
+        shiftKey: true,
+      },
+      expected: {
+        pan: { kind: 'pan', deltaPx: 12 },
+        zoom: { kind: 'pan', deltaPx: 12 },
+      },
+    },
+    {
+      name: 'Ctrl + Shift + fractional pixel scroll',
+      input: {
+        deltaX: 0,
+        deltaY: -4.5,
+        deltaMode: 0,
+        ctrlKey: true,
+        shiftKey: true,
+      },
+      expected: {
+        pan: { kind: 'pan', deltaPx: -4.5 },
+        zoom: { kind: 'pan', deltaPx: -4.5 },
+      },
+    },
+    {
+      name: 'horizontal swipe',
+      input: { deltaX: 48, deltaY: 10, deltaMode: 0 },
+      expected: {
+        pan: { kind: 'pan', deltaPx: 48 },
+        zoom: { kind: 'pan', deltaPx: 48 },
+      },
+    },
+    {
+      name: 'horizontal swipe while holding Ctrl',
+      input: { deltaX: 20, deltaY: 0, deltaMode: 0, ctrlKey: true },
+      expected: {
+        pan: { kind: 'pan', deltaPx: 20 },
+        zoom: { kind: 'pan', deltaPx: 20 },
+      },
+    },
+    {
+      name: 'zero delta',
+      input: { deltaX: 0, deltaY: 0, deltaMode: 0, ctrlKey: true },
+      expected: {
+        pan: { kind: 'none' },
+        zoom: { kind: 'none' },
+      },
+    },
+    {
+      name: 'non-finite delta',
+      input: {
+        deltaX: Number.NaN,
+        deltaY: Number.POSITIVE_INFINITY,
+        deltaMode: 0,
+        ctrlKey: true,
+      },
+      expected: {
+        pan: { kind: 'none' },
+        zoom: { kind: 'none' },
+      },
+    },
+  ];
+
+  const modes: Array<'pan' | 'zoom'> = ['pan', 'zoom'];
+  const cases = modes.flatMap((mode) =>
+    wheelMatrix.map((entry) => ({
+      mode,
+      name: entry.name,
+      input: entry.input,
+      expected: entry.expected[mode],
+    })),
+  );
+
+  it.each(cases)('routes $name in $mode mode', ({ mode, input, expected }) => {
+    expect(resolveWaveformWheelAction(input, mode)).toEqual(expected);
   });
 });

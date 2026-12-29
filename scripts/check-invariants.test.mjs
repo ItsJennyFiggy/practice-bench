@@ -214,4 +214,39 @@ describe('checkInvariants', () => {
       },
     );
   });
+
+  it('flags ctrlKey || metaKey and metaKey || ctrlKey in WheelEvent and onwheel handlers while allowing KeyboardEvent handlers', () => {
+    withTempRepo(
+      {
+        'src/lib/keyboard-shortcuts.ts':
+          'export function handleKey(event: KeyboardEvent) {\n  if (event.metaKey || event.ctrlKey) return true;\n  return false;\n}',
+        'src/lib/overload-ok.ts':
+          'export interface Handlers { onWheel(event: WheelEvent): void; }\nexport function handleKey(event: KeyboardEvent) {\n  if (event.ctrlKey || event.metaKey) return true;\n  return false;\n}\nexport function onWheel(event: WheelEvent): void;\nexport function onOtherKey(event: KeyboardEvent) {\n  if (event.metaKey || event.ctrlKey) return true;\n  return false;\n}',
+        'src/lib/wheel-ok.ts':
+          'export function handleWheel(event: WheelEvent) {\n  // Avoid event.ctrlKey || event.metaKey here.\n  if (event.ctrlKey && !event.metaKey) return "pinch";\n  return "other";\n}',
+        'src/lib/wheel-bad.ts':
+          'export function handleWheel(event: WheelEvent): void {\n  if (event.ctrlKey || event.metaKey) zoom();\n}\nexport const inline = (e: WheelEvent) => e.metaKey || e.ctrlKey;\nexport function withPrefix(id: string, event: WheelEvent): void {\n  if (event.ctrlKey || event.shiftKey || event.metaKey) zoom(id);\n}\nel.addEventListener("wheel", (e) => { if (e.ctrlKey || e.metaKey) zoom(); });',
+        'src/lib/Wheel.svelte':
+          '<script lang="ts">\n  function onStageWheel(event: WheelEvent): void {\n    const mod = event.metaKey || event.ctrlKey;\n    if (mod) zoom();\n  }\n</script>\n<div onwheel={(e) => { if (e.ctrlKey || e.metaKey) zoom(); }}></div>\n<div onwheel={(e) => e.ctrlKey || e.metaKey}></div>\n',
+        'src/lib/wheel-helper.test.ts':
+          'export function testWheel(event: WheelEvent) { return event.ctrlKey || event.metaKey; }',
+      },
+      (dir) => {
+        const hits = checkInvariants(dir);
+        assert.deepEqual(
+          hits.map((h) => [h.file, h.line, h.rule]),
+          [
+            ['src/lib/wheel-bad.ts', 2, 'no-wheel-ctrl-meta-conflation'],
+            ['src/lib/wheel-bad.ts', 4, 'no-wheel-ctrl-meta-conflation'],
+            ['src/lib/wheel-bad.ts', 6, 'no-wheel-ctrl-meta-conflation'],
+            ['src/lib/wheel-bad.ts', 8, 'no-wheel-ctrl-meta-conflation'],
+            ['src/lib/Wheel.svelte', 3, 'no-wheel-ctrl-meta-conflation'],
+            ['src/lib/Wheel.svelte', 7, 'no-wheel-ctrl-meta-conflation'],
+            ['src/lib/Wheel.svelte', 8, 'no-wheel-ctrl-meta-conflation'],
+          ],
+        );
+        assert.match(formatViolation(hits[0]), /resolveWaveformWheelAction/);
+      },
+    );
+  });
 });
