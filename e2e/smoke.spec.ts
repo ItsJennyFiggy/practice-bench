@@ -1,6 +1,15 @@
+import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
 import type { Song, Track } from '../src/lib/api';
 import { installTauriMock } from './tauri-mock';
+
+const TAURI_CONFIG = JSON.parse(
+  fs.readFileSync(
+    new URL('../src-tauri/tauri.conf.json', import.meta.url),
+    'utf8',
+  ),
+) as { app: { windows: Array<{ minWidth: number }> } };
+const MIN_WINDOW_WIDTH = TAURI_CONFIG.app.windows[0].minWidth;
 
 function seedSongWithTrack(overrides?: {
   song?: Partial<Song>;
@@ -315,7 +324,6 @@ test('when clicking tempo increment twice at a fixed cursor position, steps temp
 test('at minimum window width with worst-case transport readouts, controls fit without clipping with sidebar open or closed', async ({
   page,
 }) => {
-  const MIN_WIDTH = 1120;
   const { song, track } = seedSongWithTrack({
     track: {
       default_bpm: 120,
@@ -339,8 +347,9 @@ test('at minimum window width with worst-case transport readouts, controls fit w
     songs: [song],
     tracks: [track],
   });
-  await page.setViewportSize({ width: MIN_WIDTH, height: 640 });
+  await page.setViewportSize({ width: MIN_WINDOW_WIDTH, height: 640 });
   await page.goto('/');
+  await page.evaluate(() => document.fonts.ready);
 
   await page.locator('#trainer-toggle-btn').click();
   await expect(page.locator('.ramp-toggle-btn.is-active')).toBeVisible();
@@ -357,6 +366,87 @@ test('at minimum window width with worst-case transport readouts, controls fit w
     page.evaluate(() => {
       const bar = document.querySelector('.transport-bar') as HTMLElement;
       const settings = document.querySelector('#settings-btn') as HTMLElement;
+      const encLabel = document.querySelector('.encoder-label') as HTMLElement;
+      const rampLabel = document.querySelector(
+        '.ramp-toggle-label',
+      ) as HTMLElement;
+      return {
+        scrollWidth: bar.scrollWidth,
+        clientWidth: bar.clientWidth,
+        settingsRight: settings.getBoundingClientRect().right,
+        encLabelWidth: encLabel.getBoundingClientRect().width,
+        rampLabelWidth: rampLabel.getBoundingClientRect().width,
+      };
+    });
+
+  // Sidebar open at minWidth: labels compact cleanly and right edge stays inside viewport.
+  const openMetrics = await measureBar();
+  expect(openMetrics.scrollWidth).toBeLessThanOrEqual(openMetrics.clientWidth);
+  expect(openMetrics.settingsRight).toBeLessThanOrEqual(MIN_WINDOW_WIDTH);
+  expect(openMetrics.rampLabelWidth).toBeLessThanOrEqual(1);
+
+  // Sidebar closed at minWidth: still no overflow (Speed Ramp stays compacted while fine-tune cents are active).
+  await sidebarToggle.click();
+  await expect(sidebarToggle).toHaveAttribute('aria-pressed', 'false');
+  const closedMetrics = await measureBar();
+  expect(closedMetrics.scrollWidth).toBeLessThanOrEqual(
+    closedMetrics.clientWidth,
+  );
+  expect(closedMetrics.settingsRight).toBeLessThanOrEqual(MIN_WINDOW_WIDTH);
+  expect(closedMetrics.rampLabelWidth).toBeLessThanOrEqual(1);
+
+  // Default 1280×800 with sidebar open and wide readouts: encoder labels remain visible while ramp label compacts to prevent overflow.
+  await sidebarToggle.click();
+  await expect(sidebarToggle).toHaveAttribute('aria-pressed', 'true');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect
+    .poll(async () => (await measureBar()).encLabelWidth)
+    .toBeGreaterThan(20);
+  const wideOpenMetrics = await measureBar();
+  expect(wideOpenMetrics.scrollWidth).toBeLessThanOrEqual(
+    wideOpenMetrics.clientWidth,
+  );
+  expect(wideOpenMetrics.settingsRight).toBeLessThanOrEqual(1280);
+  expect(wideOpenMetrics.rampLabelWidth).toBeLessThanOrEqual(1);
+});
+
+test('at minimum window width without fine-tune cents, collapsing the sidebar reveals the Speed Ramp label without overflow', async ({
+  page,
+}) => {
+  const { song, track } = seedSongWithTrack({
+    track: {
+      default_bpm: 120,
+      tempo_ratio: 1.5,
+      pitch_semitones: 12,
+      fine_tune_cents: 0,
+      loop_start_ms: 10_000,
+      loop_end_ms: 30_000,
+      loop_repeat_mode: 'seamless',
+      loop_gap_ms: 1500,
+      loop_count_in_beats: 4,
+      ramp_start_ratio: 0.7,
+      ramp_target_ratio: 1.0,
+      ramp_step_ratio: 0.05,
+      ramp_repeats_per_step: 2,
+      ramp_bump_mode: 'count_in',
+      ramp_completion_mode: 'hold_tempo',
+    },
+  });
+  await installTauriMock(page, {
+    songs: [song],
+    tracks: [track],
+  });
+  await page.setViewportSize({ width: MIN_WINDOW_WIDTH, height: 640 });
+  await page.goto('/');
+  await page.evaluate(() => document.fonts.ready);
+
+  await page.locator('#trainer-toggle-btn').click();
+  await expect(page.locator('.ramp-toggle-btn.is-active')).toBeVisible();
+
+  const measureBar = () =>
+    page.evaluate(() => {
+      const bar = document.querySelector('.transport-bar') as HTMLElement;
+      const settings = document.querySelector('#settings-btn') as HTMLElement;
       const rampLabel = document.querySelector(
         '.ramp-toggle-label',
       ) as HTMLElement;
@@ -368,15 +458,12 @@ test('at minimum window width with worst-case transport readouts, controls fit w
       };
     });
 
-  // Sidebar open: labels compact cleanly and right edge stays inside viewport.
   const openMetrics = await measureBar();
   expect(openMetrics.scrollWidth).toBeLessThanOrEqual(openMetrics.clientWidth);
-  expect(openMetrics.settingsRight).toBeLessThanOrEqual(MIN_WIDTH);
+  expect(openMetrics.settingsRight).toBeLessThanOrEqual(MIN_WINDOW_WIDTH);
   expect(openMetrics.rampLabelWidth).toBeLessThanOrEqual(1);
 
-  // Sidebar closed: transport bar widens, Speed Ramp label returns, no overflow.
-  await sidebarToggle.click();
-  await expect(sidebarToggle).toHaveAttribute('aria-pressed', 'false');
+  await page.getByRole('button', { name: 'Toggle sidebar' }).click();
   await expect
     .poll(async () => (await measureBar()).rampLabelWidth)
     .toBeGreaterThan(20);
@@ -384,5 +471,5 @@ test('at minimum window width with worst-case transport readouts, controls fit w
   expect(closedMetrics.scrollWidth).toBeLessThanOrEqual(
     closedMetrics.clientWidth,
   );
-  expect(closedMetrics.settingsRight).toBeLessThanOrEqual(MIN_WIDTH);
+  expect(closedMetrics.settingsRight).toBeLessThanOrEqual(MIN_WINDOW_WIDTH);
 });

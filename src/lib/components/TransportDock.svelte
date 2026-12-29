@@ -199,6 +199,9 @@
   );
   let tempoModified = $derived(!isDefaultTempoRatio(effectiveTempoRatio));
   let hasTempoBpm = $derived(hasTrack && validBpm(baseBpm) !== null);
+  let hasWideReadouts = $derived(
+    hasTrack && hasTempoBpm && effectiveFineTuneCents !== 0 && speedRampActive,
+  );
   let pitchModified = $derived(
     !isDefaultPitch(effectivePitchSemitones, effectiveFineTuneCents),
   );
@@ -505,6 +508,7 @@
 
   <header
     class="transport-bar"
+    class:has-wide-readouts={hasWideReadouts}
     data-tauri-drag-region
     aria-label="Transport controls"
   >
@@ -1699,6 +1703,26 @@
     }
 
     .ramp-toggle-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
+  }
+
+  /* Compact the right-side ramp label when Tempo BPM, non-zero fine-tune cents,
+   * and Speed Ramp are all shown so encoder controls and the pitch popover caret stay stationary. */
+  @container transport-bar (max-width: 1048px) {
+    .transport-bar.has-wide-readouts .ramp-toggle-btn {
+      padding: 0 6px;
+    }
+
+    .transport-bar.has-wide-readouts .ramp-toggle-label {
       position: absolute;
       width: 1px;
       height: 1px;
