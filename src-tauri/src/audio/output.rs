@@ -344,6 +344,18 @@ impl PlaybackRenderer {
             return Ok(());
         }
 
+        let (resolved_bounds, resolved_config, dsp) =
+            self.resolve_speed_ramp_arm(config, auto_bounds)?;
+        self.set_playback_dsp(dsp)?;
+        self.arm_speed_ramp_state(resolved_bounds, resolved_config);
+        Ok(())
+    }
+
+    pub(crate) fn resolve_speed_ramp_arm(
+        &self,
+        config: Option<SpeedRampConfig>,
+        auto_bounds: Option<LoopBounds>,
+    ) -> Result<(LoopBounds, SpeedRampConfig, PlaybackDspParams), AudioError> {
         let duration_ms = self
             .track
             .as_ref()
@@ -362,24 +374,28 @@ impl PlaybackRenderer {
         };
         let resolved_config = config.unwrap_or_else(|| self.speed_ramp.config());
         resolved_config.validate()?;
-
         let mut dsp = self.dsp_params;
         dsp.tempo_ratio = resolved_config.start_ratio;
-        self.set_playback_dsp(dsp)?;
+        Ok((resolved_bounds, resolved_config, dsp))
+    }
 
-        self.loop_bounds = Some(resolved_bounds);
-        self.loop_enabled = true;
-        self.loop_free_past_end = false;
-        self.speed_ramp.arm(resolved_config);
-        self.loop_transition = LoopTransition::None;
-        let end_frame = ms_to_frame(
-            i64::try_from(resolved_bounds.end_ms).unwrap_or(i64::MAX),
+    pub(crate) fn is_at_or_past_ms(&self, target_ms: u64) -> bool {
+        let target_frame = ms_to_frame(
+            i64::try_from(target_ms).unwrap_or(i64::MAX),
             self.output_sample_rate,
         );
-        if self.source_frame_pos >= (end_frame as f64) - POSITION_EPSILON {
-            self.seek_ms(i64::try_from(resolved_bounds.start_ms).unwrap_or(i64::MAX));
+        self.source_frame_pos >= (target_frame as f64) - POSITION_EPSILON
+    }
+
+    pub(crate) fn arm_speed_ramp_state(&mut self, bounds: LoopBounds, config: SpeedRampConfig) {
+        self.loop_bounds = Some(bounds);
+        self.loop_enabled = true;
+        self.loop_free_past_end = false;
+        self.speed_ramp.arm(config);
+        self.loop_transition = LoopTransition::None;
+        if self.is_at_or_past_ms(bounds.end_ms) {
+            self.seek_ms(i64::try_from(bounds.start_ms).unwrap_or(i64::MAX));
         }
-        Ok(())
     }
 
     /// Updates tempo/pitch DSP parameters live with click-free raised-cosine crossfades across
@@ -427,7 +443,8 @@ impl PlaybackRenderer {
                         });
                     }
                 } else {
-                    // Pre-prime off the RT audio thread and crossfade smoothly from bypass to DSP.
+                    // Direct caller path (unit tests, paused transitions, or bounded fallback);
+                    // live PlaybackSession callers prime off-lock via prepare/commit instead.
                     self.source_frame_pos = self.source_frame_pos.max(0.0);
                     self.stretcher.reset();
                     self.stretcher_primed = false;
@@ -475,7 +492,9 @@ impl PlaybackRenderer {
                 // Live DSP -> DSP parameter change: update STFT transpose/tempo in place without reset.
                 self.stretcher.set_params(params)?;
             }
-            (true, true) => {}
+            (true, true) => {
+                unreachable!("bypass has a single parameter state and params != self.dsp_params")
+            }
         }
         Ok(())
     }
@@ -2688,6 +2707,10 @@ mod tests {
 
         let mut warmup = vec![0.0_f32; 4_800 * 2];
         renderer.render_interleaved(&mut warmup);
+        assert!(
+            rms(&warmup[warmup.len() - 480 * 2..]) > 0.2,
+            "positive control: warmup audio before seek must be audible"
+        );
 
         let DspTransitionPlan::NeedsOffLockPrime(req_seek) = renderer
             .prepare_live_dsp_transition(pitch_params(2))

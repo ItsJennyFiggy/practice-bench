@@ -225,6 +225,11 @@ impl PlaybackSession {
         &mut self,
         params: PlaybackDspParams,
     ) -> Result<TransportSnapshot, AudioError> {
+        self.apply_playback_dsp_off_lock(params)?;
+        self.snapshot()
+    }
+
+    fn apply_playback_dsp_off_lock(&mut self, params: PlaybackDspParams) -> Result<(), AudioError> {
         const MAX_OFF_LOCK_ATTEMPTS: usize = 4;
         const MAX_CATCH_UP_PASSES: usize = 4;
 
@@ -235,7 +240,7 @@ impl PlaybackSession {
                 guard.prepare_live_dsp_transition(params)?
             };
             let DspTransitionPlan::NeedsOffLockPrime(req) = plan else {
-                return self.snapshot();
+                return Ok(());
             };
 
             let staging = match self.staging_stretcher.as_mut() {
@@ -253,7 +258,7 @@ impl PlaybackSession {
                     guard.commit_primed_dsp_transition(&req, staging, primed_pos, feed_cursor)
                 };
                 match outcome {
-                    DspCommitResult::Committed => return self.snapshot(),
+                    DspCommitResult::Committed => return Ok(()),
                     DspCommitResult::CatchUp { live_pos }
                         if catch_up_pass < MAX_CATCH_UP_PASSES =>
                     {
@@ -271,11 +276,8 @@ impl PlaybackSession {
         }
 
         // Bounded fallback if rapid concurrent state churn prevented an off-lock commit.
-        {
-            let mut guard = self.lock_renderer()?;
-            guard.set_playback_dsp(params)?;
-        }
-        self.snapshot()
+        let mut guard = self.lock_renderer()?;
+        guard.set_playback_dsp(params)
     }
 
     pub fn set_loop_bounds(
@@ -339,7 +341,7 @@ impl PlaybackSession {
         let Some(transport) = self.transport.as_ref() else {
             return Err(AudioError::InvalidInput("no track loaded"));
         };
-        {
+        let (resolved_bounds, resolved_config, target_dsp, bpm) = {
             let mut guard = self.lock_renderer()?;
             let auto_bounds = if guard.loop_bounds().is_none() {
                 Some(auto_snap_loop_bounds(
@@ -350,15 +352,24 @@ impl PlaybackSession {
             } else {
                 None
             };
-            guard.set_speed_ramp(true, config, auto_bounds)?;
-            if let Some(bounds) = guard.loop_bounds() {
-                let bpm = resolve_loop_bpm(
-                    bounds.start_ms,
-                    transport.track_default_bpm(),
-                    transport.checkpoints(),
-                );
-                guard.set_loop_bpm(bpm);
+            let (bounds, cfg, dsp) = guard.resolve_speed_ramp_arm(config, auto_bounds)?;
+            let bpm = resolve_loop_bpm(
+                bounds.start_ms,
+                transport.track_default_bpm(),
+                transport.checkpoints(),
+            );
+            if guard.is_at_or_past_ms(bounds.end_ms) {
+                guard.seek_ms(i64::try_from(bounds.start_ms).unwrap_or(i64::MAX));
             }
+            (bounds, cfg, dsp, bpm)
+        };
+
+        self.apply_playback_dsp_off_lock(target_dsp)?;
+
+        {
+            let mut guard = self.lock_renderer()?;
+            guard.arm_speed_ramp_state(resolved_bounds, resolved_config);
+            guard.set_loop_bpm(bpm);
         }
         self.snapshot()
     }
@@ -481,6 +492,61 @@ mod tests {
         }
     }
 
+    fn max_stereo_step(interleaved: &[f32]) -> f32 {
+        let mut max_step = 0.0_f32;
+        for frame in 1..(interleaved.len() / 2) {
+            for ch in 0..2 {
+                let delta = (interleaved[frame * 2 + ch] - interleaved[(frame - 1) * 2 + ch]).abs();
+                max_step = max_step.max(delta);
+            }
+        }
+        max_step
+    }
+
+    /// Simulates CPAL's real-time output callback: fills silence on `try_lock()` contention
+    /// so any mutex-hold dropout shows up directly as a step discontinuity in the output stream.
+    fn spawn_live_callback_thread(
+        renderer: Arc<Mutex<PlaybackRenderer>>,
+    ) -> (
+        Arc<AtomicBool>,
+        Arc<AtomicUsize>,
+        thread::JoinHandle<Vec<f32>>,
+    ) {
+        let stop = Arc::new(AtomicBool::new(false));
+        let rendered_chunks = Arc::new(AtomicUsize::new(0));
+        let cb_stop = Arc::clone(&stop);
+        let cb_chunks = Arc::clone(&rendered_chunks);
+        let handle = thread::spawn(move || {
+            let mut buf = vec![0.0_f32; 512 * 2];
+            let mut output = Vec::new();
+            while !cb_stop.load(Ordering::Acquire) {
+                if let Ok(mut guard) = renderer.try_lock() {
+                    guard.render_interleaved(&mut buf);
+                } else {
+                    buf.fill(0.0);
+                }
+                output.extend_from_slice(&buf);
+                cb_chunks.fetch_add(1, Ordering::Release);
+                thread::sleep(Duration::from_millis(5));
+            }
+            output
+        });
+        (stop, rendered_chunks, handle)
+    }
+
+    fn wait_for_chunks(rendered_chunks: &AtomicUsize, min_chunks: usize) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while rendered_chunks.load(Ordering::Acquire) < min_chunks
+            && std::time::Instant::now() < deadline
+        {
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(
+            rendered_chunks.load(Ordering::Acquire) >= min_chunks,
+            "timed out waiting for live callback thread to render {min_chunks} chunks"
+        );
+    }
+
     #[test]
     fn set_playback_dsp_primes_off_lock_and_crossfades_smoothly_under_live_callbacks() {
         let sr = 48_000_u32;
@@ -498,38 +564,8 @@ mod tests {
             .render_interleaved(&mut warmup);
         assert_eq!(renderer.lock().expect("lock").stretcher_prime_count(), 0);
 
-        // Drive live 512-frame callbacks on a background thread while switching 0 -> +1 -> 0 -> +2 st.
-        let stop = Arc::new(AtomicBool::new(false));
-        let rendered_chunks = Arc::new(AtomicUsize::new(0));
-        let cb_renderer = Arc::clone(&renderer);
-        let cb_stop = Arc::clone(&stop);
-        let cb_chunks = Arc::clone(&rendered_chunks);
-        let rt_thread = thread::spawn(move || {
-            let mut buf = vec![0.0_f32; 512 * 2];
-            let mut output = Vec::new();
-            while !cb_stop.load(Ordering::Acquire) {
-                if let Ok(mut guard) = cb_renderer.try_lock() {
-                    guard.render_interleaved(&mut buf);
-                    output.extend_from_slice(&buf);
-                    cb_chunks.fetch_add(1, Ordering::Release);
-                }
-                thread::sleep(Duration::from_millis(2));
-            }
-            output
-        });
-
-        let wait_for_chunks = |min_chunks: usize| {
-            let deadline = std::time::Instant::now() + Duration::from_secs(2);
-            while rendered_chunks.load(Ordering::Acquire) < min_chunks
-                && std::time::Instant::now() < deadline
-            {
-                thread::sleep(Duration::from_millis(1));
-            }
-            assert!(
-                rendered_chunks.load(Ordering::Acquire) >= min_chunks,
-                "timed out waiting for live callback thread to render {min_chunks} chunks"
-            );
-        };
+        let (stop, rendered_chunks, rt_thread) = spawn_live_callback_thread(Arc::clone(&renderer));
+        wait_for_chunks(&rendered_chunks, 2);
 
         let snap1 = session
             .set_playback_dsp(PlaybackDspParams {
@@ -540,14 +576,14 @@ mod tests {
             .expect("0 -> +1 st");
         assert_eq!(snap1.pitch_semitones, 1);
         let after_1 = rendered_chunks.load(Ordering::Acquire);
-        wait_for_chunks(after_1 + 3);
+        wait_for_chunks(&rendered_chunks, after_1 + 3);
 
         let snap2 = session
             .set_playback_dsp(PlaybackDspParams::default())
             .expect("+1 -> 0 st");
         assert_eq!(snap2.pitch_semitones, 0);
         let after_2 = rendered_chunks.load(Ordering::Acquire);
-        wait_for_chunks(after_2 + 3);
+        wait_for_chunks(&rendered_chunks, after_2 + 3);
 
         // Second Bypass -> DSP reuses the session's staging stretcher cleanly.
         let snap3 = session
@@ -559,7 +595,7 @@ mod tests {
             .expect("0 -> +2 st");
         assert_eq!(snap3.pitch_semitones, 2);
         let after_3 = rendered_chunks.load(Ordering::Acquire);
-        wait_for_chunks(after_3 + 3);
+        wait_for_chunks(&rendered_chunks, after_3 + 3);
 
         stop.store(true, Ordering::Release);
         let recorded = rt_thread.join().expect("join rt thread");
@@ -569,17 +605,62 @@ mod tests {
         assert!(renderer.lock().expect("lock").stretcher_prime_count() >= 2);
         assert!(recorded.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
 
-        // Verify no sample-to-sample step pop occurred across all live transitions.
-        let mut max_step = 0.0_f32;
-        for frame in 1..(recorded.len() / 2) {
-            for ch in 0..2 {
-                let delta = (recorded[frame * 2 + ch] - recorded[(frame - 1) * 2 + ch]).abs();
-                max_step = max_step.max(delta);
-            }
-        }
+        let max_step = max_stereo_step(&recorded);
         assert!(
             max_step < 0.09,
             "unexpected discontinuity across off-lock session transitions: max_step={max_step:.5}"
+        );
+    }
+
+    #[test]
+    fn set_speed_ramp_primes_off_lock_and_crossfades_smoothly_under_live_callbacks() {
+        let sr = 48_000_u32;
+        let mut session = PlaybackSession::new(sr, 2).expect("session");
+        session
+            .load_decoded_track("t1".to_string(), stereo_sine_track(sr, 6), None, vec![], 8)
+            .expect("load");
+        session.set_loop_bounds(0, 5_000).expect("bounds");
+        session.set_playing(true).expect("play");
+
+        let renderer = session.renderer();
+        let mut warmup = vec![0.0_f32; 4_096 * 2];
+        renderer
+            .lock()
+            .expect("lock")
+            .render_interleaved(&mut warmup);
+        assert_eq!(renderer.lock().expect("lock").stretcher_prime_count(), 0);
+
+        let (stop, rendered_chunks, rt_thread) = spawn_live_callback_thread(Arc::clone(&renderer));
+        wait_for_chunks(&rendered_chunks, 2);
+
+        let snap = session
+            .set_speed_ramp(
+                true,
+                Some(SpeedRampConfig {
+                    start_ratio: 0.70,
+                    target_ratio: 1.0,
+                    step_ratio: 0.10,
+                    repeats_per_step: 1,
+                    ..SpeedRampConfig::default()
+                }),
+            )
+            .expect("arm speed ramp from live bypass");
+        assert!(snap.speed_ramp.enabled);
+        assert!((snap.tempo_ratio - 0.70).abs() < 1e-6);
+        let after_arm = rendered_chunks.load(Ordering::Acquire);
+        wait_for_chunks(&rendered_chunks, after_arm + 3);
+
+        stop.store(true, Ordering::Release);
+        let recorded = rt_thread.join().expect("join rt thread");
+
+        assert!(session.staging_stretcher.is_some());
+        assert_eq!(renderer.lock().expect("lock").stretcher_prime_count(), 1);
+        assert!(recorded.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+
+        let max_step = max_stereo_step(&recorded);
+        assert!(
+            max_step < 0.09,
+            "unexpected discontinuity arming Speed Ramp off-lock: max_step={max_step:.5}"
         );
     }
 }
