@@ -813,7 +813,7 @@ fn renderer_and_stretcher_reject_invalid_sample_rate_or_channel_counts() {
 }
 
 #[test]
-fn bypass_dsp_transitions_apply_declick_ramp_and_live_dsp_updates_stay_continuous() {
+fn bypass_dsp_transitions_crossfade_smoothly_and_live_dsp_updates_stay_continuous() {
     let sr = 48_000_u32;
     let mut renderer = PlaybackRenderer::new(sr, 1).expect("renderer");
     renderer.load_track(sine_track(sr, 1, (sr * 3) as usize, 440.0, 0.7));
@@ -822,8 +822,9 @@ fn bypass_dsp_transitions_apply_declick_ramp_and_live_dsp_updates_stay_continuou
     // Warm up in bypass mode so gain reaches 1.0.
     let mut warmup = vec![0.0_f32; 480];
     renderer.render_interleaved(&mut warmup);
+    let bypass_steady_step = max_sample_step(&warmup[240..]);
 
-    // Bypass -> DSP triggers 5 ms declick ramp starting from silence.
+    // Bypass -> DSP crossfades smoothly from live bypass output without snapping to silence.
     renderer
         .set_playback_dsp(PlaybackDspParams {
             tempo_ratio: 0.75,
@@ -833,8 +834,17 @@ fn bypass_dsp_transitions_apply_declick_ramp_and_live_dsp_updates_stay_continuou
         .expect("enter dsp");
     let mut dsp_block = vec![0.0_f32; 12_000];
     renderer.render_interleaved(&mut dsp_block);
-    assert!(dsp_block[0].abs() < 1e-4);
+    let enter_boundary_jump = (dsp_block[0] - *warmup.last().expect("last warmup")).abs();
+    assert!(
+        enter_boundary_jump <= (bypass_steady_step * 2.0).max(0.08),
+        "discontinuous jump entering DSP: enter_boundary_jump={enter_boundary_jump:.4}, bypass_steady_step={bypass_steady_step:.4}"
+    );
+    assert!(
+        max_sample_step(&dsp_block[..1_024]) <= (bypass_steady_step * 2.5).max(0.1),
+        "discontinuous step during Bypass -> DSP crossfade"
+    );
     assert!(dsp_block.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+    assert!(rms(&dsp_block[..480]) > 0.15);
     assert!(rms(&dsp_block[8_000..]) > 0.15);
 
     // Live DSP -> DSP change updates parameters without resetting position or introducing a step pop.
@@ -864,14 +874,23 @@ fn bypass_dsp_transitions_apply_declick_ramp_and_live_dsp_updates_stay_continuou
         "discontinuous step during live DSP transition: transition_step={transition_step:.4}, steady_step={steady_step:.4}"
     );
 
-    // DSP -> Bypass triggers 5 ms declick ramp starting from silence.
+    // DSP -> Bypass crossfades smoothly back to bypass without snapping to silence.
     renderer
         .set_playback_dsp(PlaybackDspParams::default())
         .expect("return to bypass");
-    let mut back_to_bypass = vec![0.0_f32; 480];
+    let mut back_to_bypass = vec![0.0_f32; 960];
     renderer.render_interleaved(&mut back_to_bypass);
-    assert!(back_to_bypass[0].abs() < 1e-4);
-    assert!(rms(&back_to_bypass[240..]) > 0.2);
+    let exit_boundary_jump = (back_to_bypass[0] - *live_block.last().expect("last live")).abs();
+    assert!(
+        exit_boundary_jump <= (steady_step * 2.5).max(0.1),
+        "discontinuous jump returning to bypass: exit_boundary_jump={exit_boundary_jump:.4}, steady_step={steady_step:.4}"
+    );
+    assert!(
+        max_sample_step(&back_to_bypass) <= (steady_step * 2.5).max(0.1),
+        "discontinuous step during DSP -> Bypass crossfade"
+    );
+    assert!(rms(&back_to_bypass[..480]) > 0.15);
+    assert!(rms(&back_to_bypass[480..]) > 0.2);
 }
 
 fn channel_samples(interleaved: &[f32], channels: usize, ch: usize) -> Vec<f32> {

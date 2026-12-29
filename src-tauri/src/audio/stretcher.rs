@@ -336,3 +336,103 @@ fn with_out_slices(
     }
     f(&mut slices[..ch_count]);
 }
+
+#[cfg(test)]
+mod tests {
+    use std::f32::consts::TAU;
+
+    use super::*;
+
+    fn multi_harmonic_sample(sr: u32, frame: i64, ch: usize) -> f32 {
+        if frame < 0 {
+            return 0.0;
+        }
+        let t = frame as f32 / sr as f32;
+        let phase = (ch as f32) * 0.7;
+        0.45 * (TAU * 440.0 * t + phase).sin()
+            + 0.20 * (TAU * 880.0 * t + phase + 0.4).sin()
+            + 0.10 * (TAU * 1320.0 * t + phase + 1.1).sin()
+    }
+
+    #[test]
+    fn live_stereo_48khz_semitone_steps_produce_continuous_unclipped_output() {
+        let sr = 48_000_u32;
+        let chunk_frames = 512_usize;
+        let mut stretcher = AudioStretcher::new(sr, 2).expect("stretcher");
+        stretcher
+            .set_params(PlaybackDspParams {
+                tempo_ratio: 1.0,
+                pitch_semitones: 1,
+                fine_tune_cents: 0,
+            })
+            .expect("set +1 st");
+
+        let mut feed_cursor = stretcher.seek_prime_with(4_800.0, 1.0, |frame, ch| {
+            multi_harmonic_sample(sr, frame, ch)
+        });
+        let mut prev_sample = [0.0_f32; 2];
+        let mut steady_step = 0.0_f32;
+
+        // Warm up 8 chunks to establish steady-state slope.
+        for chunk_idx in 0..8 {
+            let start = feed_cursor;
+            stretcher.process_chunk(chunk_frames, chunk_frames, |offset, ch| {
+                multi_harmonic_sample(sr, start + offset as i64, ch)
+            });
+            feed_cursor += chunk_frames as i64;
+            for f in 0..chunk_frames {
+                for (ch, prev) in prev_sample.iter_mut().enumerate() {
+                    let s = stretcher.output_sample(f, ch);
+                    assert!(s.is_finite() && s.abs() <= 1.0);
+                    if chunk_idx > 0 || f > 0 {
+                        steady_step = steady_step.max((s - *prev).abs());
+                    }
+                    *prev = s;
+                }
+            }
+        }
+
+        // Step through +2 st -> -1 st -> +4 st live without resetting STFT state.
+        for next_semitones in [2, -1, 4] {
+            stretcher
+                .set_params(PlaybackDspParams {
+                    tempo_ratio: 1.0,
+                    pitch_semitones: next_semitones,
+                    fine_tune_cents: 0,
+                })
+                .expect("update semitones");
+
+            let mut max_step = 0.0_f32;
+            let mut sum_sq = 0.0_f64;
+            let mut count = 0_usize;
+            for _ in 0..10 {
+                let start = feed_cursor;
+                stretcher.process_chunk(chunk_frames, chunk_frames, |offset, ch| {
+                    multi_harmonic_sample(sr, start + offset as i64, ch)
+                });
+                feed_cursor += chunk_frames as i64;
+                for f in 0..chunk_frames {
+                    for (ch, prev) in prev_sample.iter_mut().enumerate() {
+                        let s = stretcher.output_sample(f, ch);
+                        assert!(s.is_finite() && s.abs() <= 1.0);
+                        max_step = max_step.max((s - *prev).abs());
+                        *prev = s;
+                        sum_sq += f64::from(s) * f64::from(s);
+                        count += 1;
+                    }
+                }
+            }
+
+            let rms = (sum_sq / count as f64).sqrt() as f32;
+            assert!(
+                rms > 0.15,
+                "semitones={next_semitones}: expected continuous non-silent output, got rms={rms:.4}"
+            );
+            let limit = steady_step * 1.8;
+            assert!(
+                max_step <= limit,
+                "semitones={next_semitones}: discontinuity max_step={max_step:.5} exceeded limit={limit:.5}"
+            );
+        }
+    }
+}
