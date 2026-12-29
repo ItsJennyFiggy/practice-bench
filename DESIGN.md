@@ -349,7 +349,7 @@ Functional accents are strictly partitioned so each workflow owns one semantic s
 | `surface-hover` | `#262A31` | `#E2DFD7` | Implemented | Row hover and selected list items | Distinct row shift |
 | `border-hairline` | `#1E2126` | `#E2DFD7` | Implemented | Subtle checkpoint row dividers and waveform zero-crossing line | Subtle divider |
 | `border-subtle` | `#2A2E37` | `#D5D1C8` | Implemented | Default `1px` structural pane dividers and interactive control outlines | Low-noise containment |
-| `border-strong` | `#3E4451` | `#A8A398` | Implemented | Popover, modal, and menu borders (plus popover caret); waveform beat grid planned | Overlay containment |
+| `border-strong` | `#3E4451` | `#A8A398` | Implemented | Popover, modal, and menu borders (plus popover caret), and modified Tempo/Pitch encoder wells; waveform beat grid planned | Overlay containment |
 | `border-control` | `#646D80` | `#767268` | Implemented | Higher-contrast borders on empty-state dropzone, `Configure MIDI`, and empty-library `Import audio` | `3.11:1` / `3.99:1` |
 | `ink-primary` | `#ECEEF2` | `#16181C` | Implemented | Primary titles, active timecode, BPM readouts | `13.90:1` / `14.77:1` (AAA) |
 | `ink-muted` | `#A0A7B5` | `#4D525E` | Implemented | Secondary labels, inactive versions, sub-copy | `6.68:1` / `6.50:1` (AA+) |

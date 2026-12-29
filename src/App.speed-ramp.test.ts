@@ -474,7 +474,7 @@ describe('App Speed Ramp trainer and status bar loop readout', () => {
     expect(snapshot.tempo_ratio).toBe(0.8);
   });
 
-  it('updates the transport Tempo readout to start_ratio and shows reset when arming Speed Ramp without mutating persisted track DSP', async () => {
+  it('updates the transport Tempo readout to start_ratio and enables reset when arming Speed Ramp without mutating persisted track DSP', async () => {
     await mountWithTrack({
       loopBounds: { start_ms: 10_000, end_ms: 40_000 },
     });
@@ -572,7 +572,7 @@ describe('App Speed Ramp trainer and status bar loop readout', () => {
     });
   });
 
-  it('keeps the live tempo readout and reset button after disarming Speed Ramp until reset restores 100%', async () => {
+  it('keeps the live tempo readout and enabled reset button after disarming Speed Ramp until reset restores 100%', async () => {
     const t1 = await mountWithTrack({
       loopBounds: { start_ms: 10_000, end_ms: 40_000 },
     });

@@ -157,6 +157,11 @@
     if (disabled || editing || event.button !== 0) {
       return;
     }
+    if (event.detail >= 2) {
+      // Holding the second click of a double-click past 180 ms must not let
+      // click 1's timer unmount the button before dblclick fires.
+      clearPendingEdit();
+    }
     // A new gesture disarms any stale trailing-click guard (a drag released
     // outside the button never produced a click to consume it).
     ignoreNextClick = false;
@@ -239,6 +244,7 @@
         return;
       }
       if (upEvent.detail >= 2) {
+        clearPendingEdit();
         return;
       }
       clearPendingEdit();

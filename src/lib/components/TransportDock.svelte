@@ -1348,8 +1348,7 @@
     border: 0;
     border-left: 1px solid var(--color-border-subtle);
     background: transparent;
-    color: var(--color-ink-primary);
-    opacity: 0.72;
+    color: color-mix(in srgb, var(--color-ink-primary) 72%, transparent);
     font-family: var(--font-mono);
     font-size: var(--text-body-md-size);
     line-height: 1;
@@ -1358,24 +1357,18 @@
     justify-content: center;
     cursor: pointer;
     transition:
-      opacity var(--motion-state-change),
+      color var(--motion-state-change),
       background-color var(--motion-state-change);
   }
 
   .encoder-reset-btn:hover:not(:disabled) {
-    opacity: 1;
     color: var(--color-ink-primary);
     background: var(--color-surface-hover);
   }
 
   .encoder-reset-btn:disabled {
     cursor: not-allowed;
-    color: var(--color-ink-subtle);
-    opacity: 0.4;
-  }
-
-  .encoder-group.is-dimmed .encoder-reset-btn:disabled {
-    opacity: 1;
+    color: color-mix(in srgb, var(--color-ink-subtle) 45%, transparent);
   }
 
   .encoder-readout-btn {
