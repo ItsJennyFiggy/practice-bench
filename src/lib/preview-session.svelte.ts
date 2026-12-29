@@ -448,13 +448,22 @@ export class PreviewSession {
       ...this.#state,
       loopBounds: null,
       loopEnabled: false,
+      speedRamp: buildSpeedRampSnapshot(this.#state.speedRamp.config, {
+        enabled: false,
+      }),
     };
   }
 
   setLoopEnabled(enabled: boolean): void {
+    const nextEnabled = enabled && this.#state.loopBounds !== null;
     this.#state = {
       ...this.#state,
-      loopEnabled: enabled && this.#state.loopBounds !== null,
+      loopEnabled: nextEnabled,
+      speedRamp: nextEnabled
+        ? this.#state.speedRamp
+        : buildSpeedRampSnapshot(this.#state.speedRamp.config, {
+            enabled: false,
+          }),
     };
   }
 
@@ -564,11 +573,26 @@ export class PreviewSession {
     this.#state = { ...this.#state, tracksBySongId: nextMap };
   }
 
+  #speedRampAfterSeek(targetMs: number): SpeedRampSnapshot {
+    if (
+      this.#state.loopEnabled &&
+      this.#state.loopBounds !== null &&
+      targetMs > this.#state.loopBounds.end_ms &&
+      this.#state.speedRamp.enabled
+    ) {
+      return buildSpeedRampSnapshot(this.#state.speedRamp.config, {
+        enabled: false,
+      });
+    }
+    return this.#state.speedRamp;
+  }
+
   selectCheckpoint(cp: Checkpoint): void {
     this.#state = {
       ...this.#state,
       activeCheckpointId: cp.id,
       positionMs: cp.timestamp_ms,
+      speedRamp: this.#speedRampAfterSeek(cp.timestamp_ms),
     };
   }
 
@@ -592,6 +616,7 @@ export class PreviewSession {
         ...this.#state,
         activeCheckpointId: target.id,
         positionMs: target.timestamp_ms,
+        speedRamp: this.#speedRampAfterSeek(target.timestamp_ms),
       };
     }
   }
@@ -601,7 +626,11 @@ export class PreviewSession {
   }
 
   seek(targetMs: number): void {
-    this.#state = { ...this.#state, positionMs: targetMs };
+    this.#state = {
+      ...this.#state,
+      positionMs: targetMs,
+      speedRamp: this.#speedRampAfterSeek(targetMs),
+    };
   }
 
   /**

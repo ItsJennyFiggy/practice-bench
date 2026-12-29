@@ -240,4 +240,106 @@ describe('PreviewSession', () => {
     expect(session.defaultTrackVolume).toBe(initialDefaultTrack);
     expect(session.defaultCueVolume).toBe(initialDefaultCue);
   });
+
+  function setupLoopPreviewSession() {
+    const session = createPreviewSession('workstation');
+    const sortedCps = [...session.checkpoints].sort(
+      (a, b) => a.timestamp_ms - b.timestamp_ms,
+    );
+    expect(sortedCps.length).toBeGreaterThanOrEqual(3);
+    const [beforeCp, insideCp, afterCp] = sortedCps;
+    const bounds = {
+      start_ms: insideCp.timestamp_ms,
+      end_ms: Math.min(insideCp.timestamp_ms + 5_000, afterCp.timestamp_ms - 1),
+    };
+    expect(beforeCp.timestamp_ms).toBeLessThan(bounds.start_ms);
+    expect(bounds.end_ms - bounds.start_ms).toBeGreaterThanOrEqual(500);
+    expect(afterCp.timestamp_ms).toBeGreaterThan(bounds.end_ms);
+    session.setLoopBounds(bounds.start_ms, bounds.end_ms);
+    session.setSpeedRampEnabled(true);
+    return { session, beforeCp, insideCp, afterCp, bounds };
+  }
+
+  it('keeps Loop A-B enabled and bounds intact across seeks and checkpoint jumps anywhere on the timeline', () => {
+    const { session, beforeCp, insideCp, afterCp, bounds } =
+      setupLoopPreviewSession();
+
+    for (const targetMs of [
+      beforeCp.timestamp_ms,
+      bounds.start_ms,
+      bounds.end_ms,
+      bounds.end_ms + 1,
+    ]) {
+      session.seek(targetMs);
+      expect(session.loopEnabled).toBe(true);
+      expect(session.loopBounds).toEqual(bounds);
+    }
+
+    for (const cp of [beforeCp, insideCp, afterCp]) {
+      session.selectCheckpoint(cp);
+      expect(session.loopEnabled).toBe(true);
+      expect(session.loopBounds).toEqual(bounds);
+    }
+
+    session.selectCheckpoint(insideCp);
+    for (const kind of ['restart', 'prev', 'next'] as const) {
+      session.transportNav(kind);
+      expect(session.loopEnabled).toBe(true);
+      expect(session.loopBounds).toEqual(bounds);
+    }
+  });
+
+  it('disarms Speed Ramp when seeking or jumping strictly past loop end while keeping it armed at or before loop end', () => {
+    const { session, beforeCp, insideCp, afterCp, bounds } =
+      setupLoopPreviewSession();
+    expect(session.speedRamp.enabled).toBe(true);
+
+    // Seeking or jumping at or before B keeps Speed Ramp armed.
+    session.seek(beforeCp.timestamp_ms);
+    expect(session.speedRamp.enabled).toBe(true);
+
+    session.seek(bounds.end_ms);
+    expect(session.speedRamp.enabled).toBe(true);
+
+    session.selectCheckpoint(beforeCp);
+    expect(session.speedRamp.enabled).toBe(true);
+
+    session.selectCheckpoint(insideCp);
+    session.transportNav('restart');
+    expect(session.positionMs).toBe(insideCp.timestamp_ms);
+    expect(session.speedRamp.enabled).toBe(true);
+
+    session.transportNav('prev');
+    expect(session.positionMs).toBe(beforeCp.timestamp_ms);
+    expect(session.speedRamp.enabled).toBe(true);
+
+    // Seeking, selecting a checkpoint, or navigating next strictly past B disarms Speed Ramp.
+    session.seek(bounds.end_ms + 1);
+    expect(session.speedRamp.enabled).toBe(false);
+
+    session.setSpeedRampEnabled(true);
+    session.selectCheckpoint(afterCp);
+    expect(session.speedRamp.enabled).toBe(false);
+
+    session.selectCheckpoint(insideCp);
+    session.setSpeedRampEnabled(true);
+    session.transportNav('next');
+    expect(session.positionMs).toBe(afterCp.timestamp_ms);
+    expect(session.speedRamp.enabled).toBe(false);
+  });
+
+  it('disarms Speed Ramp when Loop A-B is explicitly disabled or its bounds are cleared', () => {
+    const { session, bounds } = setupLoopPreviewSession();
+
+    session.setLoopEnabled(false);
+    expect(session.loopEnabled).toBe(false);
+    expect(session.speedRamp.enabled).toBe(false);
+    expect(session.loopBounds).toEqual(bounds);
+
+    session.setSpeedRampEnabled(true);
+    session.clearLoopBounds();
+    expect(session.loopEnabled).toBe(false);
+    expect(session.speedRamp.enabled).toBe(false);
+    expect(session.loopBounds).toBeNull();
+  });
 });

@@ -70,6 +70,7 @@ pub struct PlaybackRenderer {
     active_click_voices: [Option<(usize, bool)>; MAX_CLICK_VOICES],
     loop_bounds: Option<LoopBounds>,
     loop_enabled: bool,
+    loop_free_past_end: bool,
     loop_settings: LoopSettings,
     loop_bpm: f64,
     speed_ramp: SpeedRampState,
@@ -103,6 +104,7 @@ impl PlaybackRenderer {
             active_click_voices: [None; MAX_CLICK_VOICES],
             loop_bounds: None,
             loop_enabled: false,
+            loop_free_past_end: false,
             loop_settings: LoopSettings::default(),
             loop_bpm: DEFAULT_LOOP_COUNT_IN_BPM,
             speed_ramp: SpeedRampState::default(),
@@ -186,7 +188,13 @@ impl PlaybackRenderer {
             .ok_or(AudioError::InvalidInput("no track loaded"))?
             .duration_ms;
         bounds.validate(duration_ms)?;
+        let new_end_frame = ms_to_frame(
+            i64::try_from(bounds.end_ms).unwrap_or(i64::MAX),
+            self.output_sample_rate,
+        );
         self.loop_bounds = Some(bounds);
+        self.loop_free_past_end = self.loop_free_past_end
+            && self.source_frame_pos > (new_end_frame as f64) + POSITION_EPSILON;
         self.loop_transition = LoopTransition::None;
         Ok(())
     }
@@ -221,6 +229,16 @@ impl PlaybackRenderer {
             self.loop_settings = next_settings;
         }
         if enabled {
+            if !self.loop_enabled
+                && let Some(bounds) = self.loop_bounds
+            {
+                let end_frame = ms_to_frame(
+                    i64::try_from(bounds.end_ms).unwrap_or(i64::MAX),
+                    self.output_sample_rate,
+                );
+                self.loop_free_past_end =
+                    self.source_frame_pos > (end_frame as f64) + POSITION_EPSILON;
+            }
             self.loop_enabled = true;
         } else {
             self.disarm_loop_preserve_bounds();
@@ -231,8 +249,28 @@ impl PlaybackRenderer {
     /// Disarms looping and Speed Ramp while preserving configured bounds and settings.
     pub fn disarm_loop_preserve_bounds(&mut self) {
         self.loop_enabled = false;
+        self.loop_free_past_end = false;
         self.speed_ramp.disarm();
         self.loop_transition = LoopTransition::None;
+    }
+
+    /// Applies the sticky Loop A–B policy for an explicit seek or checkpoint jump to `target_ms`.
+    /// Seeking strictly past `bounds.end_ms` disarms Speed Ramp and lets playback continue freely
+    /// past `B` while keeping Loop A–B enabled and its bounds intact; seeking at or before `B`
+    /// keeps looping and Speed Ramp armed.
+    pub fn apply_loop_seek_policy(&mut self, target_ms: u64) {
+        if self.loop_enabled
+            && let Some(bounds) = self.loop_bounds
+        {
+            if target_ms > bounds.end_ms {
+                self.loop_free_past_end = true;
+                self.speed_ramp.disarm();
+            } else {
+                self.loop_free_past_end = false;
+            }
+        } else {
+            self.loop_free_past_end = false;
+        }
     }
 
     /// Arms Speed Ramp (applying `start_ratio` live without auto-starting playback) or disarms it.
@@ -278,6 +316,7 @@ impl PlaybackRenderer {
 
         self.loop_bounds = Some(resolved_bounds);
         self.loop_enabled = true;
+        self.loop_free_past_end = false;
         self.speed_ramp.arm(resolved_config);
         self.loop_transition = LoopTransition::None;
         let end_frame = ms_to_frame(
@@ -357,6 +396,7 @@ impl PlaybackRenderer {
         self.gain = 0.0;
         self.fading_out = false;
         self.loop_transition = LoopTransition::None;
+        self.apply_loop_seek_policy(u64::try_from(position_ms).unwrap_or(0));
         self.reset_dsp_and_voices();
         self.sync_next_click_idx();
     }
@@ -574,7 +614,7 @@ impl PlaybackRenderer {
     }
 
     fn active_loop_end_frame(&self, total_out_frames: Option<i64>) -> Option<i64> {
-        if !self.loop_enabled {
+        if !self.loop_enabled || self.loop_free_past_end {
             return None;
         }
         let bounds = self.loop_bounds?;
@@ -833,6 +873,7 @@ impl PlaybackRenderer {
         self.next_click_idx = 0;
         self.loop_bounds = None;
         self.loop_enabled = false;
+        self.loop_free_past_end = false;
         self.loop_bpm = DEFAULT_LOOP_COUNT_IN_BPM;
         self.speed_ramp.disarm();
         self.loop_transition = LoopTransition::None;

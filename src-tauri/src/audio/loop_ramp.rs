@@ -102,10 +102,6 @@ impl LoopBounds {
         }
         Ok(())
     }
-
-    pub fn contains_ms(&self, position_ms: u64) -> bool {
-        position_ms >= self.start_ms && position_ms <= self.end_ms
-    }
 }
 
 /// User-configurable A–B loop repeat settings.
