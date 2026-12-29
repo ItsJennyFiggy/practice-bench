@@ -486,6 +486,7 @@ Every interactive component shares the `tokens.css` contract across dark and lig
 - **Do** render waveforms via HiDPI-scaled HTML5 2D `<canvas>` backed by precomputed Rust Peak/RMS buffers rather than hundreds of DOM elements or WebGL2 shaders prone to silent Linux software fallback.
 - **Do** pair an explicit background fill shift (`surface-hover`) with crisp foreground contrast on selected dark-mode rows, and keep shortcut hints at `≥ 4.5:1` (`ink-subtle`), never faint `30–40%` opacity.
 - **Do** enforce `:focus-visible` (`2px solid accent-primary`, `2px` offset) on every focusable control and use Pointer Events for internal UI dragging.
+- **Do** keep desktop chrome non-selectable (`user-select: none`) so accidental drags never highlight headings or transport controls and blank WKWebView waveform canvases, while retaining `user-select: text` on editable inputs, textareas, `[contenteditable="true"]`, and copyable offline file paths.
 - **Don't** use CSS `backdrop-filter: blur()`, glassmorphism, or semi-transparent window chrome—they cause rendering regressions on macOS Tauri windows and compositing instability on Linux WebKitGTK.
 - **Don't** use HTML5 `draggable` inside Tauri, where macOS WKWebView OS file-drop handling intercepts HTML5 drag events.
 - **Don't** use pure `#000000` canvas backgrounds or button ink, pure `#FFFFFF` body text in dark mode, `< 11px` font sizes, or `focus:ring-0`.

@@ -2,6 +2,7 @@ import { flushSync, mount, unmount, type ComponentProps } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Checkpoint, WaveformOverview } from '../api';
 import { formatTimecode } from '../format';
+import * as waveformMath from '../waveform-math';
 import {
   anchorZoomCenter,
   applyContinuousZoom,
@@ -2117,5 +2118,101 @@ describe('WaveformTimeline', () => {
     flushSync();
     expect(readTicks()).not.toEqual(zoomedTicks);
     expect(readTicks()[readTicks().length - 1]).toBe(formatTimecode(200_000));
+  });
+
+  it('coalesces selectionchange, focus, and visible visibilitychange repaints into one animation frame and skips hidden visibilitychange', () => {
+    const queued = new Map<number, FrameRequestCallback>();
+    let nextId = 0;
+    const rafSpy = vi.fn((cb: FrameRequestCallback) => {
+      const id = nextId++;
+      queued.set(id, cb);
+      return id;
+    });
+    const cancelSpy = vi.fn((id: number) => {
+      queued.delete(id);
+    });
+    vi.stubGlobal('requestAnimationFrame', rafSpy);
+    vi.stubGlobal('cancelAnimationFrame', cancelSpy);
+    const hiddenSpy = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    const paintSpy = vi.spyOn(waveformMath, 'paintWaveformCanvas');
+
+    try {
+      mountTimeline();
+      const mainCanvas =
+        target.querySelector<HTMLCanvasElement>('.waveform-canvas');
+      paintSpy.mockClear();
+
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(rafSpy).not.toHaveBeenCalled();
+      expect(paintSpy).not.toHaveBeenCalled();
+
+      hiddenSpy.mockReturnValue(false);
+      document.dispatchEvent(new Event('selectionchange'));
+      const queuedAfterFirstEvent = rafSpy.mock.calls.length;
+      expect(queuedAfterFirstEvent).toBeGreaterThan(0);
+
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(rafSpy).toHaveBeenCalledTimes(queuedAfterFirstEvent);
+      expect(paintSpy).not.toHaveBeenCalled();
+
+      const firstBatch = Array.from(queued.values());
+      queued.clear();
+      for (const cb of firstBatch) {
+        cb(16);
+      }
+      expect(
+        paintSpy.mock.calls.filter(([canvas]) => canvas === mainCanvas),
+      ).toHaveLength(1);
+
+      document.dispatchEvent(new Event('selectionchange'));
+      expect(rafSpy.mock.calls.length).toBeGreaterThan(queuedAfterFirstEvent);
+      const secondBatch = Array.from(queued.values());
+      queued.clear();
+      for (const cb of secondBatch) {
+        cb(32);
+      }
+      expect(
+        paintSpy.mock.calls.filter(([canvas]) => canvas === mainCanvas),
+      ).toHaveLength(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('cancels queued canvas repaint animation frames on unmount', () => {
+    const queued = new Map<number, FrameRequestCallback>();
+    let nextId = 0;
+    const rafSpy = vi.fn((cb: FrameRequestCallback) => {
+      const id = nextId++;
+      queued.set(id, cb);
+      return id;
+    });
+    const cancelSpy = vi.fn((id: number) => {
+      queued.delete(id);
+    });
+    vi.stubGlobal('requestAnimationFrame', rafSpy);
+    vi.stubGlobal('cancelAnimationFrame', cancelSpy);
+
+    try {
+      mountTimeline();
+      document.dispatchEvent(new Event('selectionchange'));
+      const pendingIds = Array.from(queued.keys());
+      expect(pendingIds.length).toBeGreaterThan(0);
+      expect(cancelSpy).not.toHaveBeenCalled();
+
+      unmount(mounted!);
+      mounted = null;
+      for (const id of pendingIds) {
+        expect(cancelSpy).toHaveBeenCalledWith(id);
+      }
+      expect(queued.size).toBe(0);
+
+      const callsAtUnmount = rafSpy.mock.calls.length;
+      window.dispatchEvent(new Event('focus'));
+      expect(rafSpy).toHaveBeenCalledTimes(callsAtUnmount);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
