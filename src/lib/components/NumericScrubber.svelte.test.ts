@@ -267,6 +267,36 @@ describe('NumericScrubber', () => {
     expect(target.querySelector('input')).toBeNull();
   });
 
+  it('when single-clicking a scrubber with a default value, waits for the double-click window before opening text editing', () => {
+    vi.useFakeTimers();
+    mountScrubber({
+      value: 85,
+      defaultValue: 100,
+      min: 50,
+      max: 150,
+    });
+    const button = target.querySelector<HTMLButtonElement>(
+      '[role="spinbutton"]',
+    )!;
+
+    dispatchPointer(button, 'pointerdown', { detail: 1 });
+    dispatchPointer(window, 'pointerup', { detail: 1 });
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    flushSync();
+
+    // Pointer click must not unmount the button before a second click arrives.
+    expect(target.querySelector('input')).toBeNull();
+    expect(target.querySelector('[role="spinbutton"]')).not.toBeNull();
+
+    vi.advanceTimersByTime(179);
+    flushSync();
+    expect(target.querySelector('input')).toBeNull();
+
+    vi.advanceTimersByTime(1);
+    flushSync();
+    expect(target.querySelector('input')).not.toBeNull();
+  });
+
   it('when double-clicking a scrubber with a default value, resets to the default value without opening text editing', () => {
     vi.useFakeTimers();
     const { onCommit } = mountScrubber({
@@ -281,15 +311,122 @@ describe('NumericScrubber', () => {
 
     dispatchPointer(button, 'pointerdown', { detail: 1 });
     dispatchPointer(window, 'pointerup', { detail: 1 });
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    flushSync();
+    expect(target.querySelector('input')).toBeNull();
+
     dispatchPointer(button, 'pointerdown', { detail: 2 });
     dispatchPointer(window, 'pointerup', { detail: 2 });
-    button.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+    button.dispatchEvent(
+      new MouseEvent('dblclick', { bubbles: true, detail: 2 }),
+    );
     vi.advanceTimersByTime(250);
     flushSync();
 
     expect(onCommit).toHaveBeenCalledTimes(1);
     expect(onCommit).toHaveBeenCalledWith(100);
     expect(target.querySelector('input')).toBeNull();
+  });
+
+  it('when holding the second click of a double-click past 180 ms, cancels the pending edit timer and still resets on dblclick', () => {
+    vi.useFakeTimers();
+    const { onCommit } = mountScrubber({
+      value: 85,
+      defaultValue: 100,
+      min: 50,
+      max: 150,
+    });
+    const button = target.querySelector<HTMLButtonElement>(
+      '[role="spinbutton"]',
+    )!;
+
+    dispatchPointer(button, 'pointerdown', { detail: 1 });
+    dispatchPointer(window, 'pointerup', { detail: 1 });
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    flushSync();
+
+    // Press the second click and hold longer than the 180 ms single-click window.
+    dispatchPointer(button, 'pointerdown', { detail: 2 });
+    vi.advanceTimersByTime(250);
+    flushSync();
+    expect(target.querySelector('input')).toBeNull();
+    expect(target.querySelector('[role="spinbutton"]')).not.toBeNull();
+
+    dispatchPointer(window, 'pointerup', { detail: 2 });
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+    button.dispatchEvent(
+      new MouseEvent('dblclick', { bubbles: true, detail: 2 }),
+    );
+    flushSync();
+
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit).toHaveBeenCalledWith(100);
+    expect(target.querySelector('input')).toBeNull();
+  });
+
+  it('when activating a scrubber with a default value via keyboard Enter or detail-0 click, opens text editing immediately', () => {
+    vi.useFakeTimers();
+    mountScrubber({
+      value: 85,
+      defaultValue: 100,
+      min: 50,
+      max: 150,
+    });
+
+    const firstButton = target.querySelector<HTMLButtonElement>(
+      '[role="spinbutton"]',
+    )!;
+    firstButton.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    );
+    flushSync();
+    expect(target.querySelector('input')).not.toBeNull();
+
+    unmount(mounted!);
+    mounted = null;
+    mountScrubber({
+      value: 85,
+      defaultValue: 100,
+      min: 50,
+      max: 150,
+    });
+
+    const secondButton = target.querySelector<HTMLButtonElement>(
+      '[role="spinbutton"]',
+    )!;
+    // Start a pointer click window first so we also prove detail-0 opens
+    // immediately instead of waiting for the pending double-click timer.
+    dispatchPointer(secondButton, 'pointerdown', { detail: 1 });
+    dispatchPointer(window, 'pointerup', { detail: 1 });
+    secondButton.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, detail: 0 }),
+    );
+    flushSync();
+    expect(target.querySelector('input')).not.toBeNull();
+  });
+
+  it('when single-clicking a scrubber without a default value, opens text editing immediately and ignores the trailing pointer click', () => {
+    const { onCommit } = mountScrubber({ defaultValue: undefined });
+    const button = target.querySelector<HTMLButtonElement>(
+      '[role="spinbutton"]',
+    )!;
+
+    dispatchPointer(button, 'pointerdown', { detail: 1 });
+    dispatchPointer(window, 'pointerup', { detail: 1 });
+    flushSync();
+
+    const input = target.querySelector<HTMLInputElement>('input')!;
+    expect(input).not.toBeNull();
+    input.value = '142';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+
+    // A trailing pointer click after editing opens must not reopen or reset the draft.
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    flushSync();
+
+    expect(target.querySelector<HTMLInputElement>('input')?.value).toBe('142');
+    expect(onCommit).not.toHaveBeenCalled();
   });
 
   it('aborts active dragging without saving further edits when disabled becomes true', () => {

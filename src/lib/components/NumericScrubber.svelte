@@ -157,6 +157,11 @@
     if (disabled || editing || event.button !== 0) {
       return;
     }
+    if (event.detail >= 2) {
+      // Holding the second click of a double-click past 180 ms must not let
+      // click 1's timer unmount the button before dblclick fires.
+      clearPendingEdit();
+    }
     // A new gesture disarms any stale trailing-click guard (a drag released
     // outside the button never produced a click to consume it).
     ignoreNextClick = false;
@@ -239,6 +244,7 @@
         return;
       }
       if (upEvent.detail >= 2) {
+        clearPendingEdit();
         return;
       }
       clearPendingEdit();
@@ -259,14 +265,23 @@
     window.addEventListener('pointercancel', onCancel);
   }
 
-  function handleButtonClick(): void {
+  function handleButtonClick(event: MouseEvent): void {
     if (ignoreNextClick) {
       // Trailing click after a drag-scrub: consume the guard instead of
       // opening the editor.
       ignoreNextClick = false;
       return;
     }
-    if (disabled) {
+    if (disabled || editing) {
+      return;
+    }
+    // Pointer clicks (detail >= 1) are already handled by handlePointerDown's
+    // onUp (immediately when defaultValue is undefined, or after the 180 ms
+    // double-click window when defaultValue is set). Opening synchronously
+    // here would unmount the button before dblclick can fire. Keyboard and
+    // assistive activations (detail === 0) proceed immediately, and openEdit()
+    // cancels any pending timer.
+    if (event.detail > 0) {
       return;
     }
     openEdit();

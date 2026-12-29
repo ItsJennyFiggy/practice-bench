@@ -891,6 +891,7 @@ describe('TransportDock', () => {
 
     const tempoDown = target.querySelector<HTMLButtonElement>('#tempo-down')!;
     const tempoUp = target.querySelector<HTMLButtonElement>('#tempo-up')!;
+    const tempoReset = target.querySelector<HTMLButtonElement>('#tempo-reset')!;
     const pitchDown = target.querySelector<HTMLButtonElement>('#pitch-down')!;
     const pitchUp = target.querySelector<HTMLButtonElement>('#pitch-up')!;
     const pitchBtn =
@@ -898,6 +899,7 @@ describe('TransportDock', () => {
 
     expect(tempoDown.disabled).toBe(true);
     expect(tempoUp.disabled).toBe(true);
+    expect(tempoReset.disabled).toBe(true);
     expect(pitchDown.disabled).toBe(true);
     expect(pitchUp.disabled).toBe(true);
     expect(pitchBtn.disabled).toBe(true);
@@ -913,6 +915,10 @@ describe('TransportDock', () => {
 
   it('displays derived BPM beside tempo percentage only when baseBpm is set', () => {
     mountDock({ tempoRatio: 0.75, baseBpm: 112 });
+    const withBpmWell = target
+      .querySelector('#tempo-down')!
+      .closest('.encoder-well')!;
+    expect(withBpmWell.classList.contains('has-bpm')).toBe(true);
     expect(
       target
         .querySelector('[aria-label="Tempo percentage"]')
@@ -922,11 +928,36 @@ describe('TransportDock', () => {
     unmount(mounted!);
     mounted = null;
     mountDock({ tempoRatio: 0.75, baseBpm: null });
+    const withoutBpmWell = target
+      .querySelector('#tempo-down')!
+      .closest('.encoder-well')!;
+    expect(withoutBpmWell.classList.contains('has-bpm')).toBe(false);
     expect(
       target
         .querySelector('[aria-label="Tempo percentage"]')
         ?.textContent?.trim(),
     ).toBe('75%');
+  });
+
+  it('keeps Tempo reset mounted after the increment button and disabled at 100%', () => {
+    mountDock({ tempoRatio: 1, baseBpm: 120 });
+
+    const tempoWell = target
+      .querySelector('#tempo-down')!
+      .closest('.encoder-well')!;
+    const buttons = Array.from(tempoWell.querySelectorAll('button')).map(
+      (btn) => btn.id || btn.getAttribute('aria-label'),
+    );
+    expect(buttons).toEqual([
+      'tempo-down',
+      'Tempo percentage',
+      'tempo-up',
+      'tempo-reset',
+    ]);
+    expect(
+      target.querySelector<HTMLButtonElement>('#tempo-reset')!.disabled,
+    ).toBe(true);
+    expect(tempoWell.getAttribute('data-modified')).toBeNull();
   });
 
   it('steps tempo by 5%, flags non-default state, disables at bounds, and resets to 100%', () => {
@@ -956,7 +987,9 @@ describe('TransportDock', () => {
       fine_tune_cents: -5,
     });
 
-    target.querySelector<HTMLButtonElement>('#tempo-reset')!.click();
+    const tempoReset = target.querySelector<HTMLButtonElement>('#tempo-reset')!;
+    expect(tempoReset.disabled).toBe(false);
+    tempoReset.click();
     expect(onUpdatePlaybackDsp).toHaveBeenCalledWith({
       tempo_ratio: 1,
       pitch_semitones: 1,
